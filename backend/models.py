@@ -1,0 +1,403 @@
+from flask_sqlalchemy import SQLAlchemy
+from flask_bcrypt import Bcrypt
+from datetime import datetime
+
+db = SQLAlchemy()
+bcrypt = Bcrypt()
+
+# MÓDULO DE AUTENTICACIÓN
+
+class Usuario(db.Model):
+    __tablename__ = 'usuarios'
+    
+    id = db.Column(db.Integer, primary_key=True)
+    usuario = db.Column(db.String(50), unique=True, nullable=False)
+    nombre = db.Column(db.String(100), nullable=False)
+    iniciales = db.Column(db.String(10))
+    password_hash = db.Column(db.String(255), nullable=False)
+    nivel_acceso = db.Column(db.Integer, default=4)  # 1=Admin, 2=Supervisor, 3=Operador, 4=Consulta
+    activo = db.Column(db.Boolean, default=True)
+    fecha_creacion = db.Column(db.DateTime, default=datetime.utcnow)
+    
+    def set_password(self, password):
+        self.password_hash = bcrypt.generate_password_hash(password).decode('utf-8')
+    
+    def verify_password(self, password):
+        return bcrypt.check_password_hash(self.password_hash, password)
+    
+    def to_dict(self):
+        return {
+            'id': self.id,
+            'usuario': self.usuario,
+            'nombre': self.nombre,
+            'nivel_acceso': self.nivel_acceso,
+            'activo': self.activo
+        }
+
+# MÓDULO DE CATÁLOGOS
+
+class Fraccion(db.Model):
+    __tablename__ = 'fracciones'
+    
+    id = db.Column(db.Integer, primary_key=True)
+    numero = db.Column(db.String(50), unique=True, nullable=False)
+    nombre = db.Column(db.String(100), nullable=False)
+    distrito = db.Column(db.String(100))
+    departamento = db.Column(db.String(100))
+    numero_finca = db.Column(db.String(50))
+    numero_padron = db.Column(db.String(50))
+    cantidad_manzanas = db.Column(db.Integer)
+    cantidad_lotes = db.Column(db.Integer)
+    superficie_lotes = db.Column(db.Float)
+    superficie_calles = db.Column(db.Float)
+    superficie_plaza = db.Column(db.Float)
+    resolucion_municipal = db.Column(db.String(100))
+    fecha_resolucion = db.Column(db.Date)
+    propietarios = db.Column(db.String(255))
+    comision_administracion = db.Column(db.Float)
+    comision_venta = db.Column(db.Float)
+    cuotas_comision = db.Column(db.String(100))
+    notas = db.Column(db.Text)
+    activo = db.Column(db.Boolean, default=True)
+    fecha_creacion = db.Column(db.DateTime, default=datetime.utcnow)
+    
+    manzanas = db.relationship('Manzana', backref='fraccion', lazy=True, cascade='all, delete-orphan')
+    
+    def to_dict(self):
+        return {
+            'id': self.id,
+            'numero': self.numero,
+            'nombre': self.nombre,
+            'distrito': self.distrito,
+            'departamento': self.departamento,
+            'numero_finca': self.numero_finca,
+            'numero_padron': self.numero_padron,
+            'cantidad_manzanas': self.cantidad_manzanas,
+            'cantidad_lotes': self.cantidad_lotes,
+            'superficie_lotes': self.superficie_lotes,
+            'superficie_calles': self.superficie_calles,
+            'superficie_plaza': self.superficie_plaza,
+            'superficie_total': (self.superficie_lotes or 0) + (self.superficie_calles or 0) + (self.superficie_plaza or 0),
+            'resolucion_municipal': self.resolucion_municipal,
+            'fecha_resolucion': self.fecha_resolucion.isoformat() if self.fecha_resolucion else None,
+            'propietarios': self.propietarios,
+            'comision_administracion': self.comision_administracion,
+            'comision_venta': self.comision_venta,
+            'cuotas_comision': self.cuotas_comision,
+            'notas': self.notas,
+            'activo': self.activo
+        }
+
+class Manzana(db.Model):
+    __tablename__ = 'manzanas'
+    
+    id = db.Column(db.Integer, primary_key=True)
+    fraccion_id = db.Column(db.Integer, db.ForeignKey('fracciones.id'), nullable=False)
+    numero = db.Column(db.Integer, nullable=False)
+    lotes = db.relationship('Lote', backref='manzana', lazy=True, cascade='all, delete-orphan')
+    
+    __table_args__ = (db.UniqueConstraint('fraccion_id', 'numero', name='_fraccion_manzana_uc'),)
+
+class Lote(db.Model):
+    __tablename__ = 'lotes'
+    
+    id = db.Column(db.Integer, primary_key=True)
+    manzana_id = db.Column(db.Integer, db.ForeignKey('manzanas.id'), nullable=False)
+    numero = db.Column(db.Integer, nullable=False)
+    cuenta_catastral = db.Column(db.String(100))
+    precio = db.Column(db.Float, nullable=False)
+    estado = db.Column(db.String(50), default='Libre')  # Libre, Vendido, Recuperado, Cancelado, Reservado, Escandaloso
+    frente = db.Column(db.Float)
+    fondo = db.Column(db.Float)
+    lado_a = db.Column(db.Float)
+    lado_b = db.Column(db.Float)
+    lado_x = db.Column(db.Float)
+    lindero_norte = db.Column(db.String(255))
+    lindero_sur = db.Column(db.String(255))
+    lindero_este = db.Column(db.String(255))
+    lindero_oeste = db.Column(db.String(255))
+    notas = db.Column(db.Text)
+    fecha_creacion = db.Column(db.DateTime, default=datetime.utcnow)
+    
+    def calcular_superficie(self):
+        if self.frente and self.fondo:
+            return self.frente * self.fondo
+        return 0
+    
+    def to_dict(self):
+        return {
+            'id': self.id,
+            'numero': self.numero,
+            'cuenta_catastral': self.cuenta_catastral,
+            'precio': self.precio,
+            'estado': self.estado,
+            'frente': self.frente,
+            'fondo': self.fondo,
+            'lado_a': self.lado_a,
+            'lado_b': self.lado_b,
+            'lado_x': self.lado_x,
+            'superficie': self.calcular_superficie(),
+            'lindero_norte': self.lindero_norte,
+            'lindero_sur': self.lindero_sur,
+            'lindero_este': self.lindero_este,
+            'lindero_oeste': self.lindero_oeste,
+            'notas': self.notas
+        }
+
+class Cliente(db.Model):
+    __tablename__ = 'clientes'
+    
+    id = db.Column(db.Integer, primary_key=True)
+    codigo = db.Column(db.String(50), unique=True)
+    nombre = db.Column(db.String(100), nullable=False)
+    apellido = db.Column(db.String(100), nullable=False)
+    cedula = db.Column(db.String(20), unique=True)
+    fecha_nacimiento = db.Column(db.Date)
+    pais = db.Column(db.String(100))
+    estado_civil = db.Column(db.String(50))
+    sexo = db.Column(db.String(10))
+    titulo = db.Column(db.String(100))
+    direccion_particular = db.Column(db.String(255))
+    telefono_particular = db.Column(db.String(20))
+    direccion_laboral = db.Column(db.String(255))
+    telefono_laboral = db.Column(db.String(20))
+    telefono_movil = db.Column(db.String(20), nullable=False)
+    notas = db.Column(db.Text)
+    activo = db.Column(db.Boolean, default=True)
+    fecha_creacion = db.Column(db.DateTime, default=datetime.utcnow)
+    
+    ventas = db.relationship('Venta', backref='cliente', lazy=True)
+    
+    def to_dict(self):
+        return {
+            'id': self.id,
+            'codigo': self.codigo,
+            'nombre': self.nombre,
+            'apellido': self.apellido,
+            'cedula': self.cedula,
+            'fecha_nacimiento': self.fecha_nacimiento.isoformat() if self.fecha_nacimiento else None,
+            'pais': self.pais,
+            'estado_civil': self.estado_civil,
+            'sexo': self.sexo,
+            'titulo': self.titulo,
+            'direccion_particular': self.direccion_particular,
+            'telefono_particular': self.telefono_particular,
+            'direccion_laboral': self.direccion_laboral,
+            'telefono_laboral': self.telefono_laboral,
+            'telefono_movil': self.telefono_movil,
+            'notas': self.notas,
+            'activo': self.activo
+        }
+
+class Vendedor(db.Model):
+    __tablename__ = 'vendedores'
+    
+    id = db.Column(db.Integer, primary_key=True)
+    codigo = db.Column(db.String(50), unique=True)
+    nombre = db.Column(db.String(100), nullable=False)
+    cedula = db.Column(db.String(20), unique=True)
+    direccion = db.Column(db.String(255))
+    telefono = db.Column(db.String(20))
+    iniciales = db.Column(db.String(10))
+    activo = db.Column(db.Boolean, default=True)
+    fecha_creacion = db.Column(db.DateTime, default=datetime.utcnow)
+    
+    ventas = db.relationship('Venta', backref='vendedor', lazy=True)
+    
+    def to_dict(self):
+        return {
+            'id': self.id,
+            'codigo': self.codigo,
+            'nombre': self.nombre,
+            'cedula': self.cedula,
+            'direccion': self.direccion,
+            'telefono': self.telefono,
+            'iniciales': self.iniciales,
+            'activo': self.activo
+        }
+
+class TipoComision(db.Model):
+    __tablename__ = 'tipos_comision'
+    
+    id = db.Column(db.Integer, primary_key=True)
+    codigo = db.Column(db.String(50), unique=True, nullable=False)
+    descripcion = db.Column(db.String(255))
+    porcentaje = db.Column(db.Float, nullable=False)
+    cuotas = db.Column(db.String(100))
+    vigente = db.Column(db.Boolean, default=True)
+    fecha_desde = db.Column(db.Date)
+    fecha_creacion = db.Column(db.DateTime, default=datetime.utcnow)
+    
+    def to_dict(self):
+        return {
+            'id': self.id,
+            'codigo': self.codigo,
+            'descripcion': self.descripcion,
+            'porcentaje': self.porcentaje,
+            'cuotas': self.cuotas,
+            'vigente': self.vigente,
+            'fecha_desde': self.fecha_desde.isoformat() if self.fecha_desde else None
+        }
+
+# MÓDULO DE GESTIÓN COMERCIAL
+
+class Venta(db.Model):
+    __tablename__ = 'ventas'
+    
+    id = db.Column(db.Integer, primary_key=True)
+    numero_venta = db.Column(db.String(100), unique=True, nullable=False)
+    fecha = db.Column(db.Date, nullable=False)
+    lote_id = db.Column(db.Integer, db.ForeignKey('lotes.id'), nullable=False)
+    cliente_id = db.Column(db.Integer, db.ForeignKey('clientes.id'), nullable=False)
+    vendedor_id = db.Column(db.Integer, db.ForeignKey('vendedores.id'))
+    precio = db.Column(db.Float, nullable=False)
+    descuento_porcentaje = db.Column(db.Float, default=0)
+    iva_porcentaje = db.Column(db.Integer, default=10)
+    precio_neto = db.Column(db.Float)
+    forma_pago = db.Column(db.String(20), default='Credito')
+    plan_comision_id = db.Column(db.Integer, db.ForeignKey('tipos_comision.id'))
+    comision_porcentaje = db.Column(db.Float)
+    importe_comision = db.Column(db.Float)
+    cuotas_comision = db.Column(db.String(100))
+    tipo_libreta = db.Column(db.String(50), default='Individual')
+    cobrar_interes = db.Column(db.Boolean, default=False)
+    porcentaje_interes = db.Column(db.Float, default=0)
+    iva_interes = db.Column(db.Boolean, default=False)
+    usuario_registra_id = db.Column(db.Integer, db.ForeignKey('usuarios.id'))
+    numero_ventas_lote = db.Column(db.Integer, default=1)
+    estado = db.Column(db.String(50), default='Reserva')
+    fecha_creacion = db.Column(db.DateTime, default=datetime.utcnow)
+    
+    lote = db.relationship('Lote')
+    plan_comision = db.relationship('TipoComision')
+    usuario_registra = db.relationship('Usuario')
+    cuotas = db.relationship('Cuota', backref='venta', lazy=True, cascade='all, delete-orphan')
+    
+    def to_dict(self):
+        return {
+            'id': self.id,
+            'numero_venta': self.numero_venta,
+            'fecha': self.fecha.isoformat(),
+            'lote_id': self.lote_id,
+            'cliente_id': self.cliente_id,
+            'vendedor_id': self.vendedor_id,
+            'precio': self.precio,
+            'descuento_porcentaje': self.descuento_porcentaje,
+            'iva_porcentaje': self.iva_porcentaje,
+            'precio_neto': self.precio_neto,
+            'forma_pago': self.forma_pago,
+            'comision_porcentaje': self.comision_porcentaje,
+            'importe_comision': self.importe_comision,
+            'cuotas_comision': self.cuotas_comision,
+            'tipo_libreta': self.tipo_libreta,
+            'cobrar_interes': self.cobrar_interes,
+            'porcentaje_interes': self.porcentaje_interes,
+            'iva_interes': self.iva_interes,
+            'numero_ventas_lote': self.numero_ventas_lote,
+            'estado': self.estado
+        }
+
+# MÓDULO DE TESORERÍA
+
+class Cuota(db.Model):
+    __tablename__ = 'cuotas'
+    
+    id = db.Column(db.Integer, primary_key=True)
+    venta_id = db.Column(db.Integer, db.ForeignKey('ventas.id'), nullable=False)
+    numero_cuota = db.Column(db.Integer, nullable=False)
+    fecha_vencimiento = db.Column(db.Date, nullable=False)
+    capital = db.Column(db.Float, nullable=False)
+    interes = db.Column(db.Float, default=0)
+    iva = db.Column(db.Float, default=0)
+    total = db.Column(db.Float, nullable=False)
+    estado = db.Column(db.String(50), default='Pendiente')  # Pendiente, Pagada, Vencida
+    saldo = db.Column(db.Float)
+    fecha_creacion = db.Column(db.DateTime, default=datetime.utcnow)
+    
+    cobranzas = db.relationship('Cobranza', backref='cuota', lazy=True)
+    
+    def to_dict(self):
+        return {
+            'id': self.id,
+            'venta_id': self.venta_id,
+            'numero_cuota': self.numero_cuota,
+            'fecha_vencimiento': self.fecha_vencimiento.isoformat(),
+            'capital': self.capital,
+            'interes': self.interes,
+            'iva': self.iva,
+            'total': self.total,
+            'estado': self.estado,
+            'saldo': self.saldo
+        }
+
+class Cobranza(db.Model):
+    __tablename__ = 'cobranzas'
+    
+    id = db.Column(db.Integer, primary_key=True)
+    numero_recibo = db.Column(db.String(100), unique=True)
+    cuota_id = db.Column(db.Integer, db.ForeignKey('cuotas.id'), nullable=False)
+    fecha_cobro = db.Column(db.Date, nullable=False)
+    cobrador_id = db.Column(db.Integer, db.ForeignKey('usuarios.id'))
+    concepto = db.Column(db.String(255))
+    importe_cuota = db.Column(db.Float)
+    iva_cobrado = db.Column(db.Float, default=0)
+    interes_cobrado = db.Column(db.Float, default=0)
+    otros_cargos = db.Column(db.Float, default=0)
+    descuento_capital = db.Column(db.Float, default=0)
+    descuento_interes = db.Column(db.Float, default=0)
+    subtotal = db.Column(db.Float)
+    total_cobrado = db.Column(db.Float, nullable=False)
+    nuevo_saldo = db.Column(db.Float)
+    cierre_caja_id = db.Column(db.Integer, db.ForeignKey('cierres_caja.id'))
+    fecha_creacion = db.Column(db.DateTime, default=datetime.utcnow)
+    
+    cobrador = db.relationship('Usuario')
+    
+    def to_dict(self):
+        return {
+            'id': self.id,
+            'numero_recibo': self.numero_recibo,
+            'cuota_id': self.cuota_id,
+            'fecha_cobro': self.fecha_cobro.isoformat(),
+            'importe_cuota': self.importe_cuota,
+            'iva_cobrado': self.iva_cobrado,
+            'interes_cobrado': self.interes_cobrado,
+            'otros_cargos': self.otros_cargos,
+            'descuento_capital': self.descuento_capital,
+            'descuento_interes': self.descuento_interes,
+            'subtotal': self.subtotal,
+            'total_cobrado': self.total_cobrado,
+            'nuevo_saldo': self.nuevo_saldo
+        }
+
+# MÓDULO DE CIERRE DE CAJA
+
+class CierreCaja(db.Model):
+    __tablename__ = 'cierres_caja'
+    
+    id = db.Column(db.Integer, primary_key=True)
+    numero_planilla = db.Column(db.Integer, unique=True, autoincrement=True)
+    fecha_cierre = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    usuario_id = db.Column(db.Integer, db.ForeignKey('usuarios.id'), nullable=False)
+    total_cobranzas = db.Column(db.Float, default=0)
+    total_iva = db.Column(db.Float, default=0)
+    total_intereses = db.Column(db.Float, default=0)
+    cantidad_recibos = db.Column(db.Integer, default=0)
+    observaciones = db.Column(db.Text)
+    fecha_creacion = db.Column(db.DateTime, default=datetime.utcnow)
+    
+    usuario = db.relationship('Usuario')
+    cobranzas = db.relationship('Cobranza', backref='cierre_caja', lazy=True)
+    
+    def to_dict(self):
+        return {
+            'id': self.id,
+            'numero_planilla': self.numero_planilla,
+            'fecha_cierre': self.fecha_cierre.isoformat(),
+            'usuario': self.usuario.usuario if self.usuario else None,
+            'total_cobranzas': self.total_cobranzas,
+            'total_iva': self.total_iva,
+            'total_intereses': self.total_intereses,
+            'cantidad_recibos': self.cantidad_recibos,
+            'observaciones': self.observaciones
+        }

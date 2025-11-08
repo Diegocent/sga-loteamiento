@@ -1,0 +1,174 @@
+================================================================================
+                   GUÍA COMPLETA DE INSTALACIÓN
+          SISTEMA DE GESTIÓN DE LOTEAMIENTO (SGA) SERINMSA
+================================================================================
+
+COMPONENTES DEL SISTEMA:
+1. FRONTEND: React + TypeScript + Vite (puerto 5173)
+2. BACKEND: Python Flask (puerto 5000)
+3. BASE DE DATOS: SQLite (archivo local)
+
+================================================================================
+INSTALACIÓN BACKEND (PRIMERO)
+================================================================================
+
+1. Descargar Python 3.7 desde https://www.python.org/downloads/windows/
+   - Marcar "Add Python to PATH"
+
+2. Crear carpeta C:\serinmsa-backend
+
+3. Extraer archivos del backend en esa carpeta
+
+4. Abrir CMD como Administrador
+
+5. Ejecutar estos comandos:
+
+   cd C:\serinmsa-backend
+   python -m venv venv
+   venv\Scripts\activate
+   pip install -r requirements.txt
+   python app.py
+
+6. El backend estará disponible en: http://localhost:5000
+
+================================================================================
+INSTALACIÓN FRONTEND (DESPUÉS)
+================================================================================
+
+1. Tener Node.js instalado (de versiones anteriores del proyecto)
+
+2. Navegar a carpeta del frontend:
+   cd C:\ruta\del\frontend
+
+3. Ejecutar:
+   npm install
+   npm run dev
+
+4. El frontend estará disponible en: http://localhost:5173
+
+5. En el navegador, el sistema estará en: http://localhost:5173
+
+================================================================================
+CREDENCIALES INICIALES
+================================================================================
+
+Usuario: admin
+Contraseña: admin123
+
+Usuario: usuario
+Contraseña: usuario123
+
+================================================================================
+FLUJO DE TRABAJO
+================================================================================
+
+Terminal 1 (Backend):
+  cd C:\serinmsa-backend
+  venv\Scripts\activate
+  python app.py
+  (Mantener abierta)
+
+Terminal 2 (Frontend):
+  cd C:\ruta\del\frontend
+  npm run dev
+  (Mantener abierta)
+
+Navegador:
+  Acceder a http://localhost:5173
+
+================================================================================
+ENDPOINTS PRINCIPALES
+================================================================================
+
+AUTENTICACIÓN:
+  POST   /api/auth/login                  - Iniciar sesión
+  GET    /api/auth/me                     - Datos usuario actual
+
+CATÁLOGOS:
+  GET    /api/catalogos/fracciones        - Listar fracciones
+  POST   /api/catalogos/fracciones        - Crear fracción
+  GET    /api/catalogos/clientes          - Listar clientes
+  POST   /api/catalogos/clientes          - Crear cliente
+  GET    /api/catalogos/vendedores        - Listar vendedores
+  GET    /api/catalogos/usuarios          - Listar usuarios
+
+VENTAS:
+  GET    /api/ventas                      - Listar ventas
+  POST   /api/ventas                      - Crear venta
+  GET    /api/ventas/<id>                 - Detalles de venta
+
+COBRANZAS:
+  GET    /api/cobranzas                   - Listar cobranzas
+  POST   /api/cobranzas                   - Registrar cobranza
+  GET    /api/cobranzas/cuotas-vencidas   - Cuotas vencidas
+  POST   /api/cobranzas/registrar-multiple - Múltiples cuotas
+
+REPORTES:
+  GET    /api/reportes/estado-cuenta      - Estado de cuenta
+  GET    /api/reportes/clientes-atrasados - Clientes atrasados
+  GET    /api/reportes/comision-vendedores - Comisiones
+  GET    /api/reportes/planilla-caja      - Planilla de caja
+
+CIERRE DE CAJA:
+  POST   /api/cierre-caja                 - Ejecutar cierre (Admin)
+  GET    /api/cierre-caja/ultimo          - Último cierre
+  GET    /api/cierre-caja/planilla/<num>  - Obtener planilla
+
+================================================================================
+PERMISOS POR NIVEL DE USUARIO
+================================================================================
+
+ADMINISTRADOR (1):
+  - Acceso completo
+  - Crear/editar/eliminar usuarios
+  - Ejecutar cierres de caja
+  - Acceso a todos los reportes
+
+SUPERVISOR (2):
+  - Crear ventas y modificar catálogos
+  - Ver reportes
+  - No puede cerrar caja
+
+OPERADOR (3):
+  - Registrar cobranzas
+  - Ver catálogos
+  - Acceso limitado a reportes
+
+CONSULTA (4):
+  - Solo lectura
+  - Ver datos no sensibles
+
+================================================================================
+SOLUCIÓN DE PROBLEMAS
+================================================================================
+
+BACKEND NO INICIA:
+  - Verificar Python instalado: python --version
+  - Activar entorno: venv\Scripts\activate
+  - Reinstalar: pip install -r requirements.txt
+
+FRONTEND NO CONECTA CON BACKEND:
+  - Verificar backend en http://localhost:5000
+  - Verificar .env: VITE_API_URL=http://localhost:5000/api
+  - Reiniciar frontend: Ctrl+C en terminal y npm run dev
+
+ERROR 404 EN ENDPOINTS:
+  - Verificar ruta correcta en API
+  - Verificar que backend está ejecutándose
+
+ERROR DE PERMISO:
+  - Ejecutar CMD como Administrador
+
+BASE DE DATOS CORRUPTA:
+  - Eliminar archivo db.sqlite
+  - Reiniciar backend para recrearla
+
+================================================================================
+CONTACTO Y SOPORTE
+================================================================================
+
+Para problemas técnicos específicos, consultar:
+- BACKEND_README.md - Documentación del backend
+- GUIA_INSTALACION_BACKEND.md - Guía de instalación backend
+
+================================================================================

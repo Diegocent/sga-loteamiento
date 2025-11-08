@@ -46,7 +46,6 @@ El sistema estará disponible en: `http://localhost:5173`
 ### 4. Acceder al Sistema
 
 Usa las credenciales de prueba:
-
 - **Usuario**: `admin`
 - **Contraseña**: `admin123`
 
@@ -98,17 +97,16 @@ Edita `vite.config.ts` y cambia el puerto:
 
 \`\`\`ts
 export default defineConfig({
-server: {
-port: 3000 // Cambia al puerto que prefieras
-},
-// ... resto de la configuración
+  server: {
+    port: 3000 // Cambia al puerto que prefieras
+  },
+  // ... resto de la configuración
 })
 \`\`\`
 
 ### Problemas con el Login
 
 Si no puedes iniciar sesión:
-
 1. Verifica que estés usando las credenciales correctas: `admin` / `admin123`
 2. Abre la consola del navegador para ver errores
 3. Verifica que el store de Zustand esté funcionando correctamente
@@ -116,7 +114,6 @@ Si no puedes iniciar sesión:
 ### Problemas con las Tablas MUI
 
 Si las tablas no se muestran correctamente:
-
 1. Verifica que `@mui/x-data-grid` esté instalado
 2. Revisa la consola para errores de MUI
 3. Asegúrate de que los datos mock estén correctamente definidos
@@ -125,46 +122,43 @@ Si las tablas no se muestran correctamente:
 
 \`\`\`
 sga-loteamiento/
-├── public/ # Archivos estáticos
+├── public/              # Archivos estáticos
 ├── src/
-│ ├── components/ # Componentes reutilizables
-│ │ ├── layout/ # Layout principal
-│ │ ├── ui/ # Componentes UI (shadcn)
-│ │ └── ProtectedRoute.tsx
-│ ├── pages/ # Páginas/vistas principales
-│ │ ├── Login.tsx # Pantalla de login
-│ │ └── ...
-│ ├── services/ # Servicios API
-│ ├── store/ # Estado global (Zustand)
-│ │ └── authStore.ts
-│ ├── types/ # Tipos TypeScript
-│ ├── lib/ # Utilidades
-│ ├── App.tsx # Componente raíz con rutas
-│ └── main.tsx # Punto de entrada
-├── index.html # HTML base
-├── package.json # Dependencias
-├── vite.config.ts # Configuración Vite
-└── tailwind.config.js # Configuración Tailwind
+│   ├── components/      # Componentes reutilizables
+│   │   ├── layout/     # Layout principal
+│   │   ├── ui/         # Componentes UI (shadcn)
+│   │   └── ProtectedRoute.tsx
+│   ├── pages/          # Páginas/vistas principales
+│   │   ├── Login.tsx   # Pantalla de login
+│   │   └── ...
+│   ├── services/       # Servicios API
+│   ├── store/          # Estado global (Zustand)
+│   │   └── authStore.ts
+│   ├── types/          # Tipos TypeScript
+│   ├── lib/            # Utilidades
+│   ├── App.tsx         # Componente raíz con rutas
+│   └── main.tsx        # Punto de entrada
+├── index.html          # HTML base
+├── package.json        # Dependencias
+├── vite.config.ts      # Configuración Vite
+└── tailwind.config.js  # Configuración Tailwind
 \`\`\`
 
 ## Características Implementadas
 
 ### ✅ Sistema de Autenticación
-
 - Pantalla de login funcional
 - Rutas protegidas
 - Persistencia de sesión
 - Logout desde el menú de usuario
 
 ### ✅ Gestión de Usuarios
-
 - CRUD completo de usuarios
 - Niveles de acceso (1-4)
 - Gestión de contraseñas
 - Estado activo/inactivo
 
 ### ✅ Módulos Principales
-
 - Dashboard
 - Gestión Comercial (Ventas)
 - Tesorería y Cobranzas
@@ -184,7 +178,6 @@ sga-loteamiento/
 ## Soporte
 
 Para problemas o dudas, revisa:
-
 - README.md - Documentación completa
 - package.json - Lista de dependencias
 - vite.config.ts - Configuración del proyecto
