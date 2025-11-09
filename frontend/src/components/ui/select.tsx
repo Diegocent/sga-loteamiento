@@ -13,8 +13,29 @@ const SelectTrigger = React.forwardRef<
 >(({ className, children, ...props }, ref) => (
   <SelectPrimitive.Trigger
     ref={ref}
+    // stronger inline style to ensure visible background and text color across themes
+    style={(function () {
+      try {
+        // prefer theme vars when available, but fall back to explicit colors if variables aren't applied
+        const isDark =
+          typeof document !== "undefined" &&
+          document.documentElement.classList.contains("dark");
+        return {
+          backgroundColor: isDark ? "#0f172a" : "#ffffff",
+          color: isDark ? "#e6eef8" : "#0f172a",
+          opacity: 1,
+          WebkitAppearance: "none",
+          boxShadow: "0 1px 2px rgba(16,24,40,0.06)",
+        } as React.CSSProperties;
+      } catch (e) {
+        return {
+          backgroundColor: "#ffffff",
+          color: "#0f172a",
+        } as React.CSSProperties;
+      }
+    })()}
     className={cn(
-      "flex h-10 w-full items-center justify-between rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 [&>span]:line-clamp-1",
+      "flex h-10 w-full items-center justify-between rounded-md border border-input px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 [&>span]:line-clamp-1",
       className
     )}
     {...props}
@@ -106,27 +127,66 @@ const SelectLabel = React.forwardRef<
 ));
 SelectLabel.displayName = SelectPrimitive.Label.displayName;
 
-const SelectItem = React.forwardRef<
-  React.ElementRef<typeof SelectPrimitive.Item>,
-  React.ComponentPropsWithoutRef<typeof SelectPrimitive.Item>
->(({ className, children, ...props }, ref) => (
-  <SelectPrimitive.Item
-    ref={ref}
-    className={cn(
-      "relative flex w-full cursor-default select-none items-center rounded-sm py-1.5 pl-8 pr-2 text-sm outline-none focus:bg-accent focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
-      className
-    )}
-    {...props}
-  >
-    <span className="absolute left-2 flex h-3.5 w-3.5 items-center justify-center">
-      <SelectPrimitive.ItemIndicator>
-        <Check className="h-4 w-4" />
-      </SelectPrimitive.ItemIndicator>
-    </span>
+// SelectItem with hover fallback and defensive child rendering
+const SelectItemInner = ({ className, children, ...props }: any, ref: any) => {
+  const [hovered, setHovered] = React.useState(false);
+  const style: React.CSSProperties = hovered
+    ? { backgroundColor: "#f3f4f6", color: "#0f172a" }
+    : {};
 
-    <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
-  </SelectPrimitive.Item>
-));
+  // Defensive renderer: if a component type (function or lazy object) is passed
+  // as children (incorrectly), turn it into an element so React can render it
+  // instead of throwing "Objects are not valid as a React child".
+  const renderChild = (child: any) => {
+    try {
+      if (child == null) return child;
+      if (React.isValidElement(child)) return child;
+      // Function component passed directly
+      if (typeof child === "function")
+        return React.createElement(child as React.ComponentType);
+      // React.lazy returns an object with $$typeof and a render/_payload - handle that too
+      if (
+        typeof child === "object" &&
+        "$$typeof" in child &&
+        (child as any).render
+      ) {
+        return React.createElement(child as any);
+      }
+      return child;
+    } catch (e) {
+      // Fallback: if anything goes wrong just return the original child
+      return child;
+    }
+  };
+
+  return (
+    <SelectPrimitive.Item
+      ref={ref}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      style={style}
+      className={cn(
+        "relative flex w-full cursor-default select-none items-center rounded-sm py-1.5 pl-8 pr-2 text-sm outline-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
+        className
+      )}
+      {...props}
+    >
+      <span className="absolute left-2 flex h-3.5 w-3.5 items-center justify-center">
+        <SelectPrimitive.ItemIndicator>
+          <Check className="h-4 w-4" />
+        </SelectPrimitive.ItemIndicator>
+      </span>
+
+      <SelectPrimitive.ItemText>
+        {renderChild(children)}
+      </SelectPrimitive.ItemText>
+    </SelectPrimitive.Item>
+  );
+};
+
+const SelectItem = React.forwardRef(
+  SelectItemInner
+) as unknown as React.ForwardRefExoticComponent<any>;
 SelectItem.displayName = SelectPrimitive.Item.displayName;
 
 const SelectSeparator = React.forwardRef<

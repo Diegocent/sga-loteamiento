@@ -125,9 +125,29 @@ class Lote(db.Model):
         return 0
     
     def to_dict(self):
+        # Include related manzana and fraccion identifiers/numbers so the frontend
+        # grid can display 'fraccion', 'manzana' and 'lote' fields without extra
+        # client-side mapping.
+        manzana_num = None
+        fraccion_num = None
+        fraccion_nombre = None
+        fraccion_id = None
+        if hasattr(self, 'manzana') and self.manzana is not None:
+            try:
+                manzana_num = self.manzana.numero
+                if hasattr(self.manzana, 'fraccion') and self.manzana.fraccion is not None:
+                    fraccion_num = self.manzana.fraccion.numero
+                    fraccion_nombre = self.manzana.fraccion.nombre
+                    fraccion_id = self.manzana.fraccion.id
+            except Exception:
+                # defensive: ignore attribute errors
+                pass
+
         return {
             'id': self.id,
+            # Keep original numeric lote as 'numero' but also expose 'lote' for UI
             'numero': self.numero,
+            'lote': self.numero,
             'cuenta_catastral': self.cuenta_catastral,
             'precio': self.precio,
             'estado': self.estado,
@@ -141,7 +161,12 @@ class Lote(db.Model):
             'lindero_sur': self.lindero_sur,
             'lindero_este': self.lindero_este,
             'lindero_oeste': self.lindero_oeste,
-            'notas': self.notas
+            'notas': self.notas,
+            # friendly fields for frontend
+            'manzana': manzana_num,
+            'fraccion': fraccion_num,
+            'fraccion_nombre': fraccion_nombre,
+            'fraccion_id': fraccion_id,
         }
 
 class Cliente(db.Model):
@@ -187,6 +212,23 @@ class Cliente(db.Model):
             'telefono_movil': self.telefono_movil,
             'notas': self.notas,
             'activo': self.activo
+        }
+
+
+class Pais(db.Model):
+    __tablename__ = 'paises'
+
+    id = db.Column(db.Integer, primary_key=True)
+    nombre = db.Column(db.String(100), nullable=False, unique=True)
+    codigo = db.Column(db.String(10))
+    activo = db.Column(db.Boolean, default=True)
+
+    def to_dict(self):
+        return {
+            'id': self.id,
+            'nombre': self.nombre,
+            'codigo': self.codigo,
+            'activo': self.activo,
         }
 
 class Vendedor(db.Model):

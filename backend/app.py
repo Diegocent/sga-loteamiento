@@ -7,6 +7,41 @@ from config import get_config
 from models import db, bcrypt, Usuario
 from datetime import datetime
 
+# Apply per-connection SQLite PRAGMAs (journal_mode=WAL, foreign_keys, busy_timeout,
+# synchronous) using SQLAlchemy events. This runs only for sqlite3 connections and
+# is safe to keep enabled even if the project uses a different database engine.
+from sqlalchemy import event
+from sqlalchemy.engine import Engine
+import sqlite3
+
+
+@event.listens_for(Engine, "connect")
+def _set_sqlite_pragma(dbapi_connection, connection_record):
+    # Only apply for sqlite3 connections
+    if isinstance(dbapi_connection, sqlite3.Connection):
+        cursor = dbapi_connection.cursor()
+        try:
+            # Enable WAL for better concurrency
+            cursor.execute("PRAGMA journal_mode=WAL;")
+        except Exception:
+            # Not critical; continue
+            pass
+        try:
+            cursor.execute("PRAGMA foreign_keys=ON;")
+        except Exception:
+            pass
+        try:
+            cursor.execute("PRAGMA synchronous=NORMAL;")
+        except Exception:
+            pass
+        try:
+            # busy_timeout expects milliseconds
+            cursor.execute("PRAGMA busy_timeout=30000;")
+        except Exception:
+            pass
+        finally:
+            cursor.close()
+
 # Cargar variables de entorno
 load_dotenv()
 
@@ -20,7 +55,8 @@ app.config.from_object(get_config())
 db.init_app(app)
 bcrypt.init_app(app)
 jwt = JWTManager(app)
-CORS(app)
+# Enable CORS for all routes and origins (helps ensure error responses also include CORS headers)
+CORS(app, resources={r"/*": {"origins": "*"}}, supports_credentials=True)
 
 # Registrar blueprints (rutas)
 from routes.auth import auth_bp
@@ -51,7 +87,14 @@ def not_found(error):
 @app.errorhandler(500)
 def internal_error(error):
     db.session.rollback()
-    return jsonify({'error': 'Error interno del servidor'}), 500
+    # Include error detail to help debugging only when app is in debug mode
+    payload = {'error': 'Error interno del servidor'}
+    if app.debug:
+        try:
+            payload['detail'] = str(error)
+        except Exception:
+            payload['detail'] = None
+    return jsonify(payload), 500
 
 def create_app():
     """Factory function para crear la aplicación"""

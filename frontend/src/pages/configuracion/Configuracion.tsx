@@ -21,41 +21,66 @@ import {
 import { Checkbox } from "@/components/ui/checkbox";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Save, Database } from "lucide-react";
+import { apiService } from "@/services/api";
 
 export function Configuracion() {
-  const [countries, setCountries] = useState<string[]>([]);
+  const [countries, setCountries] = useState<any[]>([]);
   const [newCountry, setNewCountry] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem("sga_countries");
-      if (saved) setCountries(JSON.parse(saved));
-    } catch (e) {
-      // ignore
-    }
+    let mounted = true;
+    const load = async () => {
+      setLoading(true);
+      try {
+        const resp = await apiService.getPaises();
+        if (!mounted) return;
+        // resp may be an array or wrapped
+        const list = (resp && (resp.data || resp)) || [];
+        setCountries(list as any[]);
+      } catch (err: any) {
+        setError(String(err));
+      } finally {
+        setLoading(false);
+      }
+    };
+    load();
+    return () => {
+      mounted = false;
+    };
   }, []);
 
-  function persist(list: string[]) {
-    setCountries(list);
-    try {
-      localStorage.setItem("sga_countries", JSON.stringify(list));
-    } catch (e) {}
-  }
-
-  function addCountry() {
+  async function addCountry() {
     const val = newCountry.trim();
     if (!val) return;
-    if (countries.includes(val)) return;
-    persist([...countries, val]);
-    setNewCountry("");
+    if (countries.find((c) => c.nombre === val)) return;
+    try {
+      setLoading(true);
+      const created = await apiService.createPais({ nombre: val });
+      const item = (created && (created.data || created)) || created;
+      setCountries((s) => [item, ...s]);
+      setNewCountry("");
+    } catch (err: any) {
+      setError(String(err));
+    } finally {
+      setLoading(false);
+    }
   }
 
-  function removeCountry(idx: number) {
-    const copy = [...countries];
-    copy.splice(idx, 1);
-    persist(copy);
+  async function removeCountry(idx: number) {
+    const c = countries[idx];
+    if (!c) return;
+    try {
+      setLoading(true);
+      await apiService.deletePais(c.id);
+      setCountries((s) => s.filter((x) => x.id !== c.id));
+    } catch (err: any) {
+      setError(String(err));
+    } finally {
+      setLoading(false);
+    }
   }
-
   return (
     <div className="space-y-6">
       <div>
@@ -212,7 +237,7 @@ export function Configuracion() {
             <div className="space-y-2">
               <Label htmlFor="ubicacionBackup">Ubicación</Label>
               <div className="flex gap-2">
-                <Input id="ubicacionBackup" placeholder="C:\\Backups" />
+                <Input id="ubicacionBackup" placeholder="C:\Backups" />
                 <Button variant="outline" size="sm">
                   Examinar
                 </Button>
@@ -252,7 +277,9 @@ export function Configuracion() {
                 <Input
                   id="nuevoPais"
                   value={newCountry}
-                  onChange={(e) => setNewCountry(e.target.value)}
+                  onChange={(e) =>
+                    setNewCountry((e.target as HTMLInputElement).value)
+                  }
                   placeholder="Nombre del país"
                 />
                 <Button onClick={addCountry}>Agregar</Button>
@@ -264,22 +291,25 @@ export function Configuracion() {
           <div>
             <Label>Países configurados</Label>
             <div className="mt-2 space-y-2">
-              {countries.length === 0 && (
+              {loading && (
+                <div className="text-sm text-muted-foreground">Cargando...</div>
+              )}
+              {!loading && countries.length === 0 && (
                 <div className="text-sm text-muted-foreground">
                   No hay países configurados
                 </div>
               )}
-              {countries.map((c, i) => (
+              {countries.map((c) => (
                 <div
-                  key={c}
+                  key={c.id}
                   className="flex items-center justify-between bg-slate-50 p-2 rounded"
                 >
-                  <div>{c}</div>
+                  <div>{c.nombre}</div>
                   <div>
                     <Button
                       variant="ghost"
                       size="sm"
-                      onClick={() => removeCountry(i)}
+                      onClick={() => removeCountry(countries.indexOf(c))}
                     >
                       Eliminar
                     </Button>

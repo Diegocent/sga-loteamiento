@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { apiService } from "@/services/api";
 
 interface User {
   id: string;
@@ -23,23 +24,34 @@ export const useAuthStore = create<AuthState>()(
       user: null,
       isAuthenticated: false,
       login: async (usuario: string, password: string) => {
-        // Simulación de login - conectar con backend
-        // Usuario demo: admin / admin123
-        if (usuario === "admin" && password === "admin123") {
-          const user: User = {
-            id: "1",
-            usuario: "admin",
-            nombre: "Administrador",
-            iniciales: "ADM",
-            nivelAcceso: 1,
-            activo: true,
-          };
-          set({ user, isAuthenticated: true });
-          return true;
+        try {
+          const resp: any = await apiService.login(usuario, password);
+          // resp expected: { token: string, usuario: {...} }
+          if (resp && resp.token) {
+            // store token for ApiService
+            try {
+              localStorage.setItem("auth_token", resp.token);
+              // optional: store user in localStorage too
+              localStorage.setItem("auth_user", JSON.stringify(resp.usuario));
+            } catch (e) {
+              // ignore localStorage errors
+            }
+            set({ user: resp.usuario, isAuthenticated: true });
+            return true;
+          }
+          return false;
+        } catch (err) {
+          console.error("Login error:", err);
+          return false;
         }
-        return false;
       },
       logout: () => {
+        try {
+          localStorage.removeItem("auth_token");
+          localStorage.removeItem("auth_user");
+        } catch (e) {
+          // ignore
+        }
         set({ user: null, isAuthenticated: false });
       },
     }),

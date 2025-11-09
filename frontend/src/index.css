@@ -56,4 +56,21 @@
   body {
     @apply bg-background text-foreground;
   }
+  /* Make placeholders visually lighter than real values so they don't confuse users */
+  input::placeholder,
+  textarea::placeholder,
+  select::placeholder,
+  /* Radix SelectValue uses [data-placeholder] on the element when showing placeholder */
+  [data-placeholder] {
+    /* use muted-foreground but reduce opacity for a lighter look */
+    color: hsl(var(--muted-foreground) / 0.6);
+  }
+
+  /* Slightly different contrast in dark mode */
+  .dark [data-placeholder],
+  .dark input::placeholder,
+  .dark textarea::placeholder,
+  .dark select::placeholder {
+    color: hsl(var(--muted-foreground) / 0.5);
+  }
 }

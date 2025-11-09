@@ -66,6 +66,182 @@ class ApiService {
     return this.request("/auth/me");
   }
 
+  // CATALOGOS / MAESTROS
+  async getFracciones() {
+    return this.request("/catalogos/fracciones");
+  }
+
+  async getFraccion(id: number) {
+    return this.request(`/catalogos/fracciones/${id}`);
+  }
+
+  async createFraccion(payload: any) {
+    return this.request(`/catalogos/fracciones`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async updateFraccion(id: number, payload: any) {
+    return this.request(`/catalogos/fracciones/${id}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async deleteFraccion(id: number) {
+    return this.request(`/catalogos/fracciones/${id}`, { method: "DELETE" });
+  }
+
+  async getClientes() {
+    return this.request("/catalogos/clientes");
+  }
+
+  async getCliente(id: number) {
+    return this.request(`/catalogos/clientes/${id}`);
+  }
+
+  async createCliente(payload: any) {
+    return this.request(`/catalogos/clientes`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async updateCliente(id: number, payload: any) {
+    return this.request(`/catalogos/clientes/${id}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async deleteCliente(id: number) {
+    return this.request(`/catalogos/clientes/${id}`, { method: "DELETE" });
+  }
+
+  async getVendedores() {
+    return this.request("/catalogos/vendedores");
+  }
+
+  async getVendedor(id: number) {
+    return this.request(`/catalogos/vendedores/${id}`);
+  }
+
+  async createVendedor(payload: any) {
+    return this.request(`/catalogos/vendedores`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async updateVendedor(id: number, payload: any) {
+    return this.request(`/catalogos/vendedores/${id}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async deleteVendedor(id: number) {
+    return this.request(`/catalogos/vendedores/${id}`, { method: "DELETE" });
+  }
+
+  async getTiposComision() {
+    return this.request("/catalogos/tipos-comision");
+  }
+
+  async getTipoComision(id: number) {
+    return this.request(`/catalogos/tipos-comision/${id}`);
+  }
+
+  async createTipoComision(payload: any) {
+    return this.request(`/catalogos/tipos-comision`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async updateTipoComision(id: number, payload: any) {
+    return this.request(`/catalogos/tipos-comision/${id}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async deleteTipoComision(id: number) {
+    return this.request(`/catalogos/tipos-comision/${id}`, {
+      method: "DELETE",
+    });
+  }
+
+  async getUsuarios() {
+    return this.request("/catalogos/usuarios");
+  }
+
+  async getUsuario(id: number) {
+    return this.request(`/catalogos/usuarios/${id}`);
+  }
+
+  async createUsuario(payload: any) {
+    return this.request(`/catalogos/usuarios`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async updateUsuario(id: number, payload: any) {
+    return this.request(`/catalogos/usuarios/${id}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async deleteUsuario(id: number) {
+    return this.request(`/catalogos/usuarios/${id}`, { method: "DELETE" });
+  }
+
+  // LOTES
+  async getLotes() {
+    return this.request("/catalogos/lotes");
+  }
+
+  async getLote(id: number) {
+    return this.request(`/catalogos/lotes/${id}`);
+  }
+
+  async createLote(payload: any) {
+    return this.request(`/catalogos/lotes`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async updateLote(id: number, payload: any) {
+    return this.request(`/catalogos/lotes/${id}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async deleteLote(id: number) {
+    return this.request(`/catalogos/lotes/${id}`, { method: "DELETE" });
+  }
+
+  // PAISES
+  async getPaises() {
+    return this.request("/catalogos/paises");
+  }
+
+  async createPais(payload: any) {
+    return this.request(`/catalogos/paises`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async deletePais(id: number) {
+    return this.request(`/catalogos/paises/${id}`, { method: "DELETE" });
+  }
+
   // ... (rest of service methods omitted for brevity in file copy)
 }
 
