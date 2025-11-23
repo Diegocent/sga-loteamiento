@@ -1,6 +1,10 @@
-# Ignore Python byte-compiled files and caches
+# Ignore Python byte-compiled files and caches (recursive)
 __pycache__/
+**/__pycache__/
 *.py[cod]
+**/*.py[cod]
+*.pyc
+**/*.pyc
 *$py.class
 
 # C extensions
@@ -22,7 +26,9 @@ venv.bak/
 
 # Test / type checking caches
 .pytest_cache/
+**/.pytest_cache/
 .mypy_cache/
+**/.mypy_cache/
 
 # General caches
 .cache/
