@@ -1,0 +1,55 @@
+# Ignore Python byte-compiled files and caches
+__pycache__/
+*.py[cod]
+*$py.class
+
+# C extensions
+*.so
+
+# Distribution / packaging
+build/
+dist/
+*.egg-info/
+pip-wheel-metadata/
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+env.bak/
+venv.bak/
+
+# Test / type checking caches
+.pytest_cache/
+.mypy_cache/
+
+# General caches
+.cache/
+.webassets-cache
+
+# Coverage
+.coverage
+htmlcov/
+.coverage.*
+
+# Flask instance folder
+instance/
+
+# IDEs
+.vscode/
+.idea/
+*.sublime-project
+*.sublime-workspace
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Python version managers
+.python-version
+
+# Misc
+__MACOSX/
+
+# End of backend .gitignore
