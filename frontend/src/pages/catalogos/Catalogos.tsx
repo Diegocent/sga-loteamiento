@@ -17,7 +17,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Textarea } from "@/components/ui/textarea";
 import { DataGrid, type GridColDef } from "@mui/x-data-grid";
 import { esGridLocale } from "@/lib/gridLocale";
-import { Save, Plus, Trash2, Eye, Edit } from "lucide-react";
+import { Save, Plus, Trash2, Eye, Edit, Check, X } from "lucide-react";
 import { apiService } from "@/services/api";
 import {
   Dialog,
@@ -28,6 +28,282 @@ import {
   DialogFooter,
   DialogClose,
 } from "@/components/ui/dialog";
+import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
+
+// Mapping departments -> districts (source provided by user)
+const DISTRITOS_POR_DEPARTAMENTO: Record<string, string[]> = {
+  CAPITAL: ["ASUNCIÓN"],
+  CONCEPCIÓN: [
+    "CONCEPCIÓN",
+    "BELÉN",
+    "HORQUETA",
+    "LORETO",
+    "SAN CARLOS",
+    "SAN LÁZARO",
+    "YVY YA'Ú",
+    "AZOTEY",
+    "SGTO. JOSÉ FÉLIX LÓPEZ",
+    "SAN ALFREDO",
+    "PASO BARRETO",
+    "ITACUÁ",
+    "PASO HORQUETA",
+    "ARROYITO",
+  ],
+  "SAN PEDRO": [
+    "SAN PEDRO DEL YKUAMANDIYÚ",
+    "ANTEQUERA",
+    "CHORE",
+    "GRAL. ELIZARDO AQUINO",
+    "ITACURUBÍ DEL ROSARIO",
+    "LIMA",
+    "NUEVA GERMANIA",
+    "SAN ESTANISLAO",
+    "SAN PABLO",
+    "TACUATÍ",
+    "UNIÓN",
+    "25 DE DICIEMBRE",
+    "VILLA DEL ROSARIO",
+    "GRAL. RESQUÍN",
+    "YATAITY DEL NORTE",
+    "GUAJAYVÍ",
+    "CAPIIBARY",
+    "SANTA ROSA DEL AGUARAY",
+    "YRYBUCUÁ",
+    "LIBERACIÓN",
+    "SAN JOSÉ DEL ROSARIO",
+    "SAN VICENTE PANCHOLO",
+  ],
+  CORDILLERA: [
+    "CAACUPÉ",
+    "ALTOS",
+    "ARROYOS Y ESTEROS",
+    "ATYRÁ",
+    "CARAGUATAY",
+    "EMBOSCADA",
+    "EUSEBIO AYALA",
+    "ISLA PUCÚ",
+    "ITACURUBÍ DE LA CORDILLERA",
+    "JUAN DE MENA",
+    "LOMA GRANDE",
+    "MBOCAYATY DEL YHAGUY",
+    "NUEVA COLOMBIA",
+    "PIRIBEBUY",
+    "PRIMERO DE MARZO",
+    "SAN BERNARDINO",
+    "SANTA ELENA",
+    "SAN JOSÉ OBRERO",
+    "TOBATÍ",
+    "VALENZUELA",
+  ],
+  GUAIRÁ: [
+    "VILLARRICA",
+    "BORJA",
+    "CAPITÁN MAURICIO JOSÉ TROCHE",
+    "COLONIA INDEPENDENCIA",
+    "DR. BOTRELL",
+    "FÉLIX PÉREZ CARDOZO",
+    "GARAMBARÉ",
+    "ITAPÉ",
+    "ITURBE",
+    "JOSÉ FASSARDI",
+    "MBOCAYATY",
+    "NATALICIO TALAVERA",
+    "ÑUMÍ",
+    "PASO YOBÁI",
+    "SAN SALVADOR",
+    "TEBAICUARY",
+    "YATAITY DEL GUAIRÁ",
+  ],
+  CAAGUAZÚ: [
+    "CAAGUAZÚ",
+    "CORONEL OVIEDO",
+    "DR. J. EULOGIO ESTIGARRIBIA",
+    "DR. JUAN MANUEL FRUTOS",
+    "SAN JOAQUÍN",
+    "SAN JOSÉ DE LOS ARROYOS",
+    "LA PASTORA",
+    "NUEVA TOLEDO",
+    "VAQUERÍA",
+    "YHÚ",
+    "3 DE FEBRERO",
+    "CARAYAÓ",
+    "MCAL. FCO. SOLANO LÓPEZ",
+    "NUEVA LONDRES",
+    "RAÚL ARSENIO OVIEDO",
+    "REPATRIACIÓN",
+    "R.I. 3 CORRALES",
+    "SIMÓN BOLIVAR",
+  ],
+  CAAZAPÁ: [
+    "CAAZAPÁ",
+    "3 DE MAYO",
+    "ABAÍ",
+    "BUENA VISTA",
+    "CORONEL MACIEL",
+    "DR. MOISÉS S. BERTONI",
+    "FULGENCIO YEGROS",
+    "GRAL. HIGINIO MORÍNIGO",
+    "SAN JUAN NEPOMUCENO",
+    "TAVAÍ",
+    "YUTY",
+  ],
+  ITAPÚA: [
+    "ENCARNACIÓN",
+    "CAMBYRETÁ",
+    "CAPITÁN MIRANDA",
+    "CORONEL BOGADO",
+    "FRAM",
+    "GENERAL ARTIGAS",
+    "HOHENAU",
+    "JESÚS DE TAVARANGUÉ",
+    "LA PAZ",
+    "OBLIGADO",
+    "PIRAPÓ",
+    "SAN COSME Y DAMIÁN",
+    "SAN JUAN DEL PARANÁ",
+    "SAN PEDRO DEL PARANÁ",
+    "TRINIDAD",
+    "NATALIO",
+    "CARMEN DEL PARANÁ",
+    "YATYTAY",
+    "MAYOR JOSÉ D. OTAÑO",
+    "SAN RAFAEL DEL PARANÁ",
+    "BELLA VISTA",
+    "CAPITÁN MEZA",
+    "EDELIRA",
+    "ITAPÚA POTY",
+    "ALTO VERÁ",
+    "TOMÁS ROMERO PEREIRA",
+  ],
+  MISIONES: [
+    "SAN JUAN BAUTISTA",
+    "AYOLAS",
+    "SAN IGNACIO GUAZÚ",
+    "SANTA MARÍA DE FE",
+    "SANTIAGO",
+    "VILLA FLORIDA",
+    "YABEBIRY",
+    "SAN MIGUEL",
+    "SAN PATRICIO",
+    "SANTA ROSA",
+  ],
+  PARAGUARÍ: [
+    "PARAGUARÍ",
+    "CARAPEGUÁ",
+    "ACAHAY",
+    "CAAPUCÚ",
+    "CABALLERO",
+    "ESCOBER",
+    "LA COLMENA",
+    "MBUYAPEY",
+    "PIRAYÚ",
+    "QUIINDY",
+    "QUYQUYHÓ",
+    "SAN ROQUE GONZÁLEZ DE SANTA CRUZ",
+    "SAPUCAI",
+    "TEBICUARYMÍ",
+    "YAGUARÓN",
+    "YBYCUÍ",
+    "YBYTYMÍ",
+    "MARÍA ANTONIA",
+  ],
+  "ALTO PARANÁ": [
+    "CIUDAD DEL ESTE",
+    "DOCTOR JUAN LEÓN MALLORQUÍN",
+    "DOCTOR RAÚL PEÑA",
+    "DOMINGO MARTÍNEZ DE IRALA",
+    "HERNANDARIAS",
+    "IRUÑA",
+    "ITAKYRY",
+    "JUAN EMILIO O'LEARY",
+    "LOS CEDRALES",
+    "MBARACAYÚ",
+    "MINGA GUAZÚ",
+    "MINGA PORÁ",
+    "NARANJAL",
+    "ÑACUNDAY",
+    "PRESIDENTE FRANCO",
+    "SAN ALBERTO",
+    "SAN CRISTÓBAL",
+    "SANTA FE DEL PARANÁ",
+    "SANTA RITA",
+    "SANTA ROSA DEL MONDAY",
+    "TAVAPY",
+    "YGUAZÚ",
+  ],
+  CENTRAL: [
+    "AREGUÁ",
+    "CAPIATÁ",
+    "FERNANDO DE LA MORA",
+    "GUARAMBARÉ",
+    "ITÁ",
+    "ITAUGUÁ",
+    "J. AUGUSTO SALDÍVAR",
+    "LAMBARÉ",
+    "LIMPIO",
+    "LUQUE",
+    "MARIANO ROQUE ALONSO",
+    "ÑEMBY",
+    "NUEVA ITALIA",
+    "SAN ANTONIO",
+    "SAN LORENZO",
+    "VILLA ELISA",
+    "VILLETTA",
+    "YPACARAÍ",
+    "YPANÉ",
+  ],
+  ÑEEMBUCÚ: [
+    "PILAR",
+    "CERRITO",
+    "DESMOCHADOS",
+    "GENERAL JOSÉ EDUVIGIS DÍAS",
+    "GUAZÚ CUÁ",
+    "HUMAITÁ",
+    "ISLA UMBÚ",
+    "LAURELES",
+    "PASO DE PATRIA",
+    "SAN JUAN BAUTISTA DE ÑEEMBUCÚ",
+    "TACUARAS",
+    "VILLA FRANCA",
+    "VILLA OLIVA",
+    "VILLALBÍN",
+  ],
+  AMAMBAY: ["PEDRO JUAN CABALLERO", "BELLA VISTA NORTE", "CAPITÁN BADO", "KARAPAÍ", "ZANJA PYTÁ", "CERRO CORÁ"],
+  CANINDEYÚ: [
+    "SALTO DEL GUAIRÁ",
+    "CORPUS CHRISTI",
+    "CURUGUATY",
+    "GENERAL FRANCISCO CABALLERO ÁLVAREZ",
+    "ITANARÁ",
+    "KATUETÉ",
+    "LA PALOMA",
+    "NUEVA ESPERANZA",
+    "VILLA YGATIMÍ",
+    "YASY CAÑY",
+    "YPEJHÚ",
+    "LAUREL",
+    "PUERTO ADELA",
+    "MARACANÁ",
+    "YBY PYTA",
+    "YBYRAROBANÁ",
+  ],
+  "PDTE. HAYES": [
+    "VILLA HAYES",
+    "BENJAMÍN ACEVAL",
+    "DOCTOR JOSÉ FALCÓN",
+    "GENERAL BRUGUEZ",
+    "NANAWA",
+    "PUERTO PINASCO",
+    "TENIENTE IRALA FERNÁNDEZ",
+    "NUEVA ASUNCIÓN",
+    "CAMPO ACEVAL",
+    "TENIENTE ESTEBAN MARTÍNEZ",
+  ],
+  "ALTO PARAGUAY": ["FUERTE OLIMPO", "BAHÍA NEGRA", "CAPITÁN CARMELO PERALTA", "PUERTO CASADO"],
+  BOQUERON: ["FILADELFIA", "LOMA PLATA", "MARISCAL ESTIGARRIBIA", "BOQUERÓN"],
+};
+
+const DEPARTAMENTOS_LIST = Object.keys(DISTRITOS_POR_DEPARTAMENTO);
 
 const fraccionesColumns: GridColDef[] = [
   { field: "numero", headerName: "Número", width: 100, flex: 0.8 },
@@ -80,33 +356,6 @@ export const clientesColumns: GridColDef[] = [
   },
 ];
 
-export const mockClientes = [
-  {
-    id: 1,
-    codigo: "CLI-001",
-    nombre: "Juan",
-    apellido: "Pérez",
-    ci: "1.234.567",
-    telefono: "0981-123456",
-  },
-  {
-    id: 2,
-    codigo: "CLI-002",
-    nombre: "María",
-    apellido: "González",
-    ci: "2.345.678",
-    telefono: "0982-234567",
-  },
-  {
-    id: 3,
-    codigo: "CLI-003",
-    nombre: "Carlos",
-    apellido: "Rodríguez",
-    ci: "3.456.789",
-    telefono: "0983-345678",
-  },
-];
-
 export const vendedoresColumns: GridColDef[] = [
   // show the DB id directly as the vendor code
   { field: "id", headerName: "Código", width: 100, flex: 0.8 },
@@ -137,25 +386,6 @@ export const vendedoresColumns: GridColDef[] = [
         </Button>
       </div>
     ),
-  },
-];
-
-export const mockVendedores = [
-  {
-    id: 1,
-    codigo: "VEN-001",
-    nombre: "Pedro Martínez",
-    ci: "4.567.890",
-    telefono: "0984-456789",
-    activo: true,
-  },
-  {
-    id: 2,
-    codigo: "VEN-002",
-    nombre: "Ana López",
-    ci: "5.678.901",
-    telefono: "0985-567890",
-    activo: true,
   },
 ];
 
@@ -282,23 +512,130 @@ export function Catalogos() {
   const [dialogTab, setDialogTab] = useState<string | null>(null);
   const [currentRecord, setCurrentRecord] = useState<any>(null);
   const [formData, setFormData] = useState<Record<string, any>>({});
+  // Controlled state for fracciones departamento to ensure reliable population
+  const [fraccionDepartamento, setFraccionDepartamento] = useState<string>("");
+  const [fraccionDistrito, setFraccionDistrito] = useState<string>("");
+  const [distritoOptions, setDistritoOptions] = useState<string[]>([]);
+  // Controlled fields for cliente selects so selection persists and is readable
+  const [clientePais, setClientePais] = useState<string>("");
+  const [clienteEstadoCivil, setClienteEstadoCivil] = useState<string>("");
+  const [clienteSexo, setClienteSexo] = useState<string>("");
+  // Controlled client code (read-only) to ensure consistency
+  const [clienteCodigo, setClienteCodigo] = useState<string>("");
+  // Controlled vendor code (read-only) to ensure consistency
+  const [vendedorCodigo, setVendedorCodigo] = useState<string>("");
+  // Controlled commission code (read-only)
+  const [comisionCodigo, setComisionCodigo] = useState<string>("");
+  // Controlled usuario code (read-only) and fields
+  const [usuarioCodigo, setUsuarioCodigo] = useState<string>("");
+  const [usuarioNivelAcceso, setUsuarioNivelAcceso] = useState<string>("4");
+  const [usuarioActivo, setUsuarioActivo] = useState<boolean>(true);
+  // Controlled booleans for fraccion commission flags
+  const [fraccionPorAdministracion, setFraccionPorAdministracion] = useState<boolean>(false);
+  const [fraccionPorVenta, setFraccionPorVenta] = useState<boolean>(false);
   // Draft state for the Lote form so values persist while the form is open
   const [loteDraft, setLoteDraft] = useState<Record<string, any>>({});
+  const [formMode, setFormMode] = useState<"view" | "edit" | "create">("create");
+
+  // Delete confirmation modal state
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<{
+    tab?: string;
+    id?: number | null;
+    row?: any;
+  }>({});
+
+  // Notification state (simple alert at top)
+  const [notification, setNotification] = useState<{
+    type: "success" | "error" | null;
+    title?: string;
+    message: string;
+  }>({ type: null, message: "" });
+
+  const showNotification = (
+    type: "success" | "error",
+    message?: string,
+    title?: string
+  ) => {
+    // debug log to verify runtime calls
+    // eslint-disable-next-line no-console
+    console.log("showNotification", type, message, title);
+
+    if (type === "success") {
+      setNotification({
+        type,
+        title: title ?? "Proceso Completado",
+        message: message ?? "El registro ha sido eliminado con exito",
+      });
+    } else {
+      setNotification({
+        type,
+        title: title ?? "Error",
+        message: message ?? "",
+      });
+    }
+
+    window.setTimeout(() => setNotification({ type: null, message: "" }), 4000);
+  };
 
   const openView = (tab: string, row: any) => {
-    setDialogTab(tab);
-    setDialogMode("view");
+    // Open the corresponding create/edit form in view mode and populate fields
     setCurrentRecord(row);
-    setFormData(row || {});
-    setDialogOpen(true);
+    setFormMode("view");
+    setShowForm((s) => ({ ...s, [tab]: true }));
+    // if lote, populate controlled draft
+    if (tab === "lotes") {
+      // normalize row fields into loteDraft shape expected by the form
+      setLoteDraft({
+        fraccion__val: String(row.fraccion ?? row.fraccion_id ?? ""),
+        manzana: row.manzana ?? row.manzana ?? "",
+        numero: row.numero ?? row.lote ?? "",
+        cuenta_catastral: row.cuenta_catastral ?? row.cuentaCatastral ?? "",
+        precio: row.precio ?? "",
+        estado: row.estado ?? "",
+        notas: row.notas ?? "",
+        frente: row.frente ?? "",
+        fondo: row.fondo ?? "",
+        superficie: row.superficie ?? "",
+        ladoA: row.lado_a ?? row.ladoA ?? "",
+        ladoB: row.lado_b ?? row.ladoB ?? "",
+        ladoX: row.lado_x ?? row.ladoX ?? "",
+        lindero_norte: row.lindero_norte ?? "",
+        lindero_sur: row.lindero_sur ?? "",
+        lindero_este: row.lindero_este ?? "",
+        lindero_oeste: row.lindero_oeste ?? "",
+      });
+    }
+    // populate DOM fields after render
+    setTimeout(() => populateFormFields(tab, row, "view"), 50);
   };
 
   const openEdit = (tab: string, row: any) => {
-    setDialogTab(tab);
-    setDialogMode("edit");
     setCurrentRecord(row);
-    setFormData(row ? { ...row } : {});
-    setDialogOpen(true);
+    setFormMode("edit");
+    setShowForm((s) => ({ ...s, [tab]: true }));
+    if (tab === "lotes") {
+      setLoteDraft({
+        fraccion__val: String(row.fraccion ?? row.fraccion_id ?? ""),
+        manzana: row.manzana ?? row.manzana ?? "",
+        numero: row.numero ?? row.lote ?? "",
+        cuenta_catastral: row.cuenta_catastral ?? row.cuentaCatastral ?? "",
+        precio: row.precio ?? "",
+        estado: row.estado ?? "",
+        notas: row.notas ?? "",
+        frente: row.frente ?? "",
+        fondo: row.fondo ?? "",
+        superficie: row.superficie ?? "",
+        ladoA: row.lado_a ?? row.ladoA ?? "",
+        ladoB: row.lado_b ?? row.ladoB ?? "",
+        ladoX: row.lado_x ?? row.ladoX ?? "",
+        lindero_norte: row.lindero_norte ?? "",
+        lindero_sur: row.lindero_sur ?? "",
+        lindero_este: row.lindero_este ?? "",
+        lindero_oeste: row.lindero_oeste ?? "",
+      });
+    }
+    setTimeout(() => populateFormFields(tab, row, "edit"), 50);
   };
 
   const closeDialog = () => {
@@ -317,12 +654,19 @@ export function Catalogos() {
     try {
       const id = currentRecord.id;
       switch (dialogTab) {
-        case "fracciones":
-          await apiService.updateFraccion(id, formData);
+        case "fracciones": {
+          // Ensure departamento/distrito from controlled state are included when saving dialog edits
+          const payloadFraccion = {
+            ...formData,
+            departamento: formData.departamento ?? fraccionDepartamento ?? getValue("departamento"),
+            distrito: formData.distrito ?? fraccionDistrito ?? getValue("distrito"),
+          };
+          await apiService.updateFraccion(id, payloadFraccion);
           setFracciones((s) =>
-            s.map((r) => (r.id === id ? { ...r, ...formData } : r))
+            s.map((r) => (r.id === id ? { ...r, ...payloadFraccion } : r))
           );
           break;
+        }
         case "lotes":
           await apiService.updateLote(id, formData);
           setLotes((s) =>
@@ -361,14 +705,77 @@ export function Catalogos() {
   };
 
   const handleDialogDelete = async () => {
+    // Open the central delete confirmation modal for the current dialog record
     if (!dialogTab || !currentRecord) return;
-    const ok = window.confirm("¿Estás seguro que desea eliminar el registro?");
-    if (!ok) return;
+    openDeleteConfirm(dialogTab, currentRecord);
+  };
+
+  const openDeleteConfirm = (tab: string, rowOrId: any) => {
+    const id = rowOrId?.id ?? rowOrId ?? null;
+    setDeleteTarget({ tab, id, row: rowOrId });
+    setDeleteConfirmOpen(true);
+  };
+
+  const confirmDelete = async () => {
+    const tab = deleteTarget.tab;
+    const id = deleteTarget.id;
+    if (!tab || !id) {
+      setDeleteConfirmOpen(false);
+      return;
+    }
+    // Close modal immediately for snappier UX
+    setDeleteConfirmOpen(false);
+
     try {
-      await handleDelete(dialogTab, currentRecord.id);
-      closeDialog();
+      await handleDelete(tab, id as number);
+
+      // if the deleted item is currently open in dialog, close it
+      if (dialogOpen && currentRecord && currentRecord.id === id) {
+        closeDialog();
+      }
+
+      // Refresh the corresponding table by re-fetching from API
+      const normalizeResp = (r: any) => (r && r.data ? r.data : r || []);
+      switch (tab) {
+        case "fracciones": {
+          const resp = await apiService.getFracciones();
+          setFracciones(normalizeResp(resp));
+          break;
+        }
+        case "lotes": {
+          const resp = await apiService.getLotes();
+          setLotes(normalizeResp(resp));
+          break;
+        }
+        case "clientes": {
+          const resp = await apiService.getClientes();
+          setClientes(normalizeResp(resp));
+          break;
+        }
+        case "vendedores": {
+          const resp = await apiService.getVendedores();
+          setVendedores(normalizeResp(resp));
+          break;
+        }
+        case "comisiones": {
+          const resp = await apiService.getTiposComision();
+          setComisiones(normalizeResp(resp));
+          break;
+        }
+        case "usuarios": {
+          const resp = await apiService.getUsuarios();
+          setUsuarios(normalizeResp(resp));
+          break;
+        }
+      }
+      // show success notification
+      showNotification("success", "Registro eliminado correctamente");
     } catch (err) {
-      console.error("Delete from dialog error", err);
+      console.error("Confirm delete error", err);
+      const msg = err && (err as any).message ? (err as any).message : String(err);
+      showNotification("error", `Error al eliminar: ${msg}`);
+    } finally {
+      setDeleteTarget({});
     }
   };
 
@@ -379,6 +786,14 @@ export function Catalogos() {
     if (!el) return "";
     // inputs/selects/textarea
     if ("value" in el) return (el as any).value;
+    // Radix / custom controls: check dataset.value (we set it in setElValue)
+    try {
+      if ((el as any).dataset && (el as any).dataset.value !== undefined) {
+        return (el as any).dataset.value ?? "";
+      }
+    } catch (e) {
+      // ignore
+    }
     // fallback to textContent
     return el.textContent ?? "";
   };
@@ -392,6 +807,181 @@ export function Catalogos() {
     if (!el) return false;
     if ("checked" in el) return Boolean((el as any).checked);
     return false;
+  };
+
+  // Helper to populate uncontrolled form fields by id
+  const setElValue = (id: string, value: any, disable?: boolean) => {
+    const el = getEl(id);
+    if (!el) return;
+    try {
+      if ("value" in el) {
+        (el as any).value = value ?? "";
+      } else {
+        // Non-native inputs (e.g. Radix SelectTrigger) don't have .value.
+        // Set a dataset attribute and visible text so getValue() can read it.
+        try {
+          (el as any).dataset = (el as any).dataset || {};
+          (el as any).dataset.value = value ?? "";
+        } catch (e) {
+          // ignore dataset failures
+        }
+        // update visible text if possible
+        try {
+          // prefer to set the first text-holding child (like SelectValue span)
+          const textChild = el.querySelector && el.querySelector('span');
+          if (textChild && 'textContent' in textChild) {
+            textChild.textContent = value ?? "";
+          } else if ('textContent' in el) {
+            el.textContent = value ?? "";
+          }
+        } catch (e) {
+          // ignore
+        }
+      }
+      if ("checked" in el) (el as any).checked = Boolean(value);
+      if (typeof disable === "boolean") (el as any).disabled = disable;
+    } catch (e) {
+      // ignore
+    }
+  };
+
+  const populateFormFields = (
+    tab: string,
+    record: any,
+    mode: "view" | "edit" | "create"
+  ) => {
+    if (!record) return;
+    const disabled = mode === "view";
+
+    switch (tab) {
+      case "fracciones": {
+        setElValue("numeroFraccion", record.numero ?? record.id ?? "", disabled);
+        setElValue("nombreFraccion", record.nombre ?? "", disabled);
+        // populate distrito options according to departamento and set controlled value
+        try {
+          const depVal = (record.departamento || "") as string;
+          // find matching department key (case-insensitive)
+          const depKey = Object.keys(DISTRITOS_POR_DEPARTAMENTO).find((k) => k.toLowerCase() === String(depVal).trim().toLowerCase());
+          const options = depKey ? DISTRITOS_POR_DEPARTAMENTO[depKey] : [];
+          setDistritoOptions(options);
+          // If record.distrito is in options, set it; otherwise keep as raw string
+          const distritoVal = record.distrito ?? "";
+          if (distritoVal && options.find((d) => d.toLowerCase() === String(distritoVal).trim().toLowerCase())) {
+            setFraccionDistrito(distritoVal);
+          } else {
+            setFraccionDistrito(distritoVal ?? "");
+          }
+          setElValue("distrito", record.distrito ?? "", disabled);
+        } catch (e) {
+          setElValue("distrito", record.distrito ?? "", disabled);
+        }
+        setElValue("departamento", record.departamento ?? "", disabled);
+        // also populate controlled state for departamento
+        try {
+          setFraccionDepartamento(record.departamento ?? "");
+        } catch (e) {
+          /* ignore */
+        }
+        setElValue("numeroFinca", record.numero_finca ?? "", disabled);
+        setElValue("numeroPadron", record.numero_padron ?? "", disabled);
+        setElValue("numeroManzanas", record.cantidad_manzanas ?? record.numeroManzanas ?? "", disabled);
+        setElValue("numeroLotes", record.cantidad_lotes ?? record.numeroLotes ?? "", disabled);
+        setElValue("superficieLotes", record.superficie_lotes ?? "", disabled);
+        setElValue("superficieCalles", record.superficie_calles ?? "", disabled);
+        setElValue("superficiePlaza", record.superficie_plaza ?? "", disabled);
+        setElValue("resolucionMunicipal", record.resolucion_municipal ?? "", disabled);
+        setElValue("fechaResolucion", record.fecha_resolucion ?? "", disabled);
+        setElValue("propietarios", record.propietarios ?? "", disabled);
+        const porAdminVal = record.comision_administracion ?? record.comisionAdministracion ?? false;
+        const porVentaVal = record.comision_venta ?? record.comisionVenta ?? false;
+        setElValue("porAdministracion", porAdminVal, disabled);
+        setElValue("porVenta", porVentaVal, disabled);
+        try {
+          setFraccionPorAdministracion(Boolean(porAdminVal));
+          setFraccionPorVenta(Boolean(porVentaVal));
+        } catch (e) {
+          /* ignore */
+        }
+        setElValue("porcentajeComision", record.porcentaje_comision ?? record.porcentajeComision ?? "", disabled);
+        setElValue("cuotasComision", record.cuotas_comision ?? record.cuotasComision ?? "", disabled);
+        setElValue("notasFraccion", record.notas ?? "", disabled);
+        break;
+      }
+      case "lotes": {
+        // loteDraft is controlled for lotes; already set elsewhere
+        break;
+      }
+      case "clientes": {
+        setClienteCodigo(record.codigo ?? record.id ?? "");
+        setElValue("nombreCliente", record.nombre ?? "", disabled);
+        setElValue("apellidoCliente", record.apellido ?? "", disabled);
+        setElValue("ciCliente", record.cedula ?? record.ci ?? "", disabled);
+        setElValue("fechaNacimiento", record.fecha_nacimiento ?? record.fechaNacimiento ?? "", disabled);
+        // populate controlled states for client selects so UI and payload stay in sync
+        try { setClientePais(record.pais ?? ""); } catch (e) {}
+        try { setClienteEstadoCivil(record.estado_civil ?? ""); } catch (e) {}
+        try { setClienteSexo(record.sexo ?? ""); } catch (e) {}
+        setElValue("paisCliente", record.pais ?? "", disabled);
+        setElValue("estadoCivil", record.estado_civil ?? "", disabled);
+        setElValue("ciudadCliente", record.ciudad ?? "", disabled);
+        setElValue("notasCliente", record.notas ?? "", disabled);
+        // populate contact and labor fields
+        setElValue("direccionParticular", record.direccion_particular ?? "", disabled);
+        setElValue("telefonoParticular", record.telefono_particular ?? "", disabled);
+        setElValue("direccionLaboral", record.direccion_laboral ?? "", disabled);
+        setElValue("telefonoLaboral", record.telefono_laboral ?? "", disabled);
+        setElValue("telefonoMovil", record.telefono_movil ?? "", disabled);
+        setElValue("tituloCliente", record.titulo ?? "", disabled);
+        break;
+      }
+      case "vendedores": {
+        setVendedorCodigo(record.codigo ?? record.id ?? "");
+        setElValue("nombreVendedor", record.nombre ?? "", disabled);
+        setElValue("ciVendedor", record.cedula ?? record.ci ?? "", disabled);
+        setElValue("telefonoVendedor", record.telefono ?? "", disabled);
+        setElValue("direccionVendedor", record.direccion ?? "", disabled);
+        setElValue("inicialesVendedor", record.iniciales ?? "", disabled);
+        setElValue("vendedorActivo", record.activo ?? true, disabled);
+        break;
+      }
+      case "comisiones": {
+        // populate commission form fields
+        setComisionCodigo(record.codigo ?? "");
+        setElValue("codigoPlan", record.codigo ?? "", disabled);
+        setElValue("descripcionPlan", record.descripcion ?? record.descripcion_plan ?? "", disabled);
+        setElValue("porcentajePlan", record.porcentaje ?? record.porcentaje_comision ?? 0, disabled);
+        setElValue("cuotasPlan", record.cuotas ?? record.cuotas_comision ?? "", disabled);
+        setElValue("fechaDesde", record.fecha_desde ?? record.fechaDesde ?? "", disabled);
+        setElValue("planVigente", record.vigente ?? record.activo ?? true, disabled);
+        break;
+      }
+      case "usuarios": {
+        // Show a read-only code for usuario (id or username) and populate controlled fields
+        try {
+          const code = String(record.id ?? "");
+          setUsuarioCodigo(code);
+        } catch (e) {
+          setUsuarioCodigo("");
+        }
+        setElValue("usuarioLogin", record.usuario ?? record.user ?? "", disabled);
+        setElValue("nombreUsuario", record.nombre ?? "", disabled);
+        setElValue("inicialesUsuario", record.iniciales ?? "", disabled);
+        try {
+          const nivel = String(record.nivel_acceso ?? record.nivelAcceso ?? 4);
+          setUsuarioNivelAcceso(nivel);
+        } catch (e) {
+          setUsuarioNivelAcceso("4");
+        }
+        setElValue("nivelAcceso", record.nivel_acceso ?? record.nivelAcceso ?? 4, disabled);
+        try {
+          setUsuarioActivo(Boolean(record.activo ?? true));
+        } catch (e) {
+          setUsuarioActivo(true);
+        }
+        setElValue("usuarioActivo", record.activo ?? true, disabled);
+        break;
+      }
+    }
   };
 
   useEffect(() => {
@@ -532,6 +1122,7 @@ export function Catalogos() {
         const raw = normalize(resp);
         const mapped = (raw || []).map((u: any) => ({
           ...u,
+          codigo: u.codigo != null ? String(u.codigo) : (u.usuario ?? String(u.id ?? "")),
           nivelAcceso: u.nivel_acceso ?? u.nivelAcceso ?? 4,
         }));
         setUsuarios(mapped);
@@ -558,6 +1149,87 @@ export function Catalogos() {
     };
   }, []);
 
+  // When switching tabs, refresh the currently active tab's data from server
+  useEffect(() => {
+    const normalize = (r: any) => (r && r.data ? r.data : r || []);
+
+    const refreshTab = async (tab: string) => {
+      try {
+        switch (tab) {
+          case "fracciones": {
+            const resp = await apiService.getFracciones();
+            const raw = normalize(resp) || [];
+            const mapped = raw.map((f: any) => ({
+              ...f,
+              numero: f.numero != null ? String(f.numero) : "",
+              numeroLotes:
+                f.cantidad_lotes != null
+                  ? f.cantidad_lotes
+                  : f.numeroLotes != null
+                  ? f.numeroLotes
+                  : 0,
+            }));
+            setFracciones(mapped);
+            break;
+          }
+          case "lotes": {
+            const resp = await apiService.getLotes();
+            setLotes(normalize(resp));
+            break;
+          }
+          case "clientes": {
+            const resp = await apiService.getClientes();
+            const raw = normalize(resp) || [];
+            const mapped = (raw || []).map((c: any) => ({
+              ...c,
+              ci: c.cedula ?? c.ci ?? "",
+              telefono:
+                c.telefono_movil ??
+                c.telefono_particular ??
+                c.telefono_laboral ??
+                c.telefono ??
+                "",
+            }));
+            setClientes(mapped);
+            break;
+          }
+          case "vendedores": {
+            const resp = await apiService.getVendedores();
+            const raw = normalize(resp) || [];
+            const mapped = raw.map((v: any) => ({
+              ...v,
+              codigo: v.codigo != null ? String(v.codigo) : String(v.id ?? ""),
+              ci: v.cedula ?? v.ci ?? "",
+              telefono: v.telefono ?? v.telefono_movil ?? v.telefono_particular ?? "",
+            }));
+            setVendedores(mapped);
+            break;
+          }
+          case "comisiones": {
+            const resp = await apiService.getTiposComision();
+            setComisiones(normalize(resp));
+            break;
+          }
+          case "usuarios": {
+            const resp = await apiService.getUsuarios();
+            const raw = normalize(resp) || [];
+            const mapped = (raw || []).map((u: any) => ({
+              ...u,
+              codigo: u.codigo != null ? String(u.codigo) : (u.usuario ?? String(u.id ?? "")),
+              nivelAcceso: u.nivel_acceso ?? u.nivelAcceso ?? 4,
+            }));
+            setUsuarios(mapped);
+            break;
+          }
+        }
+      } catch (err) {
+        // ignore refresh errors
+      }
+    };
+
+    if (activeTab) refreshTab(activeTab);
+  }, [activeTab]);
+
   const handleAgregar = (tab: string) => {
     // If creating a new lote, initialize the draft so values persist across inner tab switches
     if (tab === "lotes") {
@@ -578,6 +1250,30 @@ export function Catalogos() {
         lindero_oeste: "",
       });
     }
+    if (tab === "fracciones") {
+      setFraccionDepartamento("");
+      setFraccionDistrito("");
+      setDistritoOptions([]);
+      setFraccionPorAdministracion(false);
+      setFraccionPorVenta(false);
+    }
+      if (tab === "clientes") {
+      setClientePais("");
+      setClienteEstadoCivil("");
+      setClienteSexo("");
+      setClienteCodigo("");
+    }
+      if (tab === "vendedores") {
+          setVendedorCodigo("");
+        }
+          if (tab === "comisiones") {
+            setComisionCodigo("");
+          }
+      if (tab === "usuarios") {
+        setUsuarioCodigo("");
+        setUsuarioNivelAcceso("4");
+        setUsuarioActivo(true);
+      }
     setShowForm({ ...showForm, [tab]: true });
   };
 
@@ -586,7 +1282,24 @@ export function Catalogos() {
     if (tab === "lotes") {
       setLoteDraft({} as any);
     }
+    if (tab === "fracciones") {
+      setFraccionDepartamento("");
+      setFraccionPorAdministracion(false);
+      setFraccionPorVenta(false);
+    }
+    if (tab === "clientes") {
+      setClienteCodigo("");
+    }
+    if (tab === "comisiones") {
+      setComisionCodigo("");
+    }
+    if (tab === "usuarios") {
+      setUsuarioCodigo("");
+      setUsuarioNivelAcceso("4");
+      setUsuarioActivo(true);
+    }
     setShowForm({ ...showForm, [tab]: false });
+    setFormMode("create");
   };
 
   const handleDelete = async (tab: string, id: number) => {
@@ -628,32 +1341,123 @@ export function Catalogos() {
       switch (tab) {
         case "fracciones":
           created = await apiService.createFraccion(payload);
-          setFracciones((s) => [created, ...s]);
           break;
         case "lotes":
           created = await apiService.createLote(payload);
-          setLotes((s) => [created, ...s]);
           break;
         case "clientes":
           created = await apiService.createCliente(payload);
-          setClientes((s) => [created, ...s]);
           break;
         case "vendedores":
           created = await apiService.createVendedor(payload);
-          setVendedores((s) => [created, ...s]);
           break;
         case "comisiones":
           created = await apiService.createTipoComision(payload);
-          setComisiones((s) => [created, ...s]);
           break;
         case "usuarios":
           created = await apiService.createUsuario(payload);
-          setUsuarios((s) => [created, ...s]);
           break;
       }
+
+      // Close the create form immediately
       setShowForm((s) => ({ ...s, [tab]: false }));
-    } catch (err) {
+
+      // Helper to normalize responses that may wrap data
+      const normalizeResp = (r: any) => (r && r.data ? r.data : r || []);
+
+      // Refresh the list from server to ensure canonical state
+      try {
+        switch (tab) {
+          case "fracciones": {
+            const resp = await apiService.getFracciones();
+            // map like loadFracciones
+            const raw = normalizeResp(resp) || [];
+            const mapped = raw.map((f: any) => ({
+              ...f,
+              numero: f.numero != null ? String(f.numero) : "",
+              numeroLotes:
+                f.cantidad_lotes != null
+                  ? f.cantidad_lotes
+                  : f.numeroLotes != null
+                  ? f.numeroLotes
+                  : 0,
+            }));
+            setFracciones(mapped);
+            break;
+          }
+          case "lotes": {
+            const resp = await apiService.getLotes();
+            setLotes(normalizeResp(resp));
+            break;
+          }
+          case "clientes": {
+            const resp = await apiService.getClientes();
+            const raw = normalizeResp(resp) || [];
+            const mapped = (raw || []).map((c: any) => ({
+              ...c,
+              ci: c.cedula ?? c.ci ?? "",
+              telefono:
+                c.telefono_movil ??
+                c.telefono_particular ??
+                c.telefono_laboral ??
+                c.telefono ??
+                "",
+            }));
+            setClientes(mapped);
+            break;
+          }
+          case "vendedores": {
+            const resp = await apiService.getVendedores();
+            const raw = normalizeResp(resp) || [];
+            const mapped = raw.map((v: any) => ({
+              ...v,
+              codigo: v.codigo != null ? String(v.codigo) : String(v.id ?? ""),
+              ci: v.cedula ?? v.ci ?? "",
+              telefono: v.telefono ?? v.telefono_movil ?? v.telefono_particular ?? "",
+            }));
+            setVendedores(mapped);
+            break;
+          }
+          case "comisiones": {
+            const resp = await apiService.getTiposComision();
+            setComisiones(normalizeResp(resp));
+            break;
+          }
+          case "usuarios": {
+            const resp = await apiService.getUsuarios();
+            const raw = normalizeResp(resp) || [];
+            const mapped = (raw || []).map((u: any) => ({
+              ...u,
+              nivelAcceso: u.nivel_acceso ?? u.nivelAcceso ?? 4,
+            }));
+            setUsuarios(mapped);
+            break;
+          }
+        }
+
+        // Show success notification for create
+        showNotification("success", "El registro se inserto con exito", "Proceso Completado");
+      } catch (refreshErr) {
+        // If refresh fails, still show success for create but log the issue
+        // eslint-disable-next-line no-console
+        console.error("Refresh after create error", refreshErr);
+        showNotification("success", "El registro se inserto con exito");
+      }
+    } catch (err: any) {
       console.error("Create error", err);
+      const body = err && err.body ? err.body : null;
+      if (body && body.errors) {
+        // show first field error
+        const firstField = Object.keys(body.errors)[0];
+        const fieldMsg = body.errors[firstField];
+        const message = Array.isArray(fieldMsg) ? fieldMsg.join(", ") : String(fieldMsg);
+        showNotification("error", message, "Error al insertar");
+      } else if (body && body.error) {
+        showNotification("error", String(body.error), "Error al insertar");
+      } else {
+        const msg = err && err.message ? err.message : String(err);
+        showNotification("error", `Error al insertar: ${msg}`, "Error al insertar");
+      }
     }
   };
 
@@ -685,15 +1489,36 @@ export function Catalogos() {
         frente: Number(loteDraft.frente || 0),
         fondo: Number(loteDraft.fondo || 0),
         superficie: Number(loteDraft.superficie || 0),
+        lado_a: Number(loteDraft.ladoA || loteDraft.lado_a || 0) || undefined,
+        lado_b: Number(loteDraft.ladoB || loteDraft.lado_b || 0) || undefined,
+        lado_x: Number(loteDraft.ladoX || loteDraft.lado_x || 0) || undefined,
         lindero_norte: loteDraft.lindero_norte || loteDraft.linderoNorte || "",
         lindero_sur: loteDraft.lindero_sur || loteDraft.linderoSur || "",
         lindero_este: loteDraft.lindero_este || loteDraft.linderoEste || "",
         lindero_oeste: loteDraft.lindero_oeste || loteDraft.linderoOeste || "",
       };
 
-      await handleCreate("lotes", payload);
-      // reset draft after successful create
-      setLoteDraft({});
+      if (formMode === "edit" && currentRecord && currentRecord.id) {
+        // perform update (PUT) and refresh canonical list from backend
+        await apiService.updateLote(currentRecord.id, payload);
+        // refresh lotes from server
+        try {
+          const resp = await apiService.getLotes();
+          const normalize = (r: any) => (r && r.data ? r.data : r || []);
+          setLotes(normalize(resp));
+        } catch (refreshErr) {
+          // ignore refresh error
+        }
+        // close form and go back to list
+        setShowForm((s) => ({ ...s, lotes: false }));
+        setActiveTab("lotes");
+        setFormMode("create");
+        showNotification("success", "El lote fue actualizado con éxito", "Proceso Completado");
+      } else {
+        await handleCreate("lotes", payload);
+      }
+      // reset draft after successful save
+      setLoteDraft({} as any);
     } catch (err) {
       console.error("Save lote error", err);
     }
@@ -795,13 +1620,7 @@ export function Catalogos() {
                 <Button
                   size="sm"
                   variant="ghost"
-                  onClick={() => {
-                    const ok = window.confirm(
-                      "¿Estás seguro que desea eliminar el registro?"
-                    );
-                    if (!ok) return;
-                    handleDelete(tab, row.id);
-                  }}
+                  onClick={() => openDeleteConfirm(tab, row)}
                 >
                   <Trash2 className="h-4 w-4" />
                 </Button>
@@ -824,6 +1643,27 @@ export function Catalogos() {
           Gestión de maestros y datos centralizados del sistema
         </p>
       </div>
+
+      {notification.type && (
+        <div className="fixed top-4 right-4 z-50 w-full max-w-sm px-4">
+          <Alert
+            className={
+              notification.type === "success"
+                ? "border border-green-600 bg-green-50"
+                : undefined
+            }
+            variant={notification.type === "error" ? "destructive" : "default"}
+          >
+            {notification.type === "success" ? (
+              <Check className="size-4 text-green-700" />
+            ) : (
+              <X className="size-4 text-destructive" />
+            )}
+            <AlertTitle>{notification.title ?? (notification.type === "success" ? "Proceso Completado" : "Error")}</AlertTitle>
+            <AlertDescription>{notification.message}</AlertDescription>
+          </Alert>
+        </div>
+      )}
 
       {/* Modal dialog used for View / Edit across catalog tabs */}
       <Dialog
@@ -939,6 +1779,35 @@ export function Catalogos() {
         )}
       </Dialog>
 
+      {/* Delete confirmation modal (centralized) */}
+      <Dialog
+        open={deleteConfirmOpen}
+        onOpenChange={(v) => (v ? setDeleteConfirmOpen(true) : setDeleteConfirmOpen(false))}
+      >
+        {deleteConfirmOpen && (
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Confirmar eliminación</DialogTitle>
+              <DialogDescription>
+                ¿Está seguro que quiere eliminar ese registro?
+              </DialogDescription>
+            </DialogHeader>
+
+            <DialogFooter>
+              <div className="flex gap-2">
+                <Button variant="outline" onClick={() => setDeleteConfirmOpen(false)}>
+                  No
+                </Button>
+                <Button variant="destructive" onClick={confirmDelete}>
+                  Sí, eliminar
+                </Button>
+              </div>
+            </DialogFooter>
+            <DialogClose />
+          </DialogContent>
+        )}
+      </Dialog>
+
       <Tabs value={activeTab} onValueChange={setActiveTab}>
         <TabsList className="grid w-full grid-cols-6">
           <TabsTrigger value="fracciones">Fracciones</TabsTrigger>
@@ -993,19 +1862,55 @@ export function Catalogos() {
 
                   <div className="grid grid-cols-2 gap-4">
                     <div className="space-y-2">
-                      <Label htmlFor="distrito">Distrito</Label>
-                      <Input id="distrito" placeholder="Asunción" />
-                    </div>
-                    <div className="space-y-2">
                       <Label htmlFor="departamento">Departamento</Label>
-                      <Select>
+                      <Select
+                        value={fraccionDepartamento ?? ""}
+                        onValueChange={(v) => {
+                          setFraccionDepartamento(v);
+                          // update distrito options whenever departamento changes
+                          try {
+                            const depKey = Object.keys(DISTRITOS_POR_DEPARTAMENTO).find((k) => k.toLowerCase() === String(v).trim().toLowerCase()) || v;
+                            const options = DISTRITOS_POR_DEPARTAMENTO[depKey] ?? [];
+                            setDistritoOptions(options);
+                            // clear any previously selected distrito
+                            setFraccionDistrito("");
+                          } catch (e) {
+                            setDistritoOptions([]);
+                          }
+                        }}
+                        disabled={formMode === "view"}
+                      >
                         <SelectTrigger id="departamento">
                           <SelectValue placeholder="Seleccionar" />
                         </SelectTrigger>
                         <SelectContent>
-                          <SelectItem value="central">Central</SelectItem>
-                          <SelectItem value="asuncion">Asunción</SelectItem>
-                          <SelectItem value="cordillera">Cordillera</SelectItem>
+                          {DEPARTAMENTOS_LIST.map((dep) => (
+                            <SelectItem key={dep} value={dep}>
+                              {dep}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="distrito">Distrito</Label>
+                      <Select
+                        value={fraccionDistrito ?? ""}
+                        onValueChange={(v) => setFraccionDistrito(v)}
+                        disabled={formMode === "view" || !fraccionDepartamento}
+                      >
+                        <SelectTrigger id="distrito">
+                          <SelectValue placeholder={fraccionDepartamento ? "Seleccionar distrito" : "Seleccione departamento primero"} />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {(distritoOptions && distritoOptions.length > 0
+                            ? distritoOptions
+                            : ["(sin distritos definidos)"]
+                          ).map((d) => (
+                            <SelectItem key={d} value={d}>
+                              {d}
+                            </SelectItem>
+                          ))}
                         </SelectContent>
                       </Select>
                     </div>
@@ -1122,13 +2027,23 @@ export function Catalogos() {
 
                   <div className="flex gap-4">
                     <div className="flex items-center space-x-2">
-                      <Checkbox id="porAdministracion" />
+                      <Checkbox
+                        id="porAdministracion"
+                        checked={fraccionPorAdministracion}
+                        onCheckedChange={(v) => setFraccionPorAdministracion(Boolean(v))}
+                        disabled={formMode === "view"}
+                      />
                       <Label htmlFor="porAdministracion">
                         Por Administración
                       </Label>
                     </div>
                     <div className="flex items-center space-x-2">
-                      <Checkbox id="porVenta" />
+                      <Checkbox
+                        id="porVenta"
+                        checked={fraccionPorVenta}
+                        onCheckedChange={(v) => setFraccionPorVenta(Boolean(v))}
+                        disabled={formMode === "view"}
+                      />
                       <Label htmlFor="porVenta">Por Venta</Label>
                     </div>
                   </div>
@@ -1179,14 +2094,8 @@ export function Catalogos() {
                           "nombreFraccion"
                         ) as HTMLInputElement
                       ).value,
-                      distrito: (
-                        document.getElementById("distrito") as HTMLInputElement
-                      ).value,
-                      departamento: (
-                        document.getElementById(
-                          "departamento"
-                        ) as HTMLInputElement
-                      ).value,
+                      distrito: fraccionDistrito || getValue("distrito"),
+                      departamento: fraccionDepartamento || getValue("departamento"),
                       numero_finca: (
                         document.getElementById(
                           "numeroFinca"
@@ -1242,14 +2151,9 @@ export function Catalogos() {
                           "propietarios"
                         ) as HTMLInputElement
                       ).value,
-                      comision_administracion: (
-                        document.getElementById(
-                          "porAdministracion"
-                        ) as HTMLInputElement
-                      ).checked,
-                      comision_venta: (
-                        document.getElementById("porVenta") as HTMLInputElement
-                      ).checked,
+                      fecha_resolucion: getValue("fechaResolucion") || null,
+                      comision_administracion: fraccionPorAdministracion,
+                      comision_venta: fraccionPorVenta,
                       cuotas_comision: (
                         document.getElementById(
                           "cuotasComision"
@@ -1317,6 +2221,7 @@ export function Catalogos() {
                           onValueChange={(v) =>
                             setLoteDraft((s) => ({ ...s, fraccion__val: v }))
                           }
+                          disabled={formMode === "view"}
                         >
                           <SelectTrigger id="fraccionLote">
                             <SelectValue placeholder="Seleccionar" />
@@ -1356,6 +2261,7 @@ export function Catalogos() {
                               manzana: e.target.value,
                             }))
                           }
+                          disabled={formMode === "view"}
                         />
                       </div>
                       <div className="space-y-2">
@@ -1371,6 +2277,7 @@ export function Catalogos() {
                               numero: e.target.value,
                             }))
                           }
+                          disabled={formMode === "view"}
                         />
                       </div>
                     </div>
@@ -1394,6 +2301,7 @@ export function Catalogos() {
                               cuenta_catastral: e.target.value,
                             }))
                           }
+                          disabled={formMode === "view"}
                         />
                       </div>
                       <div className="space-y-2">
@@ -1409,6 +2317,7 @@ export function Catalogos() {
                               precio: e.target.value,
                             }))
                           }
+                          disabled={formMode === "view"}
                         />
                       </div>
                     </div>
@@ -1420,6 +2329,7 @@ export function Catalogos() {
                         onValueChange={(v) =>
                           setLoteDraft((s) => ({ ...s, estado: v }))
                         }
+                        disabled={formMode === "view"}
                       >
                         <SelectTrigger id="estadoLote">
                           <SelectValue placeholder="Seleccionar estado" />
@@ -1447,6 +2357,7 @@ export function Catalogos() {
                         onChange={(e) =>
                           setLoteDraft((s) => ({ ...s, notas: e.target.value }))
                         }
+                        disabled={formMode === "view"}
                       />
                     </div>
                   </TabsContent>
@@ -1475,6 +2386,7 @@ export function Catalogos() {
                               };
                             });
                           }}
+                          disabled={formMode === "view"}
                         />
                       </div>
                       <div className="space-y-2">
@@ -1499,6 +2411,7 @@ export function Catalogos() {
                               };
                             });
                           }}
+                          disabled={formMode === "view"}
                         />
                       </div>
                       <div className="space-y-2">
@@ -1527,6 +2440,7 @@ export function Catalogos() {
                               ladoA: e.target.value,
                             }))
                           }
+                          disabled={formMode === "view"}
                         />
                       </div>
                       <div className="space-y-2">
@@ -1543,6 +2457,7 @@ export function Catalogos() {
                               ladoB: e.target.value,
                             }))
                           }
+                          disabled={formMode === "view"}
                         />
                       </div>
                       <div className="space-y-2">
@@ -1559,6 +2474,7 @@ export function Catalogos() {
                               ladoX: e.target.value,
                             }))
                           }
+                          disabled={formMode === "view"}
                         />
                       </div>
                     </div>
@@ -1582,6 +2498,7 @@ export function Catalogos() {
                                 lindero_norte: e.target.value,
                               }))
                             }
+                            disabled={formMode === "view"}
                           />
                         </div>
                         <div className="space-y-2">
@@ -1600,6 +2517,7 @@ export function Catalogos() {
                                 lindero_sur: e.target.value,
                               }))
                             }
+                            disabled={formMode === "view"}
                           />
                         </div>
                         <div className="space-y-2">
@@ -1618,6 +2536,7 @@ export function Catalogos() {
                                 lindero_este: e.target.value,
                               }))
                             }
+                            disabled={formMode === "view"}
                           />
                         </div>
                         <div className="space-y-2">
@@ -1636,6 +2555,7 @@ export function Catalogos() {
                                 lindero_oeste: e.target.value,
                               }))
                             }
+                            disabled={formMode === "view"}
                           />
                         </div>
                       </div>
@@ -1650,7 +2570,7 @@ export function Catalogos() {
                   >
                     Cancelar
                   </Button>
-                  <Button onClick={saveLote}>
+                  <Button onClick={saveLote} disabled={formMode === "view"}>
                     {" "}
                     <Save className="mr-2 h-4 w-4" /> Guardar Lote
                   </Button>
@@ -1693,20 +2613,16 @@ export function Catalogos() {
                 <CardContent className="space-y-4">
                   <div className="grid grid-cols-3 gap-4">
                     <div className="space-y-2">
+                      <Label htmlFor="codigoCliente">Código cliente</Label>
+                      <Input id="codigoCliente" placeholder="(auto)" value={clienteCodigo ?? ""} disabled readOnly />
+                    </div>
+                    <div className="space-y-2">
                       <Label htmlFor="nombreCliente">Nombre *</Label>
                       <Input id="nombreCliente" placeholder="Juan" />
                     </div>
                     <div className="space-y-2">
                       <Label htmlFor="apellidoCliente">Apellido *</Label>
                       <Input id="apellidoCliente" placeholder="Pérez" />
-                    </div>
-                    <div className="space-y-2">
-                      <Label className="text-sm text-muted-foreground">
-                        Código cliente
-                      </Label>
-                      <div className="text-sm text-muted-foreground">
-                        Se generará automáticamente al guardar
-                      </div>
                     </div>
                   </div>
 
@@ -1723,7 +2639,11 @@ export function Catalogos() {
                     </div>
                     <div className="space-y-2">
                       <Label htmlFor="paisCliente">País</Label>
-                      <Select>
+                      <Select
+                        value={clientePais ?? ""}
+                        onValueChange={(v) => setClientePais(v)}
+                        disabled={formMode === "view"}
+                      >
                         <SelectTrigger id="paisCliente">
                           <SelectValue placeholder="Seleccionar" />
                         </SelectTrigger>
@@ -1741,23 +2661,29 @@ export function Catalogos() {
                   <div className="grid grid-cols-3 gap-4">
                     <div className="space-y-2">
                       <Label htmlFor="estadoCivil">Estado Civil</Label>
-                      <Select>
+                      <Select
+                        value={clienteEstadoCivil ?? ""}
+                        onValueChange={(v) => setClienteEstadoCivil(v)}
+                        disabled={formMode === "view"}
+                      >
                         <SelectTrigger id="estadoCivil">
                           <SelectValue placeholder="Seleccionar" />
                         </SelectTrigger>
                         <SelectContent>
                           <SelectItem value="soltero">Soltero/a</SelectItem>
                           <SelectItem value="casado">Casado/a</SelectItem>
-                          <SelectItem value="divorciado">
-                            Divorciado/a
-                          </SelectItem>
+                          <SelectItem value="divorciado">Divorciado/a</SelectItem>
                           <SelectItem value="viudo">Viudo/a</SelectItem>
                         </SelectContent>
                       </Select>
                     </div>
                     <div className="space-y-2">
                       <Label htmlFor="sexoCliente">Sexo</Label>
-                      <Select>
+                      <Select
+                        value={clienteSexo ?? ""}
+                        onValueChange={(v) => setClienteSexo(v)}
+                        disabled={formMode === "view"}
+                      >
                         <SelectTrigger id="sexoCliente">
                           <SelectValue placeholder="Seleccionar" />
                         </SelectTrigger>
@@ -1833,7 +2759,7 @@ export function Catalogos() {
                 </CardContent>
               </Card>
 
-              <div className="flex justify-end gap-2">
+                <div className="flex justify-end gap-2">
                 <Button
                   variant="outline"
                   onClick={() => handleCancelar("clientes")}
@@ -1841,7 +2767,7 @@ export function Catalogos() {
                   Cancelar
                 </Button>
                 <Button
-                  onClick={() => {
+                  onClick={async () => {
                     const payload = {
                       nombre: (
                         document.getElementById(
@@ -1861,21 +2787,9 @@ export function Catalogos() {
                           "fechaNacimiento"
                         ) as HTMLInputElement
                       ).value,
-                      pais: (
-                        document.getElementById(
-                          "paisCliente"
-                        ) as HTMLSelectElement
-                      ).value,
-                      estado_civil: (
-                        document.getElementById(
-                          "estadoCivil"
-                        ) as HTMLSelectElement
-                      ).value,
-                      sexo: (
-                        document.getElementById(
-                          "sexoCliente"
-                        ) as HTMLSelectElement
-                      ).value,
+                      pais: clientePais || getValue("paisCliente"),
+                      estado_civil: clienteEstadoCivil || getValue("estadoCivil"),
+                      sexo: clienteSexo || getValue("sexoCliente"),
                       titulo: (
                         document.getElementById(
                           "tituloCliente"
@@ -1912,7 +2826,39 @@ export function Catalogos() {
                         ) as HTMLInputElement
                       ).value,
                     };
-                    handleCreate("clientes", payload);
+
+                    try {
+                      if (formMode === "edit" && currentRecord && currentRecord.id) {
+                        await apiService.updateCliente(currentRecord.id, payload);
+                        // refresh clients list from server
+                        try {
+                          const resp = await apiService.getClientes();
+                          const normalize = (r: any) => (r && r.data ? r.data : r || []);
+                          const raw = normalize(resp) || [];
+                          const mapped = (raw || []).map((c: any) => ({
+                            ...c,
+                            ci: c.cedula ?? c.ci ?? "",
+                            telefono:
+                              c.telefono_movil ??
+                              c.telefono_particular ??
+                              c.telefono_laboral ??
+                              c.telefono ??
+                              "",
+                          }));
+                          setClientes(mapped);
+                        } catch (refreshErr) {
+                          // ignore refresh err
+                        }
+                        setShowForm((s) => ({ ...s, clientes: false }));
+                        setFormMode("create");
+                        showNotification("success", "Cliente actualizado correctamente", "Proceso Completado");
+                      } else {
+                        await handleCreate("clientes", payload);
+                      }
+                    } catch (err) {
+                      console.error("Error saving cliente", err);
+                      showNotification("error", "Error al guardar el cliente");
+                    }
                   }}
                 >
                   <Save className="mr-2 h-4 w-4" /> Guardar Cliente
@@ -1958,7 +2904,9 @@ export function Catalogos() {
                     <Input
                       id="codigoVendedor"
                       placeholder="Se generará automáticamente"
+                      value={vendedorCodigo ?? ""}
                       disabled
+                      readOnly
                     />
                   </div>
                   <div className="space-y-2">
@@ -2009,7 +2957,7 @@ export function Catalogos() {
                     Cancelar
                   </Button>
                   <Button
-                    onClick={() => {
+                    onClick={async () => {
                       const payload = {
                         nombre: (
                           document.getElementById(
@@ -2042,7 +2990,32 @@ export function Catalogos() {
                           ) as HTMLInputElement
                         ).checked,
                       };
-                      handleCreate("vendedores", payload);
+
+                      try {
+                        if (formMode === "edit" && currentRecord && currentRecord.id) {
+                          await apiService.updateVendedor(currentRecord.id, payload);
+                          // refresh vendedores list from server
+                          try {
+                            const resp = await apiService.getVendedores();
+                            const normalize = (r: any) => (r && r.data ? r.data : r || []);
+                            const raw = normalize(resp) || [];
+                            const mapped = raw.map((v: any) => ({
+                              ...v,
+                            }));
+                            setVendedores(mapped);
+                          } catch (refreshErr) {
+                            // ignore refresh err
+                          }
+                          setShowForm((s) => ({ ...s, vendedores: false }));
+                          setFormMode("create");
+                          showNotification("success", "Vendedor actualizado correctamente", "Proceso Completado");
+                        } else {
+                          await handleCreate("vendedores", payload);
+                        }
+                      } catch (err) {
+                        console.error("Error saving vendedor", err);
+                        showNotification("error", "Error al guardar el vendedor");
+                      }
                     }}
                   >
                     <Save className="mr-2 h-4 w-4" /> Guardar
@@ -2086,7 +3059,7 @@ export function Catalogos() {
                 <div className="grid grid-cols-2 gap-4">
                   <div className="space-y-2">
                     <Label htmlFor="codigoPlan">Código plan</Label>
-                    <Input id="codigoPlan" placeholder="PLAN-001" />
+                    <Input id="codigoPlan" placeholder="PLAN-001" value={comisionCodigo ?? ""} disabled readOnly />
                   </div>
                   <div className="space-y-2">
                     <Label htmlFor="descripcionPlan">Descripción *</Label>
@@ -2124,43 +3097,68 @@ export function Catalogos() {
                     Cancelar
                   </Button>
                   <Button
-                    onClick={() => {
+                    onClick={async () => {
+                      const codigoVal = (
+                        document.getElementById("codigoPlan") as HTMLInputElement
+                      ).value;
+                      const descripcionVal = (
+                        document.getElementById("descripcionPlan") as HTMLInputElement
+                      ).value;
+                      const porcentajeVal = Number(
+                        (document.getElementById("porcentajePlan") as HTMLInputElement).value || 0
+                      );
+                      const cuotasRaw = (
+                        document.getElementById("cuotasPlan") as HTMLInputElement
+                      ).value;
+                      const fechaDesdeVal = (
+                        document.getElementById("fechaDesde") as HTMLInputElement
+                      ).value || null;
+                      const vigenteVal = (
+                        document.getElementById("planVigente") as HTMLInputElement
+                      ).checked;
+
+                      // cuotas must be an integer
+                      let cuotasVal: number | null = null;
+                      if (cuotasRaw !== "") {
+                        const parsed = parseInt(cuotasRaw, 10);
+                        if (Number.isNaN(parsed)) {
+                          showNotification("error", "El campo 'Cuotas' debe ser un número entero");
+                          return;
+                        }
+                        cuotasVal = parsed;
+                      }
+
                       const payload = {
-                        codigo: (
-                          document.getElementById(
-                            "codigoPlan"
-                          ) as HTMLInputElement
-                        ).value,
-                        descripcion: (
-                          document.getElementById(
-                            "descripcionPlan"
-                          ) as HTMLInputElement
-                        ).value,
-                        porcentaje: Number(
-                          (
-                            document.getElementById(
-                              "porcentajePlan"
-                            ) as HTMLInputElement
-                          ).value || 0
-                        ),
-                        cuotas: (
-                          document.getElementById(
-                            "cuotasPlan"
-                          ) as HTMLInputElement
-                        ).value,
-                        vigente: (
-                          document.getElementById(
-                            "planVigente"
-                          ) as HTMLInputElement
-                        ).checked,
-                        fecha_desde:
-                          (
-                            document.getElementById(
-                              "fechaDesde"
-                            ) as HTMLInputElement
-                          ).value || null,
+                        codigo: codigoVal,
+                        descripcion: descripcionVal,
+                        porcentaje: porcentajeVal,
+                        cuotas: cuotasVal,
+                        vigente: vigenteVal,
+                        fecha_desde: fechaDesdeVal,
                       };
-                      handleCreate("comisiones", payload);
+
+                      try {
+                        if (formMode === "edit" && currentRecord && currentRecord.id) {
+                          await apiService.updateTipoComision(currentRecord.id, payload);
+                          // refresh comisiones list
+                          try {
+                            const resp = await apiService.getTiposComision();
+                            const normalize = (r: any) => (r && r.data ? r.data : r || []);
+                            const raw = normalize(resp) || [];
+                            setComisiones(raw);
+                          } catch (refreshErr) {
+                            // ignore refresh err
+                          }
+                          setShowForm((s) => ({ ...s, comisiones: false }));
+                          setFormMode("create");
+                          showNotification("success", "Tipo de comisión actualizado correctamente", "Proceso Completado");
+                        } else {
+                          await handleCreate("comisiones", payload);
+                        }
+                      } catch (err) {
+                        console.error("Error saving comision", err);
+                        showNotification("error", "Error al guardar el tipo de comisión");
+                      }
                     }}
                   >
                     <Save className="mr-2 h-4 w-4" /> Guardar
@@ -2201,7 +3199,11 @@ export function Catalogos() {
                 <CardTitle>Datos del Usuario</CardTitle>
               </CardHeader>
               <CardContent className="space-y-4">
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-3 gap-4">
+                  <div className="space-y-2">
+                    <Label htmlFor="codigoUsuario">Código usuario</Label>
+                    <Input id="codigoUsuario" placeholder="(auto)" value={usuarioCodigo ?? ""} disabled readOnly />
+                  </div>
                   <div className="space-y-2">
                     <Label htmlFor="usuarioLogin">Usuario *</Label>
                     <Input id="usuarioLogin" placeholder="nombre.usuario" />
@@ -2223,7 +3225,11 @@ export function Catalogos() {
                   </div>
                   <div className="space-y-2">
                     <Label htmlFor="nivelAcceso">Nivel de acceso *</Label>
-                    <Select>
+                    <Select
+                      value={usuarioNivelAcceso ?? ""}
+                      onValueChange={(v) => setUsuarioNivelAcceso(v)}
+                      disabled={formMode === "view"}
+                    >
                       <SelectTrigger id="nivelAcceso">
                         <SelectValue placeholder="Seleccionar nivel" />
                       </SelectTrigger>
@@ -2259,7 +3265,7 @@ export function Catalogos() {
                 </div>
 
                 <div className="flex items-center space-x-2">
-                  <Checkbox id="usuarioActivo" defaultChecked />
+                  <Checkbox id="usuarioActivo" checked={usuarioActivo} onCheckedChange={(v) => setUsuarioActivo(Boolean(v))} disabled={formMode === 'view'} />
                   <Label htmlFor="usuarioActivo">Activo</Label>
                 </div>
 
@@ -2293,42 +3299,90 @@ export function Catalogos() {
                     Cancelar
                   </Button>
                   <Button
-                    onClick={() => {
-                      const payload = {
-                        usuario: (
-                          document.getElementById(
-                            "usuarioLogin"
-                          ) as HTMLInputElement
-                        ).value,
-                        nombre: (
-                          document.getElementById(
-                            "nombreUsuario"
-                          ) as HTMLInputElement
-                        ).value,
-                        iniciales: (
-                          document.getElementById(
-                            "inicialesUsuario"
-                          ) as HTMLInputElement
-                        ).value,
-                        nivel_acceso: Number(
-                          (
-                            document.getElementById(
-                              "nivelAcceso"
-                            ) as HTMLSelectElement
-                          ).value || 4
-                        ),
-                        password: (
-                          document.getElementById(
-                            "passwordUsuario"
-                          ) as HTMLInputElement
-                        ).value,
-                        activo: (
-                          document.getElementById(
-                            "usuarioActivo"
-                          ) as HTMLInputElement
-                        ).checked,
+                    onClick={async () => {
+                      // gather values
+                      const nombreVal = (document.getElementById("nombreUsuario") as HTMLInputElement).value;
+                      const inicialesVal = (document.getElementById("inicialesUsuario") as HTMLInputElement).value;
+                      const nivelVal = Number(usuarioNivelAcceso || getValue("nivelAcceso") || 4);
+                      const passwordVal = (document.getElementById("passwordUsuario") as HTMLInputElement).value;
+                      const confirmVal = (document.getElementById("confirmarPassword") as HTMLInputElement).value;
+                      const activoVal = usuarioActivo || getChecked("usuarioActivo");
+
+                      // validate: on create password is required and must be >=6 and match confirmation
+                      if (formMode !== "edit") {
+                        if (!passwordVal || String(passwordVal).trim().length < 6) {
+                          showNotification("error", "La contraseña es obligatoria y debe tener al menos 6 caracteres", "Error de validación");
+                          return;
+                        }
+                        if (passwordVal !== confirmVal) {
+                          showNotification("error", "La contraseña y su confirmación no coinciden", "Error de validación");
+                          return;
+                        }
+                      } else {
+                        // edit: password is optional; if provided it must meet length and match
+                        if (passwordVal && String(passwordVal).trim().length > 0) {
+                          if (String(passwordVal).trim().length < 6) {
+                            showNotification("error", "La contraseña debe tener al menos 6 caracteres", "Error de validación");
+                            return;
+                          }
+                          if (passwordVal !== confirmVal) {
+                            showNotification("error", "La contraseña y su confirmación no coinciden", "Error de validación");
+                            return;
+                          }
+                        }
+                      }
+
+                      const payload: any = {
+                        nombre: nombreVal,
+                        iniciales: inicialesVal,
+                        nivel_acceso: nivelVal,
+                        activo: activoVal,
                       };
-                      handleCreate("usuarios", payload);
+
+                      // include password only when provided (create always provides it due to earlier check)
+                      if (passwordVal && String(passwordVal).trim().length > 0) {
+                        payload.password = passwordVal;
+                      }
+
+                      try {
+                        if (formMode === "edit" && currentRecord && currentRecord.id) {
+                          // Do not send 'usuario' when editing to avoid changing the login
+                          await apiService.updateUsuario(currentRecord.id, payload);
+                          // refresh usuarios list
+                          try {
+                            const resp = await apiService.getUsuarios();
+                            const normalize = (r: any) => (r && r.data ? r.data : r || []);
+                            const raw = normalize(resp) || [];
+                            const mapped = (raw || []).map((u: any) => ({
+                              ...u,
+                              nivelAcceso: u.nivel_acceso ?? u.nivelAcceso ?? 4,
+                            }));
+                            setUsuarios(mapped);
+                          } catch (refreshErr) {
+                            // ignore
+                          }
+                          setShowForm((s) => ({ ...s, usuarios: false }));
+                          setFormMode("create");
+                          showNotification("success", "Usuario actualizado correctamente", "Proceso Completado");
+                        } else {
+                          // on create we need the 'usuario' login from the input
+                          const fullPayload = {
+                            ...payload,
+                            usuario: (document.getElementById("usuarioLogin") as HTMLInputElement).value,
+                          };
+                          await handleCreate("usuarios", fullPayload);
+                        }
+                      } catch (err) {
+                        console.error("Error saving usuario", err);
+                        const body = (err as any)?.body ?? null;
+                        if (body && body.errors) {
+                          const first = Object.keys(body.errors)[0];
+                          const msg = Array.isArray(body.errors[first]) ? body.errors[first].join(', ') : String(body.errors[first]);
+                          showNotification('error', msg, 'Error al guardar');
+                        } else {
+                          showNotification("error", "Error al guardar el usuario");
+                        }
+                      }
                     }}
                   >
                     <Save className="mr-2 h-4 w-4" /> Guardar Usuario

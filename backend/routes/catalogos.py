@@ -1,9 +1,39 @@
 from flask import Blueprint, request, jsonify
+from sqlalchemy.exc import IntegrityError
 from datetime import datetime, date
 from models import db, Fraccion, Manzana, Lote, Cliente, Vendedor, TipoComision, Usuario, Pais
 from auth import token_required, admin_required, supervisor_required
 
 catalogos_bp = Blueprint('catalogos', __name__, url_prefix='/api/catalogos')
+
+
+def _parse_date(val):
+    """Helper: accept a Python date, ISO date string 'YYYY-MM-DD', or empty/None.
+    Returns a `date` or `None`.
+    """
+    if val is None:
+        return None
+    if isinstance(val, date):
+        return val
+    if isinstance(val, datetime):
+        return val.date()
+    if isinstance(val, str):
+        s = val.strip()
+        if s == "":
+            return None
+        # try fromisoformat first (accepts YYYY-MM-DD)
+        try:
+            return datetime.fromisoformat(s).date()
+        except Exception:
+            pass
+        # fallback common format
+        for fmt in ("%Y-%m-%d", "%d/%m/%Y"):
+            try:
+                return datetime.strptime(s, fmt).date()
+            except Exception:
+                continue
+    # couldn't parse -> return None to avoid assigning invalid types
+    return None
 
 # ============ FRACCIONES ============
 
@@ -19,9 +49,50 @@ def get_fracciones(current_user):
 def create_fraccion(current_user):
     """POST /api/catalogos/fracciones - Crea nueva fracción"""
     data = request.get_json()
-    
+    numero = data.get('numero')
+
+    # If a fraccion with the same numero exists, treat POST as upsert -> perform update
+    if numero is not None:
+        existing = Fraccion.query.filter_by(numero=numero).first()
+        if existing:
+            # update fields from payload
+            try:
+                existing.nombre = data.get('nombre', existing.nombre)
+                existing.distrito = data.get('distrito', existing.distrito)
+                existing.departamento = data.get('departamento', existing.departamento)
+                existing.numero_finca = data.get('numero_finca', existing.numero_finca)
+                existing.numero_padron = data.get('numero_padron', existing.numero_padron)
+                existing.cantidad_manzanas = data.get('cantidad_manzanas', existing.cantidad_manzanas)
+                existing.cantidad_lotes = data.get('cantidad_lotes', existing.cantidad_lotes)
+                existing.superficie_lotes = data.get('superficie_lotes', existing.superficie_lotes)
+                existing.superficie_calles = data.get('superficie_calles', existing.superficie_calles)
+                existing.superficie_plaza = data.get('superficie_plaza', existing.superficie_plaza)
+                existing.resolucion_municipal = data.get('resolucion_municipal', existing.resolucion_municipal)
+                # Coerce fecha_resolucion to a Python date object (SQLite Date accepts date objects)
+                parsed = _parse_date(data.get('fecha_resolucion', existing.fecha_resolucion))
+                if parsed is not None:
+                    existing.fecha_resolucion = parsed
+                else:
+                    # if payload explicitly sent empty string or null, set None
+                    if data.get('fecha_resolucion') in (None, ""):
+                        existing.fecha_resolucion = None
+                existing.propietarios = data.get('propietarios', existing.propietarios)
+                existing.comision_administracion = data.get('comision_administracion', existing.comision_administracion)
+                existing.comision_venta = data.get('comision_venta', existing.comision_venta)
+                existing.cuotas_comision = data.get('cuotas_comision', existing.cuotas_comision)
+                existing.notas = data.get('notas', existing.notas)
+                db.session.commit()
+                return jsonify(existing.to_dict()), 200
+            except IntegrityError as ie:
+                db.session.rollback()
+                return jsonify({'errors': {'numero': 'Número de fracción en conflicto'}}), 400
+            except Exception as e:
+                db.session.rollback()
+                return jsonify({'error': 'Error al actualizar fracción', 'detail': str(e)}), 500
+
+    # Otherwise create a new record
     fraccion = Fraccion(
-        numero=data.get('numero'),
+        numero=numero,
         nombre=data.get('nombre'),
         distrito=data.get('distrito'),
         departamento=data.get('departamento'),
@@ -37,12 +108,20 @@ def create_fraccion(current_user):
         comision_administracion=data.get('comision_administracion'),
         comision_venta=data.get('comision_venta'),
         cuotas_comision=data.get('cuotas_comision'),
-        notas=data.get('notas')
+        notas=data.get('notas'),
+        fecha_resolucion=_parse_date(data.get('fecha_resolucion'))
     )
-    
-    db.session.add(fraccion)
-    db.session.commit()
-    
+
+    try:
+        db.session.add(fraccion)
+        db.session.commit()
+    except IntegrityError as ie:
+        db.session.rollback()
+        return jsonify({'errors': {'numero': 'Número de fracción ya existe'}}), 400
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({'error': 'Error al crear fracción', 'detail': str(e)}), 500
+
     return jsonify(fraccion.to_dict()), 201
 
 @catalogos_bp.route('/fracciones/<int:id>', methods=['GET'])
@@ -60,7 +139,18 @@ def update_fraccion(current_user, id):
     data = request.get_json()
     
     for key, value in data.items():
-        if hasattr(fraccion, key):
+        if not hasattr(fraccion, key):
+            continue
+        # Coerce date fields
+        if key == 'fecha_resolucion':
+            parsed = _parse_date(value)
+            if parsed is not None:
+                setattr(fraccion, key, parsed)
+            else:
+                # support clearing the date
+                if value in (None, ""):
+                    setattr(fraccion, key, None)
+        else:
             setattr(fraccion, key, value)
     
     db.session.commit()
@@ -145,11 +235,56 @@ def update_lote(current_user, id):
     lote = Lote.query.get_or_404(id)
     data = request.get_json()
 
-    for key, value in data.items():
-        if hasattr(lote, key):
-            setattr(lote, key, value)
+    # Handle manzana/fraccion specially: frontend sends 'fraccion_id' and 'manzana' (numero)
+    fraccion_id_val = data.get('fraccion_id', None)
+    manzana_num = data.get('manzana', None)
 
-    db.session.commit()
+    # Set other simple attributes directly (skip keys we handle separately)
+    for key, value in data.items():
+        if key in ('fraccion_id', 'manzana'):
+            continue
+        if hasattr(lote, key):
+            try:
+                setattr(lote, key, value)
+            except Exception:
+                # skip invalid assignments
+                continue
+
+    # If manzana (numero) was provided, ensure Manzana exists for the (new) fraccion
+    if manzana_num is not None:
+        # determine which fraccion_id to use: provided or current
+        use_fraccion_id = fraccion_id_val if fraccion_id_val is not None else None
+        if use_fraccion_id is None:
+            # attempt to read current manzana's fraccion
+            try:
+                use_fraccion_id = lote.manzana.fraccion_id
+            except Exception:
+                use_fraccion_id = None
+
+        if use_fraccion_id is None:
+            return jsonify({'error': 'fraccion_id requerido para asignar manzana'}), 400
+
+        # find or create the Manzana
+        manzana = Manzana.query.filter_by(fraccion_id=use_fraccion_id, numero=manzana_num).first()
+        if not manzana:
+            manzana = Manzana(fraccion_id=use_fraccion_id, numero=manzana_num)
+            db.session.add(manzana)
+            db.session.commit()
+
+        lote.manzana_id = manzana.id
+
+    # If only fraccion_id provided (no manzana change), we don't change manzana_id automatically
+    # (changing fraccion without specifying manzana could leave lote in inconsistent state).
+
+    try:
+        db.session.commit()
+    except IntegrityError as ie:
+        db.session.rollback()
+        return jsonify({'error': 'Error de integridad en la base de datos', 'detail': str(ie)}), 400
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({'error': 'Error al actualizar lote', 'detail': str(e)}), 500
+
     return jsonify(lote.to_dict()), 200
 
 
@@ -178,15 +313,37 @@ def create_cliente(current_user):
     data = request.get_json()
     
     # Create client without codigo; codigo will be set to the generated id after commit
+    # Normalize fecha_nacimiento if provided
+    fecha_nac = _parse_date(data.get('fecha_nacimiento'))
+
+    # Allow 'pais' to be sent as id or name. If id provided, resolve to name.
+    pais_val = data.get('pais')
+    pais_name = None
+    if pais_val is not None:
+        try:
+            # numeric id?
+            pid = int(pais_val)
+            p = Pais.query.get(pid)
+            if p:
+                pais_name = p.nombre
+        except Exception:
+            # treat as name
+            pais_name = str(pais_val)
+
     cliente = Cliente(
         nombre=data.get('nombre'),
         apellido=data.get('apellido'),
         cedula=data.get('cedula'),
+        fecha_nacimiento=fecha_nac,
         telefono_movil=data.get('telefono_movil'),
-        pais=data.get('pais'),
+        pais=pais_name or data.get('pais'),
         estado_civil=data.get('estado_civil'),
+        sexo=data.get('sexo'),
+        titulo=data.get('titulo'),
         direccion_particular=data.get('direccion_particular'),
         telefono_particular=data.get('telefono_particular'),
+        direccion_laboral=data.get('direccion_laboral'),
+        telefono_laboral=data.get('telefono_laboral'),
         notas=data.get('notas')
     )
 
@@ -252,10 +409,39 @@ def update_cliente(current_user, id):
     data = request.get_json()
     
     for key, value in data.items():
-        if hasattr(cliente, key):
+        if not hasattr(cliente, key):
+            continue
+        # Coerce date fields to Python date objects for SQLite Date columns
+        if key == 'fecha_nacimiento':
+            parsed = _parse_date(value)
+            if parsed is not None:
+                setattr(cliente, key, parsed)
+            else:
+                # allow clearing the date when payload sends empty string or null
+                if value in (None, ""):
+                    setattr(cliente, key, None)
+                # otherwise skip invalid date values
+        elif key == 'pais':
+            # Accept either a country id or a name. If id, resolve to Pais.nombre
+            pais_val = value
+            pais_name = None
+            if pais_val is not None:
+                try:
+                    pid = int(pais_val)
+                    p = Pais.query.get(pid)
+                    if p:
+                        pais_name = p.nombre
+                except Exception:
+                    pais_name = str(pais_val)
+            setattr(cliente, key, pais_name if pais_name is not None else value)
+        else:
             setattr(cliente, key, value)
-    
-    db.session.commit()
+
+    try:
+        db.session.commit()
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({'error': 'Error al actualizar cliente', 'detail': str(e)}), 500
     return jsonify(cliente.to_dict()), 200
 
 @catalogos_bp.route('/clientes/<int:id>', methods=['DELETE'])
@@ -281,23 +467,45 @@ def get_vendedores(current_user):
 def create_vendedor(current_user):
     """POST /api/catalogos/vendedores - Crea nuevo vendedor"""
     data = request.get_json()
+    # Validate unique cedula before inserting to return a field-level error
+    cedula = data.get('cedula')
+    if cedula:
+        existing = Vendedor.query.filter_by(cedula=cedula).first()
+        if existing:
+            return jsonify({'errors': {'cedula': 'Cédula ya registrada'}}), 400
+
     # Create vendedor without codigo; codigo will be set to the generated id after commit
     vendedor = Vendedor(
         nombre=data.get('nombre'),
-        cedula=data.get('cedula'),
+        cedula=cedula,
         direccion=data.get('direccion'),
         telefono=data.get('telefono'),
         iniciales=data.get('iniciales'),
         activo=data.get('activo', True)
     )
 
-    db.session.add(vendedor)
-    db.session.commit()
+    try:
+        db.session.add(vendedor)
+        db.session.commit()
+    except IntegrityError as ie:
+        db.session.rollback()
+        # Map common unique constraint failures to field-level errors
+        msg = str(ie.orig) if hasattr(ie, 'orig') else str(ie)
+        if 'cedula' in msg.lower():
+            return jsonify({'errors': {'cedula': 'Cédula ya registrada'}}), 400
+        return jsonify({'error': 'Error de integridad en la base de datos', 'detail': msg}), 400
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({'error': 'Error al crear vendedor', 'detail': str(e)}), 500
 
     # Set codigo to generated id (string)
     try:
         vendedor.codigo = str(vendedor.id)
         db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        # unlikely but map to a friendly error
+        return jsonify({'error': 'Error al asignar código al vendedor'}), 500
     except Exception:
         db.session.rollback()
 
@@ -324,6 +532,16 @@ def update_vendedor(current_user, id):
 
     db.session.commit()
     return jsonify(vendedor.to_dict()), 200
+
+
+@catalogos_bp.route('/vendedores/<int:id>', methods=['DELETE'])
+@supervisor_required
+def delete_vendedor(current_user, id):
+    """DELETE /api/catalogos/vendedores/<id> - Elimina vendedor"""
+    vendedor = Vendedor.query.get_or_404(id)
+    db.session.delete(vendedor)
+    db.session.commit()
+    return '', 204
 
 
 @catalogos_bp.route('/tipos-comision/<int:id>', methods=['GET'])
@@ -435,14 +653,72 @@ def create_tipo_comision(current_user):
 def update_tipo_comision(current_user, id):
     """PUT /api/catalogos/tipos-comision/<id> - Actualiza tipo de comisión"""
     tipo = TipoComision.query.get_or_404(id)
-    data = request.get_json()
-    
-    for key, value in data.items():
-        if hasattr(tipo, key):
-            setattr(tipo, key, value)
-    
-    db.session.commit()
-    return jsonify(tipo.to_dict()), 200
+    data = request.get_json() or {}
+
+    errors = {}
+
+    # porcentaje: coerce to float if provided
+    if 'porcentaje' in data:
+        pct = data.get('porcentaje')
+        try:
+            pct_val = float(pct) if pct not in (None, "") else 0.0
+        except Exception:
+            errors['porcentaje'] = 'Porcentaje debe ser un número'
+    else:
+        pct_val = tipo.porcentaje
+
+    # cuotas: must be integer if provided
+    if 'cuotas' in data:
+        c = data.get('cuotas')
+        if c in (None, ""):
+            cuotas_val = None
+        else:
+            try:
+                cuotas_val = int(c)
+            except Exception:
+                errors['cuotas'] = 'Cuotas debe ser un entero'
+    else:
+        cuotas_val = tipo.cuotas
+
+    # fecha_desde: coerce/validate using _parse_date
+    if 'fecha_desde' in data:
+        fd_raw = data.get('fecha_desde')
+        parsed_fd = _parse_date(fd_raw)
+        if parsed_fd is None and fd_raw not in (None, ""):
+            errors['fecha_desde'] = "fecha_desde debe tener formato 'YYYY-MM-DD'"
+    else:
+        parsed_fd = tipo.fecha_desde
+
+    # vigente: boolean
+    if 'vigente' in data:
+        vigente_val = bool(data.get('vigente'))
+    else:
+        vigente_val = tipo.vigente
+
+    # descripcion: if provided
+    if 'descripcion' in data:
+        descripcion_val = data.get('descripcion')
+    else:
+        descripcion_val = tipo.descripcion
+
+    # If validation errors, return them
+    if errors:
+        return jsonify({'errors': errors}), 400
+
+    # Apply validated/coerced values
+    try:
+        tipo.descripcion = descripcion_val
+        tipo.porcentaje = pct_val
+        tipo.cuotas = cuotas_val
+        tipo.vigente = vigente_val
+        tipo.fecha_desde = parsed_fd
+
+        # Note: do not overwrite 'codigo' by default
+        db.session.commit()
+        return jsonify(tipo.to_dict()), 200
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({'error': 'Error al actualizar TipoComision', 'detail': str(e)}), 500
 
 @catalogos_bp.route('/tipos-comision/<int:id>', methods=['DELETE'])
 @admin_required
@@ -496,16 +772,68 @@ def update_usuario(current_user, id):
     """PUT /api/catalogos/usuarios/<id> - Actualiza usuario"""
     usuario = Usuario.query.get_or_404(id)
     data = request.get_json()
-    
+    errors = {}
+
+    # password: validate length if provided
     if 'password' in data:
-        usuario.set_password(data['password'])
-    
-    for key, value in data.items():
-        if key != 'password' and hasattr(usuario, key):
-            setattr(usuario, key, value)
-    
-    db.session.commit()
-    return jsonify(usuario.to_dict()), 200
+        pw = data.get('password')
+        if not pw or len(str(pw)) < 6:
+            errors['password'] = 'La contraseña debe tener al menos 6 caracteres'
+
+    # usuario (login) should not be changed via update — reject attempts explicitly
+    if 'usuario' in data:
+        if data.get('usuario') != usuario.usuario:
+            errors['usuario'] = 'No está permitido modificar el nombre de usuario'
+
+    # nivel_acceso: must be an integer between 1 and 4
+    if 'nivel_acceso' in data:
+        try:
+            na = int(data.get('nivel_acceso'))
+            if na < 1 or na > 4:
+                errors['nivel_acceso'] = 'Nivel de acceso inválido (1-4)'
+        except Exception:
+            errors['nivel_acceso'] = 'Nivel de acceso debe ser un número entero'
+
+    # iniciales: optional string, max length 3
+    if 'iniciales' in data:
+        ini = data.get('iniciales')
+        if ini is not None and len(str(ini)) > 3:
+            errors['iniciales'] = 'Iniciales no puede tener más de 3 caracteres'
+
+    # activo: coerce to boolean if provided
+    if 'activo' in data:
+        # no validation error expected; will coerce below
+        pass
+
+    if errors:
+        return jsonify({'errors': errors}), 400
+
+    try:
+        # apply password last (will hash)
+        if 'password' in data:
+            usuario.set_password(data.get('password'))
+
+        for key, value in data.items():
+            if key == 'password' or key == 'usuario':
+                # skip password handled above and skip username changes
+                continue
+            if hasattr(usuario, key):
+                try:
+                    if key == 'nivel_acceso':
+                        setattr(usuario, key, int(value))
+                    elif key == 'activo':
+                        setattr(usuario, key, bool(value))
+                    else:
+                        setattr(usuario, key, value)
+                except Exception:
+                    # skip invalid assignments
+                    continue
+
+        db.session.commit()
+        return jsonify(usuario.to_dict()), 200
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({'error': 'Error al actualizar usuario', 'detail': str(e)}), 500
 
 @catalogos_bp.route('/usuarios/<int:id>', methods=['DELETE'])
 @admin_required

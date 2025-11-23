@@ -41,10 +41,26 @@ class ApiService {
       }
 
       if (!response.ok) {
-        const error = await response.json();
-        throw new Error(
-          error.error || `HTTP error! status: ${response.status}`
-        );
+        // try to parse error body and attach it to the thrown Error so callers can inspect fields
+        let errorBody: any = null;
+        try {
+          errorBody = await response.json();
+        } catch (e) {
+          /* ignore parse errors */
+        }
+
+        const errMessage =
+          (errorBody && (errorBody.error || (errorBody.message || null))) ||
+          (errorBody && errorBody.errors
+            ? // if field errors exist, include the first message
+              Object.values(errorBody.errors).flat().join(", ")
+            : `HTTP error! status: ${response.status}`);
+
+        const err = new Error(errMessage);
+        // attach parsed body for higher-level handling
+        (err as any).body = errorBody;
+        (err as any).status = response.status;
+        throw err;
       }
 
       return await response.json();

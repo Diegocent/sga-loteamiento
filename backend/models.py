@@ -31,7 +31,10 @@ class Usuario(db.Model):
             'usuario': self.usuario,
             'nombre': self.nombre,
             'nivel_acceso': self.nivel_acceso,
-            'activo': self.activo
+            'activo': self.activo,
+            'iniciales': self.iniciales,
+            # some consumers expect a 'codigo' field for display; include if present
+            'codigo': getattr(self, 'codigo', None)
         }
 
 # MÓDULO DE CATÁLOGOS
