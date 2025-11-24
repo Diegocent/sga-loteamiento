@@ -339,7 +339,8 @@ class Venta(db.Model):
             'porcentaje_interes': self.porcentaje_interes,
             'iva_interes': self.iva_interes,
             'numero_ventas_lote': self.numero_ventas_lote,
-            'estado': self.estado
+            'estado': self.estado,
+            'cantidad_cuotas': len(self.cuotas) if self.cuotas else 0,
         }
 
 # MÓDULO DE TESORERÍA

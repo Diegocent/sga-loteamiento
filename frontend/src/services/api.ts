@@ -258,7 +258,85 @@ class ApiService {
     return this.request(`/catalogos/paises/${id}`, { method: "DELETE" });
   }
 
-  // ... (rest of service methods omitted for brevity in file copy)
+  // VENTAS
+  async getVentas() {
+    return this.request("/ventas");
+  }
+
+  async getVenta(id: number) {
+    return this.request(`/ventas/${id}`);
+  }
+
+  async createVenta(payload: any) {
+    return this.request("/ventas", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async updateVenta(id: number, payload: any) {
+    return this.request(`/ventas/${id}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async deleteVenta(id: number) {
+    return this.request(`/ventas/${id}`, { method: "DELETE" });
+  }
+
+  async getLoteByUbicacion(fraccionId: number, manzana: number, lote: number) {
+    return this.request(`/ventas/lote/${fraccionId}/${manzana}/${lote}`);
+  }
+
+  // COBRANZAS
+  async getCobranzas() {
+    return this.request("/cobranzas");
+  }
+
+  async createCobranza(payload: any) {
+    return this.request("/cobranzas", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async getCuotasVencidas(fraccionId: number, manzana: number, lote: number) {
+    return this.request(
+      `/cobranzas/cuotas-vencidas?fraccion_id=${fraccionId}&manzana=${manzana}&lote=${lote}`
+    );
+  }
+
+  async getClienteCuotas(clienteId: number) {
+    return this.request(`/cobranzas/cliente/${clienteId}/cuotas`);
+  }
+
+  async registrarCobranzasMultiples(payload: { cuotas_ids: number[] }) {
+    return this.request("/cobranzas/registrar-multiple", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  // CIERRE DE CAJA
+  async getCierres() {
+    return this.request("/cierre-caja");
+  }
+
+  async getUltimoCierre() {
+    return this.request("/cierre-caja/ultimo");
+  }
+
+  async createCierre(payload: any) {
+    return this.request("/cierre-caja", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async getPlanilla(numeroPlanilla: number) {
+    return this.request(`/cierre-caja/planilla/${numeroPlanilla}`);
+  }
 }
 
 export const apiService = new ApiService();

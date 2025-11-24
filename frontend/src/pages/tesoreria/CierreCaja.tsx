@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import {
   Card,
   CardContent,
@@ -15,8 +15,8 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { useAuthStore } from "@/store/authStore";
 import { useCierreCajaStore } from "@/store/cierreCajaStore";
 import { generarPlanillaCaja } from "@/lib/pdfGenerator";
-import { mockPagos } from "@/lib/mockData";
 import type { CierreCaja as CierreCajaType } from "@/types";
+import { apiService } from "@/services/api";
 import {
   Calendar,
   Clock,
@@ -24,9 +24,12 @@ import {
   Printer,
   Lock,
   CheckCircle2,
+  Plus,
 } from "lucide-react";
 import { format } from "date-fns";
 import { es } from "date-fns/locale";
+import { DataGrid, type GridColDef } from "@mui/x-data-grid";
+import { esGridLocale } from "@/lib/gridLocale";
 
 export function CierreCaja() {
   const { user } = useAuthStore();
@@ -34,19 +37,79 @@ export function CierreCaja() {
     useCierreCajaStore();
   const [observaciones, setObservaciones] = useState("");
   const [mostrarExito, setMostrarExito] = useState(false);
+  const [showForm, setShowForm] = useState(false);
+  const [cierresData, setCierresData] = useState<any[]>([]);
 
   const esAdministrador = user?.nivelAcceso === 1;
 
+  const cierresColumns: GridColDef[] = [
+    { field: "numeroPlanilla", headerName: "N° Planilla", width: 120, flex: 0.8 },
+    { 
+      field: "fechaCierre", 
+      headerName: "Fecha", 
+      width: 120, 
+      flex: 0.9,
+      valueFormatter: (params: any) => {
+        if (!params.value) return "";
+        return format(new Date(params.value), "dd/MM/yyyy");
+      },
+    },
+    { 
+      field: "horaCierre", 
+      headerName: "Hora", 
+      width: 100, 
+      flex: 0.7 
+    },
+    { 
+      field: "cantidadCobranzas", 
+      headerName: "Cant. Cobranzas", 
+      width: 130, 
+      flex: 1 
+    },
+    {
+      field: "totalCobranzas",
+      headerName: "Total",
+      width: 150,
+      flex: 1,
+      valueFormatter: (params: any) => 
+        `₲ ${params.value?.toLocaleString("es-PY") || "0"}`,
+    },
+    { field: "usuarioNombre", headerName: "Usuario", width: 150, flex: 1 },
+    {
+      field: "impreso",
+      headerName: "Estado",
+      width: 100,
+      flex: 0.7,
+      renderCell: (params: any) => (
+        <span className={params.value ? "text-green-600" : "text-muted-foreground"}>
+          {params.value ? "Impreso" : "Pendiente"}
+        </span>
+      ),
+    },
+    {
+      field: "actions",
+      headerName: "Acciones",
+      width: 150,
+      renderCell: (params: any) => (
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => imprimirPlanilla(params.row)}
+          disabled={!esAdministrador}
+        >
+          <Printer className="h-4 w-4" />
+        </Button>
+      ),
+    },
+  ];
+
+  const [cobranzasPendientes, setCobranzasPendientes] = useState<any[]>([]);
+  const [loading, setLoading] = useState(false);
+
   // Calcular totales de cobranzas pendientes de cierre
   const calcularTotales = () => {
-    const fechaUltimoCierre = ultimoCierre?.fechaCierre;
-    const cobranzasPendientes = mockPagos.filter((pago: any) => {
-      if (!fechaUltimoCierre) return true;
-      return new Date(pago.fecha) > new Date(fechaUltimoCierre);
-    });
-
     const total = cobranzasPendientes.reduce(
-      (sum: number, pago: any) => sum + pago.total,
+      (sum: number, cob: any) => sum + (cob.total_cobrado || 0),
       0
     );
     return {
@@ -58,67 +121,108 @@ export function CierreCaja() {
 
   const totales = calcularTotales();
 
-  const ejecutarCierre = () => {
+  // Cargar cobranzas pendientes, cierres y último cierre
+  useEffect(() => {
+    const cargarDatos = async () => {
+      try {
+        setLoading(true);
+        // Obtener todas las cobranzas
+        const todasCobranzas = (await apiService.getCobranzas()) as any[];
+        
+        // Filtrar cobranzas sin cierre (cierre_caja_id es null)
+        const pendientes = todasCobranzas.filter(
+          (cob: any) => !cob.cierre_caja_id
+        );
+        
+        setCobranzasPendientes(pendientes);
+
+        // Cargar cierres desde el backend
+        const cierresBackend = (await apiService.getCierres()) as any[];
+        setCierresData(cierresBackend);
+      } catch (error) {
+        console.error("Error cargando datos:", error);
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    cargarDatos();
+  }, [mostrarExito]);
+
+  const ejecutarCierre = async () => {
     if (!esAdministrador) {
       alert("Solo los administradores pueden realizar el cierre de caja");
       return;
     }
 
-    const ahora = new Date();
-    const numeroPlanilla = cierres.length + 1;
+    try {
+      setLoading(true);
+      const nuevoCierre = (await apiService.createCierre({
+        observaciones,
+      })) as any;
 
-    const nuevoCierre: CierreCajaType = {
-      id: `cierre-${Date.now()}`,
-      numeroPlanilla,
-      fechaCierre: ahora,
-      horaCierre: format(ahora, "HH:mm:ss"),
-      usuarioId: user?.id || "",
-      usuarioNombre: user?.nombre || "",
-      totalCobranzas: totales.total,
-      cantidadCobranzas: totales.cantidad,
-      observaciones,
-      impreso: false,
-    };
+      // Actualizar el store local si es necesario
+      agregarCierre({
+        id: nuevoCierre.cierre.id.toString(),
+        numeroPlanilla: nuevoCierre.cierre.numero_planilla,
+        fechaCierre: new Date(nuevoCierre.cierre.fecha_cierre),
+        horaCierre: format(new Date(nuevoCierre.cierre.fecha_cierre), "HH:mm:ss"),
+        usuarioId: nuevoCierre.cierre.usuario_id?.toString() || "",
+        usuarioNombre: user?.nombre || "",
+        totalCobranzas: nuevoCierre.cierre.total_cobranzas,
+        cantidadCobranzas: nuevoCierre.cierre.cantidad_recibos,
+        observaciones: nuevoCierre.cierre.observaciones || "",
+        impreso: false,
+      });
 
-    agregarCierre(nuevoCierre);
-    setMostrarExito(true);
-    setObservaciones("");
+      setMostrarExito(true);
+      setObservaciones("");
+      setShowForm(false);
 
-    setTimeout(() => setMostrarExito(false), 5000);
+      // Recargar datos
+      const cierresBackend = (await apiService.getCierres()) as any[];
+      setCierresData(cierresBackend);
+      const todasCobranzas = (await apiService.getCobranzas()) as any[];
+      const pendientes = todasCobranzas.filter(
+        (cob: any) => !cob.cierre_caja_id
+      );
+      setCobranzasPendientes(pendientes);
+
+      setTimeout(() => setMostrarExito(false), 5000);
+    } catch (error) {
+      console.error("Error ejecutando cierre:", error);
+      alert("Error al ejecutar el cierre de caja");
+    } finally {
+      setLoading(false);
+    }
   };
 
-  const imprimirPlanilla = (cierre: CierreCajaType) => {
+  const imprimirPlanilla = async (cierre: CierreCajaType) => {
     if (!esAdministrador) {
       alert("Solo los administradores pueden imprimir la planilla de caja");
       return;
     }
 
-    // Filtrar cobranzas del cierre
-    const fechaCierre = new Date(cierre.fechaCierre);
-    const cierreAnterior = cierres[cierres.indexOf(cierre) - 1];
-    const fechaCierreAnterior = cierreAnterior
-      ? new Date(cierreAnterior.fechaCierre)
-      : null;
-
-    const cobranzasDelCierre = mockPagos.filter((pago: any) => {
-      const fechaPago = new Date(pago.fecha);
-      if (fechaCierreAnterior) {
-        return fechaPago > fechaCierreAnterior && fechaPago <= fechaCierre;
-      }
-      return fechaPago <= fechaCierre;
-    });
-
-    generarPlanillaCaja(cierre, cobranzasDelCierre);
-    marcarComoImpreso(cierre.id);
+    // Obtener cobranzas del cierre desde el backend
+    try {
+      const planillaData = (await apiService.getPlanilla(cierre.numeroPlanilla)) as any;
+      generarPlanillaCaja(planillaData.cierre, planillaData.cobranzas);
+      marcarComoImpreso(cierre.id);
+    } catch (error) {
+      console.error("Error obteniendo planilla:", error);
+      alert("Error al obtener la planilla");
+    }
   };
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-3xl font-bold">Cierre de Caja</h1>
-        <p className="text-muted-foreground">
-          Gestión de cierres diarios y planillas de caja
-        </p>
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-3xl font-bold">Cierre de Caja</h1>
+          <p className="text-muted-foreground">
+            Gestión de cierres diarios y planillas de caja
+          </p>
+        </div>
       </div>
 
       {!esAdministrador && (
@@ -141,9 +245,54 @@ export function CierreCaja() {
         </Alert>
       )}
 
-      <div className="grid gap-6 md:grid-cols-2">
-        {/* Panel de Nuevo Cierre */}
+      {!showForm ? (
         <Card>
+          <CardHeader className="flex flex-row items-center justify-between">
+            <CardTitle>Lista de Cierres de Caja</CardTitle>
+            <Button 
+              onClick={() => setShowForm(true)} 
+              disabled={!esAdministrador}
+            >
+              <Plus className="mr-2 h-4 w-4" />
+              Nuevo Cierre
+            </Button>
+          </CardHeader>
+          <CardContent>
+            <div style={{ height: 500, width: "100%" }}>
+              <DataGrid
+                rows={cierresData.map((c: any) => ({
+                  ...c,
+                  fechaCierre: c.fecha_cierre,
+                  horaCierre: format(new Date(c.fecha_cierre), "HH:mm:ss"),
+                  cantidadCobranzas: c.cantidad_recibos,
+                  totalCobranzas: c.total_cobranzas,
+                  usuarioNombre: "Usuario", // Se puede mejorar obteniendo datos de la relación
+                  impreso: false, // Se puede agregar este campo al backend si es necesario
+                }))}
+                columns={cierresColumns}
+                pageSizeOptions={[10, 25, 50]}
+                disableRowSelectionOnClick
+                localeText={esGridLocale}
+                loading={loading}
+                getRowId={(row) => row.id}
+              />
+            </div>
+          </CardContent>
+        </Card>
+      ) : (
+        <div className="space-y-6">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-2xl font-semibold">Nuevo Cierre de Caja</h2>
+            </div>
+            <Button variant="outline" onClick={() => setShowForm(false)}>
+              Cancelar
+            </Button>
+          </div>
+
+          <div className="grid gap-6 md:grid-cols-2">
+            {/* Panel de Nuevo Cierre */}
+            <Card>
           <CardHeader>
             <CardTitle>Nuevo Cierre de Caja</CardTitle>
             <CardDescription>
@@ -238,97 +387,9 @@ export function CierreCaja() {
             )}
           </CardContent>
         </Card>
-
-        {/* Panel de Historial de Cierres */}
-        <Card>
-          <CardHeader>
-            <CardTitle>Historial de Cierres</CardTitle>
-            <CardDescription>
-              Cierres realizados y planillas disponibles
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            {cierres.length === 0 ? (
-              <div className="text-center py-8 text-muted-foreground">
-                <FileText className="h-12 w-12 mx-auto mb-2 opacity-50" />
-                <p>No hay cierres registrados</p>
-              </div>
-            ) : (
-              <div className="space-y-3 max-h-[500px] overflow-y-auto">
-                {[...cierres].reverse().map((cierre) => (
-                  <div
-                    key={cierre.id}
-                    className="rounded-lg border p-4 space-y-2 hover:bg-muted/50 transition-colors"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="font-semibold">
-                        Planilla N° {cierre.numeroPlanilla}
-                      </span>
-                      {cierre.impreso && (
-                        <span className="text-xs bg-green-100 text-green-700 px-2 py-1 rounded">
-                          Impreso
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2 text-sm">
-                      <div>
-                        <span className="text-muted-foreground">Fecha:</span>
-                        <p className="font-medium">
-                          {format(new Date(cierre.fechaCierre), "dd/MM/yyyy")}
-                        </p>
-                      </div>
-                      <div>
-                        <span className="text-muted-foreground">Hora:</span>
-                        <p className="font-medium">{cierre.horaCierre}</p>
-                      </div>
-                      <div>
-                        <span className="text-muted-foreground">
-                          Cobranzas:
-                        </span>
-                        <p className="font-medium">
-                          {cierre.cantidadCobranzas}
-                        </p>
-                      </div>
-                      <div>
-                        <span className="text-muted-foreground">Total:</span>
-                        <p className="font-medium">
-                          ₲ {cierre.totalCobranzas.toLocaleString("es-PY")}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="text-sm">
-                      <span className="text-muted-foreground">Usuario:</span>
-                      <p className="font-medium">{cierre.usuarioNombre}</p>
-                    </div>
-
-                    {cierre.observaciones && (
-                      <div className="text-sm">
-                        <span className="text-muted-foreground">
-                          Observaciones:
-                        </span>
-                        <p className="text-xs mt-1">{cierre.observaciones}</p>
-                      </div>
-                    )}
-
-                    <Button
-                      onClick={() => imprimirPlanilla(cierre)}
-                      disabled={!esAdministrador}
-                      variant="outline"
-                      size="sm"
-                      className="w-full mt-2"
-                    >
-                      <Printer className="mr-2 h-4 w-4" />
-                      Imprimir Planilla
-                    </Button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </CardContent>
-        </Card>
-      </div>
+          </div>
+        </div>
+      )}
 
       {/* Información adicional */}
       <Card>

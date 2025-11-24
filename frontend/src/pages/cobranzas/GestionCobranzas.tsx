@@ -32,21 +32,31 @@ import { Search, Save, Printer, FileText, Plus, Eye } from "lucide-react";
 import { esGridLocale } from "@/lib/gridLocale";
 import { formatCurrency } from "@/lib/utils";
 import { generarEstadoCuenta, generarPlanillaCaja } from "@/lib/pdfGenerator";
-import { mockEstadoCuentaData, mockPlanillaCajaData } from "@/lib/mockData";
+import { apiService } from "@/services/api";
 
 const cobranzasColumns: GridColDef[] = [
-  { field: "fecha", headerName: "Fecha", width: 120, flex: 0.9 },
-  { field: "cliente", headerName: "Cliente", width: 200, flex: 2 },
-  { field: "fraccion", headerName: "F-M-L", width: 100, flex: 1 },
-  { field: "cuota", headerName: "Cuota", width: 80, flex: 0.8 },
+  { 
+    field: "fecha_cobro", 
+    headerName: "Fecha", 
+    width: 120, 
+    flex: 0.9,
+    valueFormatter: (params: any) => {
+      if (!params.value) return "";
+      const date = new Date(params.value);
+      return date.toLocaleDateString("es-PY");
+    },
+  },
+  { field: "cliente_nombre", headerName: "Cliente", width: 200, flex: 2 },
+  { field: "ubicacion", headerName: "F-M-L", width: 100, flex: 1 },
+  { field: "cuota_info", headerName: "Cuota", width: 80, flex: 0.8 },
   {
-    field: "monto",
+    field: "total_cobrado",
     headerName: "Monto",
     width: 130,
     flex: 1,
     valueFormatter: (params: any) => formatCurrency(params.value),
   },
-  { field: "cobrador", headerName: "Cobrador", width: 150, flex: 1 },
+  { field: "cobrador_nombre", headerName: "Cobrador", width: 150, flex: 1 },
   {
     field: "actions",
     headerName: "Acciones",
@@ -60,45 +70,20 @@ const cobranzasColumns: GridColDef[] = [
   },
 ];
 
-const mockCobranzas = [
-  {
-    id: 1,
-    fecha: "27/10/2025",
-    cliente: "Juan Pérez",
-    fraccion: "1-5-10",
-    cuota: "5/120",
-    monto: 5650000,
-    cobrador: "Oficina",
-  },
-  {
-    id: 2,
-    fecha: "27/10/2025",
-    cliente: "María González",
-    fraccion: "2-3-7",
-    cuota: "12/60",
-    monto: 4200000,
-    cobrador: "Cobrador 1",
-  },
-  {
-    id: 3,
-    fecha: "26/10/2025",
-    cliente: "Carlos Rodríguez",
-    fraccion: "1-8-15",
-    cuota: "8/130",
-    monto: 6100000,
-    cobrador: "Oficina",
-  },
-];
-
 const cuotasColumns: GridColDef[] = [
   {
-    field: "vencimiento",
+    field: "fecha_vencimiento",
     headerName: "Vencimiento",
     width: 120,
     flex: 1,
+    valueFormatter: (params: any) => {
+      if (!params.value) return "";
+      const date = new Date(params.value);
+      return date.toLocaleDateString("es-PY");
+    },
   },
   {
-    field: "numeroCuota",
+    field: "numero_cuota",
     headerName: "Cuota",
     width: 80,
     flex: 0.6,
@@ -137,54 +122,6 @@ const cuotasColumns: GridColDef[] = [
   },
 ];
 
-const mockCuotas = [
-  {
-    id: 1,
-    vencimiento: "15/01/2025",
-    numeroCuota: 1,
-    capital: 5000000,
-    iva: 500000,
-    interes: 150000,
-    total: 5650000,
-  },
-  {
-    id: 2,
-    vencimiento: "15/02/2025",
-    numeroCuota: 2,
-    capital: 5000000,
-    iva: 500000,
-    interes: 150000,
-    total: 5650000,
-  },
-  {
-    id: 3,
-    vencimiento: "15/03/2025",
-    numeroCuota: 3,
-    capital: 5000000,
-    iva: 500000,
-    interes: 150000,
-    total: 5650000,
-  },
-  {
-    id: 4,
-    vencimiento: "15/04/2025",
-    numeroCuota: 4,
-    capital: 5000000,
-    iva: 500000,
-    interes: 150000,
-    total: 5650000,
-  },
-  {
-    id: 5,
-    vencimiento: "15/05/2025",
-    numeroCuota: 5,
-    capital: 5000000,
-    iva: 500000,
-    interes: 150000,
-    total: 5650000,
-  },
-];
-
 export function GestionCobranzas() {
   const [showForm, setShowForm] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -209,24 +146,74 @@ export function GestionCobranzas() {
   const [manzana, setManzana] = useState("");
   const [lote, setLote] = useState("");
   const [clienteCargado, setClienteCargado] = useState(false);
+  const [cobranzas, setCobranzas] = useState<any[]>([]);
+  const [cuotas, setCuotas] = useState<any[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [clienteData, setClienteData] = useState<any>(null);
 
-  const handleKeyDown = (e: React.KeyboardEvent, field: string) => {
+  // Cargar cobranzas al montar el componente
+  useEffect(() => {
+    const cargarCobranzas = async () => {
+      try {
+        setLoading(true);
+        const data = await apiService.getCobranzas();
+        // Mapear datos para la tabla
+        const cobranzasMapeadas = await Promise.all(
+          data.map(async (cob: any) => {
+            // Necesitaríamos obtener datos de la cuota y venta para mostrar cliente y ubicación
+            // Por ahora usamos los datos básicos
+            return {
+              ...cob,
+              cliente_nombre: "Cargando...", // Se puede mejorar obteniendo datos de la relación
+              ubicacion: "-",
+              cuota_info: `Cuota ${cob.cuota_id}`,
+              cobrador_nombre: "Cobrador",
+            };
+          })
+        );
+        setCobranzas(cobranzasMapeadas);
+      } catch (error) {
+        console.error("Error cargando cobranzas:", error);
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    if (!showForm) {
+      cargarCobranzas();
+    }
+  }, [showForm]);
+
+  const handleKeyDown = async (e: React.KeyboardEvent, field: string) => {
     if (e.key === "Enter") {
       if (field === "lote" && fraccion && manzana && lote) {
-        // Simular carga de datos del cliente
-        setClienteCargado(true);
-        console.log(
-          "[v0] Cargando datos del cliente para:",
-          fraccion,
-          manzana,
-          lote
-        );
+        try {
+          setLoading(true);
+          // Obtener cuotas vencidas para el lote
+          const fraccionId = parseInt(fraccion);
+          const manzanaNum = parseInt(manzana);
+          const loteNum = parseInt(lote);
+          
+          const cuotasData = await apiService.getCuotasVencidas(
+            fraccionId,
+            manzanaNum,
+            loteNum
+          );
+          
+          setCuotas(cuotasData);
+          setClienteCargado(true);
+        } catch (error) {
+          console.error("Error cargando cuotas:", error);
+          alert("Error al cargar las cuotas. Verifique los datos ingresados.");
+        } finally {
+          setLoading(false);
+        }
       }
     }
   };
 
   useEffect(() => {
-    const cuotasSeleccionadas = mockCuotas.filter((cuota) =>
+    const cuotasSeleccionadas = cuotas.filter((cuota) =>
       selectedCuotas.includes(cuota.id)
     );
     const nuevosTotales = cuotasSeleccionadas.reduce(
@@ -263,19 +250,16 @@ export function GestionCobranzas() {
     ];
 
     const conceptoParts = cuotasSeleccionadas.map((c) => {
-      // c.vencimiento puede venir como '15/01/2025' -> parsear
+      // c.fecha_vencimiento viene como ISO string
       let monthName = "";
-      if (typeof c.vencimiento === "string") {
-        const parts = c.vencimiento.split("/");
-        if (parts.length === 3) {
-          const monthIndex = Number.parseInt(parts[1], 10) - 1;
-          const raw = monthNames[monthIndex] || "";
-          // Capitalizar primera letra para mejor presentación
-          monthName = raw ? raw.charAt(0).toUpperCase() + raw.slice(1) : "";
-        }
+      if (c.fecha_vencimiento) {
+        const date = new Date(c.fecha_vencimiento);
+        const monthIndex = date.getMonth();
+        const raw = monthNames[monthIndex] || "";
+        monthName = raw ? raw.charAt(0).toUpperCase() + raw.slice(1) : "";
       }
 
-      return `nro ${c.numeroCuota} - mes ${monthName}`;
+      return `nro ${c.numero_cuota} - mes ${monthName}`;
     });
 
     // Prefijo único al inicio y luego la lista de cuotas seleccionadas
@@ -287,17 +271,26 @@ export function GestionCobranzas() {
   }, [selectedCuotas]);
 
   const imprimirFactura = () => {
-    generarPlanillaCaja(mockPlanillaCajaData);
+    // Los datos para el PDF se pueden obtener de las cuotas seleccionadas
+    generarPlanillaCaja({
+      numeroPlanilla: 1,
+      fecha: new Date().toISOString(),
+      cobranzas: cuotas.filter((c) => selectedCuotas.includes(c.id)),
+    });
   };
 
   const imprimirEstadoCuenta = () => {
-    generarEstadoCuenta(mockEstadoCuentaData);
+    // Los datos para el PDF se pueden obtener del cliente
+    generarEstadoCuenta({
+      cliente: clienteData,
+      cuotas: cuotas.filter((c) => selectedCuotas.includes(c.id)),
+    });
   };
 
   const cargarCuotasSeleccionadas = () => {
     console.log("[v0] Cargando cuotas seleccionadas:", selectedCuotas);
     setDialogOpen(false);
-    // Aquí se cargarían los datos en el formulario
+    // Los datos ya están cargados en el estado
   };
 
   return (
@@ -322,16 +315,17 @@ export function GestionCobranzas() {
       {!showForm ? (
         <Card>
           <CardHeader>
-            <CardTitle>Últimas Cobranzas</CardTitle>
+            <CardTitle>Lista de Cobranzas</CardTitle>
           </CardHeader>
           <CardContent>
             <div style={{ height: 500, width: "100%" }}>
               <DataGrid
-                rows={mockCobranzas}
+                rows={cobranzas}
                 columns={cobranzasColumns}
                 pageSizeOptions={[10, 25, 50]}
                 disableRowSelectionOnClick
                 localeText={esGridLocale}
+                loading={loading}
               />
             </div>
           </CardContent>
@@ -420,7 +414,7 @@ export function GestionCobranzas() {
 
                         <div style={{ height: 400, width: "100%" }}>
                           <DataGrid
-                            rows={mockCuotas}
+                            rows={cuotas}
                             columns={cuotasColumns}
                             checkboxSelection
                             disableRowSelectionOnClick
@@ -430,6 +424,8 @@ export function GestionCobranzas() {
                             }}
                             rowSelectionModel={selectedCuotas}
                             localeText={esGridLocale}
+                            loading={loading}
+                            getRowId={(row) => row.id}
                           />
                         </div>
 
