@@ -52,6 +52,8 @@ export function VentaForm({ mode, ventaData, onClose, onSave }: VentaFormProps) 
     try {
       setLoading(true)
 
+      console.log("[v0] Cargando datos de venta:", venta)
+
       // Cargar detalles completos de la venta incluyendo cuotas
       const ventaCompleta = await apiService.getVenta(venta.id)
 
@@ -99,11 +101,13 @@ export function VentaForm({ mode, ventaData, onClose, onSave }: VentaFormProps) 
 
       // Configurar datos del plan de pagos
       setDatosPlanPagos({
-        cantidad_cuotas: ventaCompleta.cuotas?.length || 0,
-        fecha_inicio: venta.fecha || new Date().toISOString().split("T")[0],
-        dia_vencimiento: ventaCompleta.cuotas?.[0]?.fecha_vencimiento
-          ? new Date(ventaCompleta.cuotas[0].fecha_vencimiento).getDate()
-          : 1,
+        cantidad_cuotas: ventaCompleta.cantidad_cuotas || ventaCompleta.cuotas?.length || 0,
+        fecha_inicio: venta.fecha_inicio || venta.fecha || new Date().toISOString().split("T")[0],
+        dia_vencimiento:
+          ventaCompleta.dia_vencimiento ||
+          (ventaCompleta.cuotas?.[0]?.fecha_vencimiento
+            ? new Date(ventaCompleta.cuotas[0].fecha_vencimiento).getDate()
+            : 1),
         cuotas: ventaCompleta.cuotas || [],
       })
 
@@ -148,7 +152,6 @@ export function VentaForm({ mode, ventaData, onClose, onSave }: VentaFormProps) 
       }
 
       const payload = {
-        // Fecha de hoy
         fecha: new Date().toISOString().split("T")[0],
 
         // Datos generales
@@ -170,7 +173,7 @@ export function VentaForm({ mode, ventaData, onClose, onSave }: VentaFormProps) 
 
         // Datos de intereses
         cobrar_interes: datosGenerales.cobrar_interes || false,
-        porcentaje_interes: datosGenerales.cobrar_interes ? Number(watch("porcentajeInteres")) || 0 : 0,
+        porcentaje_interes: datosGenerales.cobrar_interes ? Number(watch("porcentajeInteres")) || 3 : 0,
         iva_interes: datosGenerales.iva_interes || false,
 
         // Datos del plan de pagos
@@ -178,8 +181,10 @@ export function VentaForm({ mode, ventaData, onClose, onSave }: VentaFormProps) 
         fecha_inicio: datosPlanPagos.fecha_inicio || new Date().toISOString().split("T")[0],
         dia_vencimiento: datosPlanPagos.dia_vencimiento || 1,
 
-        estado: "Reserva",
+        estado: "Vendido",
       }
+
+      console.log("[v0] Enviando venta al backend:", payload)
 
       // Llamar al API
       await apiService.createVenta(payload)

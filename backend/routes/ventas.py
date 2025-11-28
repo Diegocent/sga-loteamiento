@@ -182,7 +182,7 @@ def create_venta(current_user):
         porcentaje_interes=data.get('porcentaje_interes', 0),
         iva_interes=data.get('iva_interes', False),
         usuario_registra_id=current_user.id,
-        estado=data.get('estado', 'Reserva'),
+        estado=data.get('estado', 'Vendido'),  # Cambiado el estado por defecto de 'Reserva' a 'Vendido'
         cuotas_comision=data.get('cuotas_comision')
     )
 
@@ -254,7 +254,7 @@ def create_venta(current_user):
     # Mark lote as vendido
     try:
         if lote_obj:
-            lote_obj.estado = 'Vendido'
+            lote_obj.estado = 'Vendido'  # Actualizar el estado del lote a 'Vendido' cuando se crea la venta
             db.session.add(lote_obj)
         db.session.commit()
     except Exception as e:

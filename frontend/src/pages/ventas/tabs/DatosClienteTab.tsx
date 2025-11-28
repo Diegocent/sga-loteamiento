@@ -5,10 +5,18 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Button } from "@/components/ui/button"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Search, Plus } from "lucide-react"
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
+import { Textarea } from "@/components/ui/textarea"
+import { Search } from "lucide-react"
 import { apiService } from "@/services/api"
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog"
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+  DialogDescription,
+} from "@/components/ui/dialog"
 
 interface DatosClienteTabProps {
   data: any
@@ -23,7 +31,12 @@ export function DatosClienteTab({ data, onChange, readOnly = false }: DatosClien
   const [sugerencias, setSugerencias] = useState<any[]>([])
   const [mostrarSugerencias, setMostrarSugerencias] = useState(false)
   const [modalNuevoCliente, setModalNuevoCliente] = useState(false)
-  const [nuevoCliente, setNuevoCliente] = useState<any>({})
+  const [nuevoCliente, setNuevoCliente] = useState<any>({
+    nombre: "",
+    apellido: "",
+    cedula: "",
+    notas: "",
+  })
 
   // Cargar clientes y países
   useEffect(() => {
@@ -71,13 +84,54 @@ export function DatosClienteTab({ data, onChange, readOnly = false }: DatosClien
     }
   }
 
+  const buscarCliente = async () => {
+    if (!busqueda.trim()) return
+
+    const busquedaLower = busqueda.toLowerCase().trim()
+    const clienteEncontrado = clientes.find((cliente: any) => {
+      const nombreCompleto = `${cliente.nombre || ""} ${cliente.apellido || ""}`.toLowerCase()
+      const ci = (cliente.cedula || "").toLowerCase()
+      return nombreCompleto === busquedaLower || ci === busquedaLower
+    })
+
+    if (clienteEncontrado) {
+      await seleccionarCliente(clienteEncontrado)
+    } else {
+      // Si no existe, abrir modal para crear nuevo cliente
+      setNuevoCliente({
+        ...nuevoCliente,
+        nombre: busqueda,
+        cedula: busqueda,
+      })
+      setModalNuevoCliente(true)
+    }
+  }
+
   const guardarNuevoCliente = async () => {
     try {
-      const clienteCreado = await apiService.createCliente(nuevoCliente)
-      setClientes([...clientes, clienteCreado])
+      if (!nuevoCliente.nombre || !nuevoCliente.cedula) {
+        alert("Nombre y cédula son obligatorios")
+        return
+      }
+
+      const payload = {
+        nombre: nuevoCliente.nombre,
+        apellido: nuevoCliente.apellido || "",
+        cedula: nuevoCliente.cedula,
+        notas: nuevoCliente.notas || null,
+      }
+
+      const clienteCreado = await apiService.createCliente(payload)
+
+      // Recargar lista de clientes
+      const clientesData = await apiService.getClientes()
+      setClientes(clientesData as any[])
+
+      // Seleccionar el nuevo cliente
       onChange(clienteCreado)
       setModalNuevoCliente(false)
-      setNuevoCliente({})
+      setNuevoCliente({ nombre: "", apellido: "", cedula: "", notas: "" })
+      setBusqueda("")
     } catch (error) {
       console.error("Error guardando cliente:", error)
       alert("Error al guardar el cliente")
@@ -99,6 +153,11 @@ export function DatosClienteTab({ data, onChange, readOnly = false }: DatosClien
                     placeholder="Buscar por cédula o nombre..."
                     value={busqueda}
                     onChange={(e) => setBusqueda(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        buscarCliente()
+                      }
+                    }}
                   />
                   {mostrarSugerencias && (
                     <div className="absolute z-10 w-full mt-1 bg-white border rounded-md shadow-lg max-h-60 overflow-auto">
@@ -117,14 +176,13 @@ export function DatosClienteTab({ data, onChange, readOnly = false }: DatosClien
                     </div>
                   )}
                 </div>
-                <Button variant="outline" size="icon">
+                <Button variant="outline" size="icon" onClick={buscarCliente}>
                   <Search className="h-4 w-4" />
                 </Button>
-                <Button onClick={() => setModalNuevoCliente(true)}>
-                  <Plus className="mr-2 h-4 w-4" />
-                  Nuevo Cliente
-                </Button>
               </div>
+              <p className="text-xs text-muted-foreground">
+                Presione Enter o haga clic en buscar. Si el cliente no existe, se abrirá un formulario para crearlo.
+              </p>
             </>
           ) : null}
 
@@ -139,155 +197,177 @@ export function DatosClienteTab({ data, onChange, readOnly = false }: DatosClien
         </CardContent>
       </Card>
 
-      {/* Datos del Cliente */}
       {data.id && (
-        <Card>
-          <CardHeader>
-            <CardTitle>Datos del Cliente</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label>Código</Label>
-                <Input value={data.codigo || ""} readOnly />
+        <>
+          <Card>
+            <CardHeader>
+              <CardTitle>Información Personal</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="grid grid-cols-2 gap-4">
+                <div className="space-y-2">
+                  <Label>Código cliente</Label>
+                  <Input value={data.codigo || ""} readOnly />
+                </div>
+                <div className="space-y-2">
+                  <Label>C.I. Nº</Label>
+                  <Input value={data.cedula || ""} readOnly />
+                </div>
               </div>
-              <div className="space-y-2">
-                <Label>Cédula</Label>
-                <Input value={data.cedula || ""} readOnly />
-              </div>
-            </div>
 
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label>Nombre</Label>
-                <Input value={data.nombre || ""} readOnly />
+              <div className="grid grid-cols-2 gap-4">
+                <div className="space-y-2">
+                  <Label>Nombre *</Label>
+                  <Input value={data.nombre || ""} readOnly />
+                </div>
+                <div className="space-y-2">
+                  <Label>Apellido *</Label>
+                  <Input value={data.apellido || ""} readOnly />
+                </div>
               </div>
-              <div className="space-y-2">
-                <Label>Apellido</Label>
-                <Input value={data.apellido || ""} readOnly />
-              </div>
-            </div>
 
-            <div className="grid grid-cols-3 gap-4">
-              <div className="space-y-2">
-                <Label>Fecha de Nacimiento</Label>
-                <Input value={data.fecha_nacimiento || ""} readOnly />
+              <div className="grid grid-cols-3 gap-4">
+                <div className="space-y-2">
+                  <Label>Fecha de Nacimiento</Label>
+                  <Input type="date" value={data.fecha_nacimiento || ""} readOnly />
+                </div>
+                <div className="space-y-2">
+                  <Label>País</Label>
+                  <Input value={data.pais || ""} readOnly />
+                </div>
+                <div className="space-y-2">
+                  <Label>Estado Civil</Label>
+                  <Input value={data.estado_civil || ""} readOnly />
+                </div>
               </div>
-              <div className="space-y-2">
-                <Label>País</Label>
-                <Input value={data.pais || ""} readOnly />
-              </div>
-              <div className="space-y-2">
-                <Label>Estado Civil</Label>
-                <Input value={data.estado_civil || ""} readOnly />
-              </div>
-            </div>
 
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label>Dirección Particular</Label>
-                <Input value={data.direccion_particular || ""} readOnly />
+              <div className="grid grid-cols-2 gap-4">
+                <div className="space-y-2">
+                  <Label>Sexo</Label>
+                  <RadioGroup value={data.sexo || "Masculino"} disabled>
+                    <div className="flex items-center space-x-2">
+                      <RadioGroupItem value="Masculino" id="masculino" />
+                      <Label htmlFor="masculino">Masculino</Label>
+                    </div>
+                    <div className="flex items-center space-x-2">
+                      <RadioGroupItem value="Femenino" id="femenino" />
+                      <Label htmlFor="femenino">Femenino</Label>
+                    </div>
+                  </RadioGroup>
+                </div>
+                <div className="space-y-2">
+                  <Label>Título</Label>
+                  <Input value={data.titulo || ""} placeholder="Ej: Ingeniero, Doctor" readOnly />
+                </div>
               </div>
-              <div className="space-y-2">
-                <Label>Teléfono Particular</Label>
-                <Input value={data.telefono_particular || ""} readOnly />
-              </div>
-            </div>
+            </CardContent>
+          </Card>
 
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label>Dirección Laboral</Label>
-                <Input value={data.direccion_laboral || ""} readOnly />
+          <Card>
+            <CardHeader>
+              <CardTitle>Datos de Contacto</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="grid grid-cols-2 gap-4">
+                <div className="space-y-2">
+                  <Label>Dirección particular</Label>
+                  <Input value={data.direccion_particular || ""} readOnly />
+                </div>
+                <div className="space-y-2">
+                  <Label>Teléfono particular</Label>
+                  <Input value={data.telefono_particular || ""} readOnly />
+                </div>
               </div>
-              <div className="space-y-2">
-                <Label>Teléfono Laboral</Label>
-                <Input value={data.telefono_laboral || ""} readOnly />
-              </div>
-            </div>
 
-            <div className="space-y-2">
-              <Label>Teléfono Móvil</Label>
-              <Input value={data.telefono_movil || ""} readOnly />
-            </div>
-          </CardContent>
-        </Card>
+              <div className="grid grid-cols-2 gap-4">
+                <div className="space-y-2">
+                  <Label>Dirección laboral</Label>
+                  <Input value={data.direccion_laboral || ""} readOnly />
+                </div>
+                <div className="space-y-2">
+                  <Label>Teléfono laboral</Label>
+                  <Input value={data.telefono_laboral || ""} readOnly />
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <Label>Teléfono móvil</Label>
+                <Input value={data.telefono_movil || ""} readOnly />
+              </div>
+
+              <div className="space-y-2">
+                <Label>Notas</Label>
+                <Textarea value={data.notas || ""} rows={4} readOnly />
+              </div>
+            </CardContent>
+          </Card>
+        </>
       )}
 
-      {/* Modal Nuevo Cliente */}
       <Dialog open={modalNuevoCliente} onOpenChange={setModalNuevoCliente}>
-        <DialogContent className="max-w-2xl">
+        <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>Nuevo Cliente</DialogTitle>
+            <DialogTitle>Registrar Nuevo Cliente</DialogTitle>
+            <DialogDescription>
+              Complete los datos del nuevo cliente. Solo puede editar: Cédula, Nombre, Apellido y Observaciones.
+            </DialogDescription>
           </DialogHeader>
-          <div className="space-y-4">
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label>Nombre *</Label>
-                <Input
-                  value={nuevoCliente.nombre || ""}
-                  onChange={(e) => setNuevoCliente({ ...nuevoCliente, nombre: e.target.value })}
-                />
-              </div>
-              <div className="space-y-2">
-                <Label>Apellido *</Label>
-                <Input
-                  value={nuevoCliente.apellido || ""}
-                  onChange={(e) => setNuevoCliente({ ...nuevoCliente, apellido: e.target.value })}
-                />
-              </div>
-            </div>
+          <div className="space-y-6">
+            <Card>
+              <CardHeader>
+                <CardTitle>Información Personal</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="grid grid-cols-3 gap-4">
+                  <div className="space-y-2">
+                    <Label htmlFor="modalNombreCliente">Nombre *</Label>
+                    <Input
+                      id="modalNombreCliente"
+                      placeholder="Juan"
+                      value={nuevoCliente.nombre || ""}
+                      onChange={(e) => setNuevoCliente({ ...nuevoCliente, nombre: e.target.value })}
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="modalApellidoCliente">Apellido</Label>
+                    <Input
+                      id="modalApellidoCliente"
+                      placeholder="Pérez"
+                      value={nuevoCliente.apellido || ""}
+                      onChange={(e) => setNuevoCliente({ ...nuevoCliente, apellido: e.target.value })}
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="modalCiCliente">C.I. Nº *</Label>
+                    <Input
+                      id="modalCiCliente"
+                      placeholder="1.234.567"
+                      value={nuevoCliente.cedula || ""}
+                      onChange={(e) => setNuevoCliente({ ...nuevoCliente, cedula: e.target.value })}
+                    />
+                  </div>
+                </div>
 
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label>Cédula *</Label>
-                <Input
-                  value={nuevoCliente.cedula || ""}
-                  onChange={(e) => setNuevoCliente({ ...nuevoCliente, cedula: e.target.value })}
-                />
-              </div>
-              <div className="space-y-2">
-                <Label>Teléfono Móvil *</Label>
-                <Input
-                  value={nuevoCliente.telefono_movil || ""}
-                  onChange={(e) => setNuevoCliente({ ...nuevoCliente, telefono_movil: e.target.value })}
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label>País</Label>
-                <Select
-                  value={nuevoCliente.pais || ""}
-                  onValueChange={(value) => setNuevoCliente({ ...nuevoCliente, pais: value })}
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="Seleccionar" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {paises.map((p: any) => (
-                      <SelectItem key={p.id} value={p.nombre}>
-                        {p.nombre}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-2">
-                <Label>Fecha de Nacimiento</Label>
-                <Input
-                  type="date"
-                  value={nuevoCliente.fecha_nacimiento || ""}
-                  onChange={(e) => setNuevoCliente({ ...nuevoCliente, fecha_nacimiento: e.target.value })}
-                />
-              </div>
-            </div>
+                <div className="space-y-2">
+                  <Label htmlFor="modalNotasCliente">Observaciones</Label>
+                  <Textarea
+                    id="modalNotasCliente"
+                    rows={4}
+                    placeholder="Observaciones sobre el cliente..."
+                    value={nuevoCliente.notas || ""}
+                    onChange={(e) => setNuevoCliente({ ...nuevoCliente, notas: e.target.value })}
+                  />
+                </div>
+              </CardContent>
+            </Card>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setModalNuevoCliente(false)}>
               Cancelar
             </Button>
-            <Button onClick={guardarNuevoCliente}>Guardar</Button>
+            <Button onClick={guardarNuevoCliente} disabled={!nuevoCliente.nombre || !nuevoCliente.cedula}>
+              Guardar Cliente
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

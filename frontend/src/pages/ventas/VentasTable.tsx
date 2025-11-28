@@ -22,18 +22,12 @@ const ventasColumns: GridColDef[] = [
     headerName: "Fecha",
     width: 120,
     flex: 0.9,
-    valueGetter: (params: any) => params?.row?.fecha_display || params?.row?.fecha || "",
   },
   {
     field: "cliente_nombre",
     headerName: "Cliente",
     width: 200,
     flex: 1.5,
-    valueGetter: (params: any) => {
-      const row = params?.row
-      if (!row) return ""
-      return params?.value || row.cliente_nombre || `#${row.cliente_id ?? "-"}`
-    },
   },
   {
     field: "precio",
@@ -67,11 +61,6 @@ const ventasColumns: GridColDef[] = [
     headerName: "Vendedor",
     width: 150,
     flex: 1,
-    valueGetter: (params: any) => {
-      const row = params?.row
-      if (!row) return ""
-      return params?.value || row.vendedor_nombre || `#${row.vendedor_id ?? "-"}`
-    },
   },
   { field: "estado", headerName: "Estado", width: 120, flex: 0.6 },
   {
@@ -140,6 +129,7 @@ export function VentasTable({ onNewVenta, onViewVenta }: VentasTableProps) {
     return ventasArr.map((venta: any, idx: number) => {
       const clienteObj = venta.cliente || clientsById[venta?.cliente_id] || null
       const vendedorObj = venta.vendedor || vendedoresById[venta?.vendedor_id] || null
+
       const fechaIso =
         venta && venta.fecha
           ? typeof venta.fecha === "string"
@@ -151,18 +141,18 @@ export function VentasTable({ onNewVenta, onViewVenta }: VentasTableProps) {
         id: venta?.id != null ? Number(venta.id) : idx + 1,
         ...venta,
         fecha: fechaIso,
-        fecha_display: fechaIso ? new Date(fechaIso).toLocaleDateString("es-PY") : null,
+        fecha_display: fechaIso ? new Date(fechaIso).toLocaleDateString("es-PY") : "-",
         cliente: clienteObj,
         cliente_nombre: clienteObj
           ? `${clienteObj.nombre || ""} ${clienteObj.apellido || ""}`.trim()
-          : (venta.cliente_nombre ?? `#${venta?.cliente_id ?? "-"}`),
+          : (venta.cliente_nombre ?? `Cliente #${venta?.cliente_id ?? "-"}`),
         vendedor: vendedorObj,
         vendedor_nombre: vendedorObj
           ? `${vendedorObj.nombre || ""}`.trim()
-          : (venta.vendedor_nombre ?? `#${venta?.vendedor_id ?? "-"}`),
+          : (venta.vendedor_nombre ?? `Vendedor #${venta?.vendedor_id ?? "-"}`),
         precio: venta.precio != null ? Number(venta.precio) : 0,
         precio_neto: venta.precio_neto != null ? Number(venta.precio_neto) : 0,
-        cantidad_cuotas: venta.cuotas?.length || venta.cantidad_cuotas || 0,
+        cantidad_cuotas: venta.cantidad_cuotas || 0,
         onView: onViewVenta,
       }
     })
@@ -174,6 +164,7 @@ export function VentasTable({ onNewVenta, onViewVenta }: VentasTableProps) {
         setLoading(true)
         const data = await apiService.getVentas()
         const ventasMapeadas = await normalizeVentas(data)
+        console.log("[v0] Ventas cargadas:", ventasMapeadas)
         setVentas(ventasMapeadas)
       } catch (error) {
         console.error("Error cargando ventas:", error)

@@ -4,6 +4,8 @@
 const API_BASE_URL =
   import.meta.env.VITE_API_URL || "http://localhost:5000/api";
 
+import { useAuthStore } from "@/store/authStore";
+
 class ApiService {
   private getAuthToken(): string | null {
     try {
@@ -35,8 +37,20 @@ class ApiService {
       const response = await fetch(url, config);
 
       if (response.status === 401) {
-        localStorage.removeItem("auth_token");
-        localStorage.removeItem("auth_user");
+        try {
+          // Sync auth store state so ProtectedRoute / login don't cause immediate redirect loops
+          const logout = useAuthStore.getState().logout;
+          if (logout) logout();
+        } catch (e) {
+          // ignore
+        }
+        console.debug("API 401 on", url);
+        // still remove any persisted tokens just in case
+        try {
+          localStorage.removeItem("auth_token");
+          localStorage.removeItem("auth_user");
+        } catch (e) {}
+        // navigate to login page (keep existing behavior but after store sync)
         window.location.href = "/login";
       }
 

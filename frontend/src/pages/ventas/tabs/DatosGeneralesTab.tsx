@@ -33,6 +33,7 @@ export function DatosGeneralesTab({
   const [lotes, setLotes] = useState<any[]>([])
   const [vendedores, setVendedores] = useState<any[]>([])
   const [planesComision, setPlanesComision] = useState<any[]>([])
+  const [loteData, setLoteData] = useState<any>(null)
 
   // Estados de controles
   const [aplicarDescuento, setAplicarDescuento] = useState(false)
@@ -65,7 +66,7 @@ export function DatosGeneralesTab({
       ivaInteres = totalInteres * (Number(ivasCuotas) / 100)
     }
 
-    // Precio neto = base + intereses + IVA sobre intereses
+    // Precio neto = base (con descuento ya aplicado) + intereses + IVA sobre intereses
     return base + totalInteres + ivaInteres
   }
 
@@ -110,21 +111,23 @@ export function DatosGeneralesTab({
     cargarLotes()
   }, [data.fraccion_id, readOnly])
 
-  // Cargar precio del lote seleccionado
   useEffect(() => {
-    const cargarPrecioLote = async () => {
+    const cargarDatosLote = async () => {
       if (data.lote_id && !readOnly) {
         try {
           const lote = lotes.find((l: any) => l.id === Number.parseInt(data.lote_id))
-          if (lote && lote.precio) {
-            setValue("precio", lote.precio)
+          if (lote) {
+            setLoteData(lote)
+            if (lote.precio) {
+              setValue("precio", lote.precio)
+            }
           }
         } catch (error) {
-          console.error("Error cargando precio del lote:", error)
+          console.error("Error cargando datos del lote:", error)
         }
       }
     }
-    cargarPrecioLote()
+    cargarDatosLote()
   }, [data.lote_id, lotes, setValue, readOnly])
 
   // Autocompletar comisión cuando se selecciona plan
@@ -162,7 +165,7 @@ export function DatosGeneralesTab({
           <CardTitle>Ubicación del Lote</CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
-          <div className="grid grid-cols-3 gap-4">
+          <div className="grid grid-cols-4 gap-4">
             <div className="space-y-2">
               <Label>Fracción *</Label>
               {readOnly ? (
@@ -170,7 +173,10 @@ export function DatosGeneralesTab({
               ) : (
                 <Select
                   value={data.fraccion_id || ""}
-                  onValueChange={(value) => onChange({ ...data, fraccion_id: value, lote_id: "" })}
+                  onValueChange={(value) => {
+                    onChange({ ...data, fraccion_id: value, lote_id: "" })
+                    setLoteData(null)
+                  }}
                 >
                   <SelectTrigger>
                     <SelectValue placeholder="Seleccionar" />
@@ -187,8 +193,8 @@ export function DatosGeneralesTab({
             </div>
 
             <div className="space-y-2">
-              <Label>Manzana</Label>
-              <Input value={data.manzana || ""} readOnly />
+              <Label>Manzana *</Label>
+              <Input value={data.manzana || ""} readOnly placeholder="0" />
             </div>
 
             <div className="space-y-2">
@@ -215,167 +221,99 @@ export function DatosGeneralesTab({
                   <SelectContent>
                     {lotes.map((l: any) => (
                       <SelectItem key={l.id} value={l.id.toString()}>
-                        Mz: {l.manzana} - Lote: {l.numero}
+                        Mz. {l.manzana} - Lote {l.numero}
                       </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
               )}
             </div>
-          </div>
-        </CardContent>
-      </Card>
 
-      {/* Sección: Vendedor */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Vendedor</CardTitle>
-        </CardHeader>
-        <CardContent>
+            <div className="space-y-2">
+              <Label>N° ventas</Label>
+              <Input value="0" readOnly />
+            </div>
+          </div>
+
           <div className="space-y-2">
-            <Label>Vendedor *</Label>
-            {readOnly ? (
-              <Input
-                value={
-                  vendedores.find((v: any) => v.id.toString() === data.vendedor_id)?.nombre || data.vendedor_id || ""
-                }
-                readOnly
-              />
-            ) : (
-              <Select
-                value={data.vendedor_id || ""}
-                onValueChange={(value) => onChange({ ...data, vendedor_id: value })}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="Seleccionar vendedor" />
-                </SelectTrigger>
-                <SelectContent>
-                  {vendedores.map((v: any) => (
-                    <SelectItem key={v.id} value={v.id.toString()}>
-                      {v.nombre}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            )}
+            <Label>Estado del lote</Label>
+            <Input value={loteData?.estado || ""} readOnly placeholder="Seleccione un lote" className="bg-muted" />
           </div>
         </CardContent>
       </Card>
 
-      {/* Sección: Precio y Condiciones */}
       <Card>
         <CardHeader>
-          <CardTitle>Precio y Condiciones Comerciales</CardTitle>
+          <CardTitle>Información Financiera</CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-2">
-              <Label htmlFor="precio">Precio del lote *</Label>
-              <Input id="precio" type="number" {...register("precio")} readOnly={readOnly} />
+              <Label htmlFor="precio">Precio *</Label>
+              <Input id="precio" type="number" placeholder="0" {...register("precio")} readOnly={readOnly} />
             </div>
 
             <div className="space-y-2">
-              <Label>Precio Neto</Label>
-              <Input value={formatCurrency(precioNeto)} readOnly className="font-semibold" />
-            </div>
-          </div>
-
-          {/* Descuento */}
-          <div className="space-y-2">
-            <div className="flex items-center space-x-2">
-              <Checkbox
-                id="aplicarDescuento"
-                checked={aplicarDescuento}
-                onCheckedChange={(checked) => {
-                  setAplicarDescuento(checked as boolean)
-                  if (!checked) setValue("descuento", 0)
-                }}
-                disabled={readOnly}
-              />
-              <Label htmlFor="aplicarDescuento">Aplicar descuento</Label>
-            </div>
-            {aplicarDescuento && (
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label htmlFor="descuento">% Descuento</Label>
-                  <Input id="descuento" type="number" {...register("descuento")} readOnly={readOnly} />
-                </div>
+              <Label htmlFor="descuento">Descuento (%)</Label>
+              <div className="flex items-center gap-2">
+                <Checkbox
+                  id="aplicarDescuento"
+                  checked={aplicarDescuento}
+                  onCheckedChange={(checked) => {
+                    setAplicarDescuento(checked as boolean)
+                    if (!checked) setValue("descuento", 0)
+                  }}
+                  disabled={readOnly}
+                />
+                <Input
+                  id="descuento"
+                  type="number"
+                  placeholder="0"
+                  disabled={!aplicarDescuento || readOnly}
+                  {...register("descuento")}
+                />
               </div>
-            )}
+            </div>
           </div>
 
-          {/* IVA */}
-          <div className="space-y-2">
-            <div className="flex items-center space-x-2">
-              <Checkbox
-                id="aplicarIva"
-                checked={aplicarIva}
-                onCheckedChange={(checked) => {
-                  setAplicarIva(checked as boolean)
-                  if (!checked) setValue("ivasCuotas", 0)
-                  else setValue("ivasCuotas", 10)
-                }}
-                disabled={readOnly}
-              />
-              <Label htmlFor="aplicarIva">Aplicar IVA a las cuotas</Label>
-            </div>
-            {aplicarIva && (
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label htmlFor="ivasCuotas">% IVA</Label>
-                  <Input id="ivasCuotas" type="number" {...register("ivasCuotas")} readOnly={readOnly} />
-                </div>
+          <div className="grid grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <Label>IVA sobre cuotas</Label>
+              <div className="flex items-center gap-4">
+                <Checkbox
+                  id="aplicarIva"
+                  checked={aplicarIva}
+                  onCheckedChange={(checked) => {
+                    setAplicarIva(checked as boolean)
+                    if (!checked) setValue("ivasCuotas", 0)
+                    else setValue("ivasCuotas", 10)
+                  }}
+                  disabled={readOnly}
+                />
+                <Select
+                  value={String(watch("ivasCuotas"))}
+                  onValueChange={(value) => setValue("ivasCuotas", Number(value))}
+                  disabled={!aplicarIva || readOnly}
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="5">5%</SelectItem>
+                    <SelectItem value="10">10%</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
-            )}
-          </div>
-
-          {/* Intereses */}
-          <div className="space-y-2">
-            <div className="flex items-center space-x-2">
-              <Checkbox
-                id="cobrarInteres"
-                checked={cobrarInteres}
-                onCheckedChange={(checked) => {
-                  setCobrarInteres(checked as boolean)
-                  onChange({ ...data, cobrar_interes: checked as boolean })
-                  if (!checked) setValue("porcentajeInteres", 0)
-                }}
-                disabled={readOnly}
-              />
-              <Label htmlFor="cobrarInteres">Cobrar intereses</Label>
             </div>
-            {cobrarInteres && (
-              <>
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="space-y-2">
-                    <Label htmlFor="porcentajeInteres">% Interés</Label>
-                    <Input
-                      id="porcentajeInteres"
-                      type="number"
-                      {...register("porcentajeInteres")}
-                      readOnly={readOnly}
-                    />
-                  </div>
-                </div>
-                <div className="flex items-center space-x-2">
-                  <Checkbox
-                    id="ivasSobreIntereses"
-                    checked={ivasSobreIntereses}
-                    onCheckedChange={(checked) => {
-                      setIvasSobreIntereses(checked as boolean)
-                      onChange({ ...data, iva_interes: checked as boolean })
-                    }}
-                    disabled={readOnly}
-                  />
-                  <Label htmlFor="ivasSobreIntereses">Aplicar IVA sobre intereses</Label>
-                </div>
-              </>
-            )}
+
+            <div className="space-y-2">
+              <Label htmlFor="precioNeto">Precio Neto</Label>
+              <Input id="precioNeto" value={formatCurrency(precioNeto)} readOnly className="font-semibold" />
+            </div>
           </div>
 
           <Separator />
 
-          {/* Forma de Pago */}
           <div className="space-y-2">
             <Label>Forma de pago *</Label>
             <RadioGroup
@@ -393,8 +331,96 @@ export function DatosGeneralesTab({
               </div>
             </RadioGroup>
           </div>
+        </CardContent>
+      </Card>
 
-          {/* Tipo Libreta */}
+      <Card>
+        <CardHeader>
+          <CardTitle>Configuración Comercial</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="grid grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <Label>Vendedor *</Label>
+              {readOnly ? (
+                <Input
+                  value={
+                    vendedores.find((v: any) => v.id.toString() === data.vendedor_id)?.nombre || data.vendedor_id || ""
+                  }
+                  readOnly
+                />
+              ) : (
+                <Select
+                  value={data.vendedor_id || ""}
+                  onValueChange={(value) => onChange({ ...data, vendedor_id: value })}
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="Seleccionar vendedor" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {vendedores.map((v: any) => (
+                      <SelectItem key={v.id} value={v.id.toString()}>
+                        {v.nombre} {v.apellido || ""}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
+            </div>
+
+            <div className="space-y-2">
+              <Label>Plan de comisión *</Label>
+              {readOnly ? (
+                <Input
+                  value={
+                    planesComision.find((p: any) => p.id.toString() === data.plan_comision_id)?.descripcion ||
+                    data.plan_comision_id ||
+                    ""
+                  }
+                  readOnly
+                />
+              ) : (
+                <Select
+                  value={data.plan_comision_id || ""}
+                  onValueChange={(value) => onChange({ ...data, plan_comision_id: value })}
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="Seleccionar plan" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {planesComision.map((p: any) => (
+                      <SelectItem key={p.id} value={p.id.toString()}>
+                        {p.descripcion || p.codigo} ({p.porcentaje}%)
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-4">
+            <div className="space-y-2">
+              <Label htmlFor="porcentajeComision">% Comisión</Label>
+              <Input id="porcentajeComision" type="number" {...register("porcentajeComision")} readOnly />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="importeComision">Importe Comisión</Label>
+              <Input id="importeComision" value={formatCurrency(watch("importeComision") || 0)} readOnly />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="cuotasComision">Cuotas Comisión</Label>
+              <Input id="cuotasComision" placeholder="1,2,3-6,10" {...register("cuotasComision")} readOnly={readOnly} />
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Configuración Adicional</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4">
           <div className="space-y-2">
             <Label>Tipo de libreta *</Label>
             <RadioGroup
@@ -412,58 +438,37 @@ export function DatosGeneralesTab({
               </div>
             </RadioGroup>
           </div>
-        </CardContent>
-      </Card>
 
-      {/* Sección: Comisión */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Comisión del Vendedor</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="space-y-2">
-            <Label>Plan de comisión *</Label>
-            {readOnly ? (
-              <Input
-                value={
-                  planesComision.find((p: any) => p.id.toString() === data.plan_comision_id)?.descripcion ||
-                  data.plan_comision_id ||
-                  ""
-                }
-                readOnly
+          <div className="space-y-3">
+            <div className="flex items-center space-x-2">
+              <Checkbox
+                id="cobrarInteres"
+                checked={cobrarInteres}
+                onCheckedChange={(checked) => {
+                  setCobrarInteres(checked as boolean)
+                  onChange({ ...data, cobrar_interes: checked as boolean })
+                  if (!checked) setValue("porcentajeInteres", 0)
+                  else setValue("porcentajeInteres", 3)
+                }}
+                disabled={readOnly}
               />
-            ) : (
-              <Select
-                value={data.plan_comision_id || ""}
-                onValueChange={(value) => onChange({ ...data, plan_comision_id: value })}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="Seleccionar plan" />
-                </SelectTrigger>
-                <SelectContent>
-                  {planesComision.map((p: any) => (
-                    <SelectItem key={p.id} value={p.id.toString()}>
-                      {p.descripcion} - {p.porcentaje}%
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            )}
-          </div>
+              <Label htmlFor="cobrarInteres">Cobrar 3% interés</Label>
+            </div>
 
-          <div className="grid grid-cols-3 gap-4">
-            <div className="space-y-2">
-              <Label htmlFor="porcentajeComision">% Comisión</Label>
-              <Input id="porcentajeComision" type="number" {...register("porcentajeComision")} readOnly />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="importeComision">Importe Comisión</Label>
-              <Input id="importeComision" value={formatCurrency(watch("importeComision"))} readOnly />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="cuotasComision">Cuotas Comisión</Label>
-              <Input id="cuotasComision" {...register("cuotasComision")} readOnly />
-            </div>
+            {cobrarInteres && (
+              <div className="flex items-center space-x-2 ml-6">
+                <Checkbox
+                  id="ivasSobreIntereses"
+                  checked={ivasSobreIntereses}
+                  onCheckedChange={(checked) => {
+                    setIvasSobreIntereses(checked as boolean)
+                    onChange({ ...data, iva_interes: checked as boolean })
+                  }}
+                  disabled={readOnly}
+                />
+                <Label htmlFor="ivasSobreIntereses">IVA sobre intereses</Label>
+              </div>
+            )}
           </div>
         </CardContent>
       </Card>

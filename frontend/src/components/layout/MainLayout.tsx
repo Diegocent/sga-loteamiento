@@ -114,6 +114,7 @@ export function MainLayout({ children }: MainLayoutProps) {
                       ? "bg-primary text-primary-foreground"
                       : "text-muted-foreground hover:bg-accent hover:text-accent-foreground"
                   )}
+                  onClick={() => console.debug('Sidebar nav click ->', item.href, 'currentPath=', location.pathname)}
                 >
                   <item.icon className="h-4 w-4" />
                   {item.name}
