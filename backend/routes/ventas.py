@@ -108,15 +108,24 @@ def create_venta(current_user):
     if manzana_obj and hasattr(manzana_obj, 'fraccion') and manzana_obj.fraccion is not None:
         fraccion_obj = manzana_obj.fraccion
 
-    # Determine suffix for numero_venta
+    # Determinar el número de venta basado en el estado del lote
+    # Si está "Libre" -> número 0 (primera venta)
+    # Si está "Recuperado" -> contar ventas anteriores para obtener el número
     suffix = 0
     try:
         lote_estado = getattr(lote_obj, 'estado', None)
-        if lote_estado and str(lote_estado).lower() != 'libre':
-            existing_recuperados = Venta.query.filter_by(lote_id=lote_id, estado='Recuperado').count()
-            suffix = existing_recuperados + 1
-        else:
-            suffix = 0
+        if lote_estado:
+            estado_lower = str(lote_estado).lower()
+            if estado_lower == 'libre':
+                # Primera venta del lote
+                suffix = 0
+            elif estado_lower == 'recuperado':
+                # Contar todas las ventas anteriores de este lote
+                total_ventas_anteriores = Venta.query.filter_by(lote_id=lote_id).count()
+                suffix = total_ventas_anteriores
+            else:
+                # Para otros estados, buscar el máximo número usado
+                suffix = 0
     except Exception:
         suffix = 0
 
@@ -165,6 +174,16 @@ def create_venta(current_user):
     if not precio or precio <= 0:
         precio = lote_obj.precio if lote_obj and getattr(lote_obj, 'precio', None) else 0
 
+    # Obtener datos del plan de pagos
+    cantidad_cuotas = data.get('cantidad_cuotas', 1)
+    dia_vencimiento = data.get('dia_vencimiento', 1)
+    
+    # Parsear fecha de inicio
+    try:
+        fecha_inicio = datetime.fromisoformat(data.get('fecha_inicio', str(fecha_val))).date()
+    except Exception:
+        fecha_inicio = fecha_val
+
     venta = Venta(
         numero_venta=numero_venta_str,
         fecha=fecha_val,
@@ -181,8 +200,11 @@ def create_venta(current_user):
         cobrar_interes=data.get('cobrar_interes', False),
         porcentaje_interes=data.get('porcentaje_interes', 0),
         iva_interes=data.get('iva_interes', False),
+        cantidad_cuotas=cantidad_cuotas,
+        fecha_inicio=fecha_inicio,
+        dia_vencimiento=dia_vencimiento,
         usuario_registra_id=current_user.id,
-        estado=data.get('estado', 'Vendido'),  # Cambiado el estado por defecto de 'Reserva' a 'Vendido'
+        estado=data.get('estado', 'Vendido'),
         cuotas_comision=data.get('cuotas_comision')
     )
 
@@ -210,23 +232,38 @@ def create_venta(current_user):
     db.session.add(venta)
     db.session.flush()
 
-    cantidad_cuotas = data.get('cantidad_cuotas', 1)
-    try:
-        fecha_inicio = datetime.fromisoformat(data.get('fecha_inicio', str(fecha_val))).date()
-    except Exception:
-        fecha_inicio = fecha_val
-    dia_vencimiento = data.get('dia_vencimiento', 1)
+    # Verificar que no existan cuotas previas para esta venta (seguridad adicional)
+    # Esto no debería pasar, pero por si acaso
+    existing_cuotas = Cuota.query.filter_by(venta_id=venta.id).all()
+    if existing_cuotas:
+        for c in existing_cuotas:
+            db.session.delete(c)
+        db.session.flush()
 
+    import calendar
+    
     for i in range(1, cantidad_cuotas + 1):
         # Calcular fecha de vencimiento
-        mes = fecha_inicio.month + i - 1
-        ano = fecha_inicio.year + (mes - 1) // 12
-        mes = ((mes - 1) % 12) + 1
-
+        # La primera cuota vence en el mes siguiente a la fecha de inicio
+        mes_objetivo = fecha_inicio.month + i
+        ano_objetivo = fecha_inicio.year
+        
+        # Ajustar año si el mes supera 12
+        while mes_objetivo > 12:
+            mes_objetivo -= 12
+            ano_objetivo += 1
+        
+        # Obtener el último día del mes objetivo
+        ultimo_dia_mes = calendar.monthrange(ano_objetivo, mes_objetivo)[1]
+        
+        # Usar el día de vencimiento o el último día del mes si es menor
+        dia_real = min(dia_vencimiento, ultimo_dia_mes)
+        
         try:
-            fecha_vence = datetime(ano, mes, dia_vencimiento).date()
+            fecha_vence = datetime(ano_objetivo, mes_objetivo, dia_real).date()
         except ValueError:
-            fecha_vence = datetime(ano, mes, 28).date()
+            # Fallback al día 28 si algo falla
+            fecha_vence = datetime(ano_objetivo, mes_objetivo, 28).date()
 
         # Distribuir monto entre cuotas
         capital = (base) / cantidad_cuotas if cantidad_cuotas else 0
@@ -294,6 +331,19 @@ def get_venta(current_user, id):
     venta = Venta.query.get_or_404(id)
     venta_data = venta.to_dict()
     venta_data['cuotas'] = [c.to_dict() for c in venta.cuotas]
+    
+    # Incluir información del lote
+    if venta.lote:
+        venta_data['lote'] = venta.lote.to_dict()
+    
+    # Incluir información del cliente
+    if venta.cliente:
+        venta_data['cliente'] = venta.cliente.to_dict()
+    
+    # Incluir información del vendedor
+    if venta.vendedor:
+        venta_data['vendedor'] = venta.vendedor.to_dict()
+    
     return jsonify(venta_data), 200
 
 @ventas_bp.route('/<int:id>', methods=['PUT'])
@@ -327,8 +377,66 @@ def get_lote_por_ubicacion(current_user, fraccion_id, manzana, lote):
     if not manzana_obj:
         return jsonify({'error': 'Manzana no encontrada'}), 404
 
-    lote_obj = Lote.query.filter_by(manzana_id=manzana_obj.id, numero=lote).first()
+    lote_obj = Lote.query.filter_by(manzana_id=manzana_obj.id, id=lote).first()
     if not lote_obj:
         return jsonify({'error': 'Lote no encontrado'}), 404
 
     return jsonify(lote_obj.to_dict()), 200
+
+
+@ventas_bp.route('/lote/<int:lote_id>/historial', methods=['GET'])
+@token_required
+def get_historial_lote(current_user, lote_id):
+    """GET /api/ventas/lote/<lote_id>/historial - Obtiene historial de ventas de un lote"""
+    lote = Lote.query.get_or_404(lote_id)
+    
+    # Buscar todas las ventas asociadas a este lote
+    ventas = Venta.query.filter_by(lote_id=lote_id).order_by(Venta.fecha.desc()).all()
+    
+    historial = []
+    for venta in ventas:
+        venta_info = {
+            'id': venta.id,
+            'numero_venta': venta.numero_venta,
+            'fecha': venta.fecha.isoformat() if venta.fecha else None,
+            'estado': venta.estado,
+            'precio': venta.precio,
+            'precio_neto': venta.precio_neto,
+            'cliente_id': venta.cliente_id,
+            'cliente_nombre': None,
+            'cliente': None,
+            'vendedor_nombre': None,
+        }
+        
+        # Agregar info del cliente (dueño anterior)
+        if venta.cliente:
+            venta_info['cliente'] = venta.cliente.to_dict()
+            venta_info['cliente_nombre'] = f"{venta.cliente.nombre} {venta.cliente.apellido}"
+        
+        # Agregar info del vendedor
+        if venta.vendedor:
+            venta_info['vendedor_nombre'] = venta.vendedor.nombre
+        
+        historial.append(venta_info)
+    
+    # Contar ventas recuperadas (las que no están en estado "Vendido" activo)
+    ventas_recuperadas = Venta.query.filter_by(lote_id=lote_id, estado='Recuperado').count()
+    
+    # Contar todas las ventas realizadas en este lote
+    total_ventas = len(ventas)
+    
+    # Determinar el próximo número de venta basado en el estado del lote
+    proximo_numero_venta = 0
+    if lote.estado and lote.estado.lower() == 'libre':
+        proximo_numero_venta = 0
+    elif lote.estado and lote.estado.lower() == 'recuperado':
+        # El próximo número es la cantidad de ventas anteriores
+        proximo_numero_venta = total_ventas
+    
+    return jsonify({
+        'lote': lote.to_dict(),
+        'historial': historial,
+        'total_ventas': total_ventas,
+        'ventas_recuperadas': ventas_recuperadas,
+        'proximo_numero_venta': proximo_numero_venta
+    }), 200

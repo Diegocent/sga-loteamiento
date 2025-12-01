@@ -65,7 +65,7 @@ def get_cuotas_vencidas(current_user):
     if not manzana:
         return jsonify({'error': 'Manzana no encontrada'}), 404
     
-    lote = Lote.query.filter_by(manzana_id=manzana.id, numero=lote_num).first()
+    lote = Lote.query.filter_by(manzana_id=manzana.id, id=lote_num).first()
     if not lote:
         return jsonify({'error': 'Lote no encontrado'}), 404
     
@@ -139,4 +139,83 @@ def registrar_cobranzas_multiples(current_user):
             'total_iva': total_iva,
             'total_interes': total_interes
         }
+    }), 201
+
+@cobranzas_bp.route('/pago-adelantado', methods=['POST'])
+@token_required
+def registrar_pago_adelantado(current_user):
+    """POST /api/cobranzas/pago-adelantado - Registra un pago adelantado que se descuenta de próximas cuotas"""
+    data = request.get_json()
+    
+    cliente_id = data.get('cliente_id')
+    monto_adelantado = data.get('monto_adelantado', 0)
+    fecha_cobro = data.get('fecha_cobro', str(date.today()))
+    
+    if not cliente_id or monto_adelantado <= 0:
+        return jsonify({'error': 'Cliente y monto adelantado son requeridos'}), 400
+    
+    # Convertir fecha
+    if isinstance(fecha_cobro, str):
+        fecha_cobro = datetime.fromisoformat(fecha_cobro).date()
+    
+    # Buscar la próxima cuota pendiente del cliente
+    proxima_cuota = Cuota.query.join(Venta).filter(
+        Venta.cliente_id == cliente_id,
+        Cuota.estado.in_(['Pendiente', 'Vencida'])
+    ).order_by(Cuota.fecha_vencimiento.asc()).first()
+    
+    if not proxima_cuota:
+        return jsonify({'error': 'No hay cuotas pendientes para este cliente'}), 404
+    
+    # Generar número de recibo
+    numero_recibo = f"ADEL-{date.today().strftime('%Y%m%d')}-{cliente_id}"
+    
+    # Crear cobranza con el pago adelantado
+    cobranza = Cobranza(
+        numero_recibo=numero_recibo,
+        cuota_id=proxima_cuota.id,
+        fecha_cobro=fecha_cobro,
+        cobrador_id=current_user.id,
+        concepto=f"Pago Adelantado - Cuota {proxima_cuota.numero_cuota}",
+        importe_cuota=0,
+        iva_cobrado=0,
+        interes_cobrado=0,
+        otros_cargos=0,
+        descuento_capital=monto_adelantado,  # El monto adelantado se guarda como descuento
+        descuento_interes=0,
+        subtotal=0,
+        total_cobrado=monto_adelantado,
+        nuevo_saldo=max(0, proxima_cuota.total - monto_adelantado)
+    )
+    
+    # Actualizar el saldo de la cuota
+    proxima_cuota.saldo = cobranza.nuevo_saldo
+    
+    # Si el pago adelantado cubre toda la cuota, marcarla como pagada
+    if monto_adelantado >= proxima_cuota.total:
+        proxima_cuota.estado = 'Pagada'
+        
+        # Si sobra dinero, aplicar a la siguiente cuota
+        monto_restante = monto_adelantado - proxima_cuota.total
+        if monto_restante > 0:
+            siguiente_cuota = Cuota.query.join(Venta).filter(
+                Venta.cliente_id == cliente_id,
+                Cuota.estado.in_(['Pendiente', 'Vencida']),
+                Cuota.id != proxima_cuota.id
+            ).order_by(Cuota.fecha_vencimiento.asc()).first()
+            
+            if siguiente_cuota:
+                siguiente_cuota.saldo = max(0, siguiente_cuota.total - monto_restante)
+                if monto_restante >= siguiente_cuota.total:
+                    siguiente_cuota.estado = 'Pagada'
+    
+    db.session.add(cobranza)
+    db.session.commit()
+    
+    return jsonify({
+        'mensaje': 'Pago adelantado registrado exitosamente',
+        'cobranza': cobranza.to_dict(),
+        'cuota_afectada': proxima_cuota.to_dict(),
+        'monto_aplicado': monto_adelantado,
+        'nuevo_saldo': cobranza.nuevo_saldo
     }), 201

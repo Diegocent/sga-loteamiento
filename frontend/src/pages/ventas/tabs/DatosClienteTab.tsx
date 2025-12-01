@@ -7,6 +7,13 @@ import { Label } from "@/components/ui/label"
 import { Button } from "@/components/ui/button"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Textarea } from "@/components/ui/textarea"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { Search } from "lucide-react"
 import { apiService } from "@/services/api"
 import {
@@ -35,6 +42,16 @@ export function DatosClienteTab({ data, onChange, readOnly = false }: DatosClien
     nombre: "",
     apellido: "",
     cedula: "",
+    fecha_nacimiento: "",
+    pais: "",
+    estado_civil: "",
+    sexo: "",
+    titulo: "",
+    direccion_particular: "",
+    telefono_particular: "",
+    direccion_laboral: "",
+    telefono_laboral: "",
+    telefono_movil: "",
     notas: "",
   })
 
@@ -118,6 +135,16 @@ export function DatosClienteTab({ data, onChange, readOnly = false }: DatosClien
         nombre: nuevoCliente.nombre,
         apellido: nuevoCliente.apellido || "",
         cedula: nuevoCliente.cedula,
+        fecha_nacimiento: nuevoCliente.fecha_nacimiento || null,
+        pais: nuevoCliente.pais || null,
+        estado_civil: nuevoCliente.estado_civil || null,
+        sexo: nuevoCliente.sexo || null,
+        titulo: nuevoCliente.titulo || null,
+        direccion_particular: nuevoCliente.direccion_particular || null,
+        telefono_particular: nuevoCliente.telefono_particular || null,
+        direccion_laboral: nuevoCliente.direccion_laboral || null,
+        telefono_laboral: nuevoCliente.telefono_laboral || null,
+        telefono_movil: nuevoCliente.telefono_movil || null,
         notas: nuevoCliente.notas || null,
       }
 
@@ -130,7 +157,22 @@ export function DatosClienteTab({ data, onChange, readOnly = false }: DatosClien
       // Seleccionar el nuevo cliente
       onChange(clienteCreado)
       setModalNuevoCliente(false)
-      setNuevoCliente({ nombre: "", apellido: "", cedula: "", notas: "" })
+      setNuevoCliente({
+        nombre: "",
+        apellido: "",
+        cedula: "",
+        fecha_nacimiento: "",
+        pais: "",
+        estado_civil: "",
+        sexo: "",
+        titulo: "",
+        direccion_particular: "",
+        telefono_particular: "",
+        direccion_laboral: "",
+        telefono_laboral: "",
+        telefono_movil: "",
+        notas: "",
+      })
       setBusqueda("")
     } catch (error) {
       console.error("Error guardando cliente:", error)
@@ -244,13 +286,13 @@ export function DatosClienteTab({ data, onChange, readOnly = false }: DatosClien
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <Label>Sexo</Label>
-                  <RadioGroup value={data.sexo || "Masculino"} disabled>
+                  <RadioGroup value={(data.sexo || "").toLowerCase() || "masculino"} disabled>
                     <div className="flex items-center space-x-2">
-                      <RadioGroupItem value="Masculino" id="masculino" />
+                      <RadioGroupItem value="masculino" id="masculino" />
                       <Label htmlFor="masculino">Masculino</Label>
                     </div>
                     <div className="flex items-center space-x-2">
-                      <RadioGroupItem value="Femenino" id="femenino" />
+                      <RadioGroupItem value="femenino" id="femenino" />
                       <Label htmlFor="femenino">Femenino</Label>
                     </div>
                   </RadioGroup>
@@ -309,10 +351,11 @@ export function DatosClienteTab({ data, onChange, readOnly = false }: DatosClien
           <DialogHeader>
             <DialogTitle>Registrar Nuevo Cliente</DialogTitle>
             <DialogDescription>
-              Complete los datos del nuevo cliente. Solo puede editar: Cédula, Nombre, Apellido y Observaciones.
+              Complete los datos del nuevo cliente. Los campos marcados con * son obligatorios.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-6">
+            {/* Información Personal */}
             <Card>
               <CardHeader>
                 <CardTitle>Información Personal</CardTitle>
@@ -346,6 +389,140 @@ export function DatosClienteTab({ data, onChange, readOnly = false }: DatosClien
                       onChange={(e) => setNuevoCliente({ ...nuevoCliente, cedula: e.target.value })}
                     />
                   </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-4">
+                  <div className="space-y-2">
+                    <Label htmlFor="modalFechaNacimiento">Fecha de Nacimiento</Label>
+                    <Input
+                      id="modalFechaNacimiento"
+                      type="date"
+                      value={nuevoCliente.fecha_nacimiento || ""}
+                      onChange={(e) => setNuevoCliente({ ...nuevoCliente, fecha_nacimiento: e.target.value })}
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="modalPaisCliente">País</Label>
+                    <Select
+                      value={nuevoCliente.pais || ""}
+                      onValueChange={(v) => setNuevoCliente({ ...nuevoCliente, pais: v })}
+                    >
+                      <SelectTrigger id="modalPaisCliente">
+                        <SelectValue placeholder="Seleccionar" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {paises.map((p: any) => (
+                          <SelectItem key={p.id} value={p.nombre}>
+                            {p.nombre}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="modalEstadoCivil">Estado Civil</Label>
+                    <Select
+                      value={nuevoCliente.estado_civil || ""}
+                      onValueChange={(v) => setNuevoCliente({ ...nuevoCliente, estado_civil: v })}
+                    >
+                      <SelectTrigger id="modalEstadoCivil">
+                        <SelectValue placeholder="Seleccionar" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="soltero">Soltero/a</SelectItem>
+                        <SelectItem value="casado">Casado/a</SelectItem>
+                        <SelectItem value="divorciado">Divorciado/a</SelectItem>
+                        <SelectItem value="viudo">Viudo/a</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-4">
+                  <div className="space-y-2">
+                    <Label htmlFor="modalSexoCliente">Sexo</Label>
+                    <Select
+                      value={nuevoCliente.sexo || ""}
+                      onValueChange={(v) => setNuevoCliente({ ...nuevoCliente, sexo: v })}
+                    >
+                      <SelectTrigger id="modalSexoCliente">
+                        <SelectValue placeholder="Seleccionar" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="masculino">Masculino</SelectItem>
+                        <SelectItem value="femenino">Femenino</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-2 col-span-2">
+                    <Label htmlFor="modalTituloCliente">Título</Label>
+                    <Input
+                      id="modalTituloCliente"
+                      placeholder="Ing., Dr., Lic."
+                      value={nuevoCliente.titulo || ""}
+                      onChange={(e) => setNuevoCliente({ ...nuevoCliente, titulo: e.target.value })}
+                    />
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+
+            {/* Datos de Contacto */}
+            <Card>
+              <CardHeader>
+                <CardTitle>Datos de Contacto</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <Label htmlFor="modalDireccionParticular">Dirección particular</Label>
+                    <Input
+                      id="modalDireccionParticular"
+                      placeholder="Calle y número"
+                      value={nuevoCliente.direccion_particular || ""}
+                      onChange={(e) => setNuevoCliente({ ...nuevoCliente, direccion_particular: e.target.value })}
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="modalTelefonoParticular">Teléfono particular</Label>
+                    <Input
+                      id="modalTelefonoParticular"
+                      placeholder="(021) 123-456"
+                      value={nuevoCliente.telefono_particular || ""}
+                      onChange={(e) => setNuevoCliente({ ...nuevoCliente, telefono_particular: e.target.value })}
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <Label htmlFor="modalDireccionLaboral">Dirección laboral</Label>
+                    <Input
+                      id="modalDireccionLaboral"
+                      placeholder="Dirección de trabajo"
+                      value={nuevoCliente.direccion_laboral || ""}
+                      onChange={(e) => setNuevoCliente({ ...nuevoCliente, direccion_laboral: e.target.value })}
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="modalTelefonoLaboral">Teléfono laboral</Label>
+                    <Input
+                      id="modalTelefonoLaboral"
+                      placeholder="(021) 654-321"
+                      value={nuevoCliente.telefono_laboral || ""}
+                      onChange={(e) => setNuevoCliente({ ...nuevoCliente, telefono_laboral: e.target.value })}
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <Label htmlFor="modalTelefonoMovil">Teléfono móvil</Label>
+                  <Input
+                    id="modalTelefonoMovil"
+                    placeholder="0981-123456"
+                    value={nuevoCliente.telefono_movil || ""}
+                    onChange={(e) => setNuevoCliente({ ...nuevoCliente, telefono_movil: e.target.value })}
+                  />
                 </div>
 
                 <div className="space-y-2">

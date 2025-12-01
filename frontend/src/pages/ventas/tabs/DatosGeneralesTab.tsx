@@ -10,6 +10,7 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Separator } from "@/components/ui/separator"
 import { formatCurrency } from "@/lib/utils"
 import { apiService } from "@/services/api"
+import { showNotification } from "@/lib/notification"
 
 interface DatosGeneralesTabProps {
   data: any
@@ -34,6 +35,7 @@ export function DatosGeneralesTab({
   const [vendedores, setVendedores] = useState<any[]>([])
   const [planesComision, setPlanesComision] = useState<any[]>([])
   const [loteData, setLoteData] = useState<any>(null)
+  const [historialLote, setHistorialLote] = useState<any>(null)
 
   // Estados de controles
   const [aplicarDescuento, setAplicarDescuento] = useState(false)
@@ -111,16 +113,45 @@ export function DatosGeneralesTab({
     cargarLotes()
   }, [data.fraccion_id, readOnly])
 
+  // Cargar datos del lote (en modo crear o ver)
   useEffect(() => {
     const cargarDatosLote = async () => {
-      if (data.lote_id && !readOnly) {
+      if (data.lote_id) {
         try {
-          const lote = lotes.find((l: any) => l.id === Number.parseInt(data.lote_id))
+          // Primero intentar buscar en la lista local
+          let lote = lotes.find((l: any) => l.id === Number.parseInt(data.lote_id))
+          
+          // Si no está en la lista local (modo ver), cargar desde API
+          if (!lote && readOnly) {
+            try {
+              lote = await apiService.getLote(Number.parseInt(data.lote_id)) as any
+            } catch (e) {
+              console.error("Error cargando lote desde API:", e)
+            }
+          }
+          
           if (lote) {
             setLoteData(lote)
-            if (lote.precio) {
+            // Solo establecer precio si no estamos en modo ver
+            if (lote.precio && !readOnly) {
               setValue("precio", lote.precio)
             }
+          }
+          
+          // Cargar historial del lote
+          try {
+            const historial = await apiService.getHistorialLote(Number.parseInt(data.lote_id)) as any
+            setHistorialLote(historial)
+            
+            // Actualizar el número de ventas en los datos
+            if (historial && !readOnly) {
+              onChange({
+                ...data,
+                numero_ventas_lote: historial.proximo_numero_venta || 0
+              })
+            }
+          } catch (e) {
+            console.error("Error cargando historial del lote:", e)
           }
         } catch (error) {
           console.error("Error cargando datos del lote:", error)
@@ -128,6 +159,7 @@ export function DatosGeneralesTab({
       }
     }
     cargarDatosLote()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data.lote_id, lotes, setValue, readOnly])
 
   // Autocompletar comisión cuando se selecciona plan
@@ -206,6 +238,14 @@ export function DatosGeneralesTab({
                   value={data.lote_id?.toString() || ""}
                   onValueChange={(value) => {
                     const loteSeleccionado = lotes.find((l: any) => l.id.toString() === value)
+                    
+                    // Validar que el lote no esté vendido
+                    if (loteSeleccionado && loteSeleccionado.estado && 
+                        loteSeleccionado.estado.toLowerCase() === "vendido") {
+                      showNotification("error", "Este lote no se encuentra disponible. Ya fue vendido.", "Lote No Disponible")
+                      return
+                    }
+                    
                     onChange({
                       ...data,
                       lote_id: value,
@@ -220,8 +260,13 @@ export function DatosGeneralesTab({
                   </SelectTrigger>
                   <SelectContent>
                     {lotes.map((l: any) => (
-                      <SelectItem key={l.id} value={l.id.toString()}>
-                        Mz. {l.manzana} - Lote {l.numero}
+                      <SelectItem 
+                        key={l.id} 
+                        value={l.id.toString()}
+                        disabled={l.estado?.toLowerCase() === "vendido"}
+                        className={l.estado?.toLowerCase() === "vendido" ? "text-muted-foreground line-through" : ""}
+                      >
+                        Mz. {l.manzana} - Lote {l.numero} {l.estado?.toLowerCase() === "vendido" ? "(Vendido)" : ""}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -230,15 +275,64 @@ export function DatosGeneralesTab({
             </div>
 
             <div className="space-y-2">
-              <Label>N° ventas</Label>
-              <Input value="0" readOnly />
+              <Label>N° venta</Label>
+              <Input 
+                value={historialLote?.proximo_numero_venta ?? data.numero_ventas_lote ?? 0} 
+                readOnly 
+                className="bg-muted font-semibold"
+              />
             </div>
           </div>
 
-          <div className="space-y-2">
-            <Label>Estado del lote</Label>
-            <Input value={loteData?.estado || ""} readOnly placeholder="Seleccione un lote" className="bg-muted" />
+          <div className="grid grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <Label>Estado del lote</Label>
+              <Input value={loteData?.estado || data.lote_estado || ""} readOnly placeholder="Seleccione un lote" className="bg-muted" />
+            </div>
+            
+            {historialLote && historialLote.total_ventas > 0 && (
+              <div className="space-y-2">
+                <Label>Ventas anteriores</Label>
+                <Input 
+                  value={`${historialLote.total_ventas} venta(s) registrada(s)`} 
+                  readOnly 
+                  className="bg-muted text-amber-600"
+                />
+              </div>
+            )}
           </div>
+          
+          {/* Historial de dueños anteriores */}
+          {historialLote && historialLote.historial && historialLote.historial.length > 0 && (
+            <div className="mt-4 p-3 border rounded-md bg-amber-50">
+              <Label className="text-amber-800 font-semibold">Historial del Lote (Dueños anteriores)</Label>
+              <div className="mt-2 space-y-2">
+                {historialLote.historial.map((h: any, index: number) => (
+                  <div key={index} className="text-sm p-2 bg-white rounded border">
+                    <div className="flex justify-between">
+                      <span className="font-medium">Venta #{h.numero_venta}</span>
+                      <span className={`px-2 py-0.5 rounded text-xs ${
+                        h.estado === 'Recuperado' ? 'bg-red-100 text-red-700' : 
+                        h.estado === 'Vendido' ? 'bg-green-100 text-green-700' : 
+                        'bg-gray-100 text-gray-700'
+                      }`}>
+                        {h.estado}
+                      </span>
+                    </div>
+                    <div className="text-muted-foreground">
+                      <span>Cliente: {h.cliente_nombre || 'N/A'}</span>
+                      {h.fecha && <span className="ml-4">Fecha: {new Date(h.fecha).toLocaleDateString('es-PY')}</span>}
+                    </div>
+                    {h.precio && (
+                      <div className="text-muted-foreground">
+                        Precio: {formatCurrency(h.precio)}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </CardContent>
       </Card>
 
@@ -452,7 +546,22 @@ export function DatosGeneralesTab({
                 }}
                 disabled={readOnly}
               />
-              <Label htmlFor="cobrarInteres">Cobrar 3% interés</Label>
+              <Label htmlFor="cobrarInteres">Cobrar interés</Label>
+              {cobrarInteres && (
+                <div className="flex items-center gap-2 ml-4">
+                  <Input
+                    id="porcentajeInteres"
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="0.5"
+                    className="w-20"
+                    {...register("porcentajeInteres")}
+                    disabled={readOnly}
+                  />
+                  <span className="text-sm text-muted-foreground">%</span>
+                </div>
+              )}
             </div>
 
             {cobrarInteres && (

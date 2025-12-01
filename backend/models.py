@@ -308,6 +308,9 @@ class Venta(db.Model):
     cobrar_interes = db.Column(db.Boolean, default=False)
     porcentaje_interes = db.Column(db.Float, default=0)
     iva_interes = db.Column(db.Boolean, default=False)
+    cantidad_cuotas = db.Column(db.Integer, default=1)
+    fecha_inicio = db.Column(db.Date)  # Fecha de inicio de vigencia del plan de pagos
+    dia_vencimiento = db.Column(db.Integer, default=1)  # Día del mes para vencimiento de cuotas
     usuario_registra_id = db.Column(db.Integer, db.ForeignKey('usuarios.id'))
     numero_ventas_lote = db.Column(db.Integer, default=1)
     estado = db.Column(db.String(50), default='Reserva')
@@ -331,6 +334,7 @@ class Venta(db.Model):
             'iva_porcentaje': self.iva_porcentaje,
             'precio_neto': self.precio_neto,
             'forma_pago': self.forma_pago,
+            'plan_comision_id': self.plan_comision_id,
             'comision_porcentaje': self.comision_porcentaje,
             'importe_comision': self.importe_comision,
             'cuotas_comision': self.cuotas_comision,
@@ -338,9 +342,11 @@ class Venta(db.Model):
             'cobrar_interes': self.cobrar_interes,
             'porcentaje_interes': self.porcentaje_interes,
             'iva_interes': self.iva_interes,
+            'cantidad_cuotas': self.cantidad_cuotas or (len(self.cuotas) if self.cuotas else 0),
+            'fecha_inicio': self.fecha_inicio.isoformat() if self.fecha_inicio else None,
+            'dia_vencimiento': self.dia_vencimiento,
             'numero_ventas_lote': self.numero_ventas_lote,
             'estado': self.estado,
-            'cantidad_cuotas': len(self.cuotas) if self.cuotas else 0,
         }
 
 # MÓDULO DE TESORERÍA

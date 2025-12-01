@@ -54,73 +54,78 @@ export function VentaForm({ mode, ventaData, onClose, onSave }: VentaFormProps) 
 
       console.log("[v0] Cargando datos de venta:", venta)
 
-      // Cargar detalles completos de la venta incluyendo cuotas
-      const ventaCompleta = await apiService.getVenta(venta.id)
+      // Cargar detalles completos de la venta incluyendo cuotas, lote, cliente, vendedor
+      const ventaCompleta = await apiService.getVenta(venta.id) as any
+      
+      console.log("[v0] Venta completa del backend:", ventaCompleta)
 
-      // Cargar datos del cliente
-      let clienteData = venta.cliente
-      if (!clienteData && venta.cliente_id) {
-        clienteData = await apiService.getCliente(venta.cliente_id)
-      }
+      // Usar datos del cliente que vienen en la venta completa
+      const clienteData = ventaCompleta.cliente || venta.cliente || null
 
-      // Cargar datos del lote
-      let loteData = null
-      if (venta.lote_id) {
-        try {
-          const lotes = await apiService.getLotes()
-          loteData = lotes.find((l: any) => l.id === venta.lote_id)
-        } catch (e) {
-          console.error("Error cargando lote:", e)
-        }
-      }
+      // Usar datos del lote que vienen en la venta completa
+      const loteData = ventaCompleta.lote || null
 
       // Configurar datos generales
       setDatosGenerales({
-        fraccion_id: loteData?.fraccion_id || "",
+        fraccion_id: loteData?.fraccion_id?.toString() || "",
         manzana: loteData?.manzana || "",
-        lote: loteData?.numero || "",
-        lote_id: venta.lote_id,
-        vendedor_id: venta.vendedor_id || "",
-        precio: venta.precio || 0,
-        descuento_porcentaje: venta.descuento_porcentaje || 0,
-        iva_porcentaje: venta.iva_porcentaje || 10,
-        forma_pago: venta.forma_pago || "Crédito",
-        tipo_libreta: venta.tipo_libreta || "Individual",
-        plan_comision_id: venta.plan_comision_id || "",
-        comision_porcentaje: venta.comision_porcentaje || 0,
-        importe_comision: venta.importe_comision || 0,
-        cuotas_comision: venta.cuotas_comision || "",
-        cobrar_interes: venta.cobrar_interes || false,
-        porcentaje_interes: venta.porcentaje_interes || 0,
-        iva_interes: venta.iva_interes || false,
-        precio_neto: venta.precio_neto || 0,
+        lote: loteData?.numero || loteData?.lote || "",
+        lote_id: ventaCompleta.lote_id?.toString() || "",
+        lote_estado: loteData?.estado || "",
+        vendedor_id: ventaCompleta.vendedor_id?.toString() || "",
+        precio: ventaCompleta.precio || 0,
+        descuento_porcentaje: ventaCompleta.descuento_porcentaje || 0,
+        iva_porcentaje: ventaCompleta.iva_porcentaje || 10,
+        forma_pago: ventaCompleta.forma_pago === "Credito" ? "Crédito" : (ventaCompleta.forma_pago || "Crédito"),
+        tipo_libreta: ventaCompleta.tipo_libreta || "Individual",
+        plan_comision_id: ventaCompleta.plan_comision_id?.toString() || "",
+        comision_porcentaje: ventaCompleta.comision_porcentaje || 0,
+        importe_comision: ventaCompleta.importe_comision || 0,
+        cuotas_comision: ventaCompleta.cuotas_comision || "",
+        cobrar_interes: ventaCompleta.cobrar_interes || false,
+        porcentaje_interes: ventaCompleta.porcentaje_interes || 0,
+        iva_interes: ventaCompleta.iva_interes || false,
+        precio_neto: ventaCompleta.precio_neto || 0,
+      })
+      
+      console.log("[v0] Datos generales configurados:", {
+        lote_id: ventaCompleta.lote_id,
+        lote_estado: loteData?.estado,
+        cobrar_interes: ventaCompleta.cobrar_interes,
+        porcentaje_interes: ventaCompleta.porcentaje_interes,
+        iva_interes: ventaCompleta.iva_interes,
+        plan_comision_id: ventaCompleta.plan_comision_id
       })
 
       // Configurar datos del cliente
       setDatosCliente(clienteData || {})
 
       // Configurar datos del plan de pagos
+      // Usar los valores guardados en la venta, no extraer de las cuotas
       setDatosPlanPagos({
         cantidad_cuotas: ventaCompleta.cantidad_cuotas || ventaCompleta.cuotas?.length || 0,
-        fecha_inicio: venta.fecha_inicio || venta.fecha || new Date().toISOString().split("T")[0],
-        dia_vencimiento:
-          ventaCompleta.dia_vencimiento ||
-          (ventaCompleta.cuotas?.[0]?.fecha_vencimiento
-            ? new Date(ventaCompleta.cuotas[0].fecha_vencimiento).getDate()
-            : 1),
+        fecha_inicio: ventaCompleta.fecha_inicio || ventaCompleta.fecha || new Date().toISOString().split("T")[0],
+        dia_vencimiento: ventaCompleta.dia_vencimiento || 1,
         cuotas: ventaCompleta.cuotas || [],
       })
+      
+      console.log("[v0] Plan de pagos cargado:", {
+        cantidad_cuotas: ventaCompleta.cantidad_cuotas,
+        fecha_inicio: ventaCompleta.fecha_inicio,
+        dia_vencimiento: ventaCompleta.dia_vencimiento,
+        cuotas: ventaCompleta.cuotas?.length
+      })
 
-      // Establecer valores en react-hook-form
-      setValue("precio", venta.precio || 0)
-      setValue("descuento", venta.descuento_porcentaje || 0)
-      setValue("ivasCuotas", venta.iva_porcentaje || 10)
-      setValue("formaPago", venta.forma_pago || "Crédito")
-      setValue("tipoLibreta", venta.tipo_libreta || "Individual")
-      setValue("porcentajeComision", venta.comision_porcentaje || 0)
-      setValue("importeComision", venta.importe_comision || 0)
-      setValue("cuotasComision", venta.cuotas_comision || "")
-      setValue("porcentajeInteres", venta.porcentaje_interes || 0)
+      // Establecer valores en react-hook-form usando ventaCompleta
+      setValue("precio", ventaCompleta.precio || 0)
+      setValue("descuento", ventaCompleta.descuento_porcentaje || 0)
+      setValue("ivasCuotas", ventaCompleta.iva_porcentaje || 10)
+      setValue("formaPago", ventaCompleta.forma_pago === "Credito" ? "Crédito" : (ventaCompleta.forma_pago || "Crédito"))
+      setValue("tipoLibreta", ventaCompleta.tipo_libreta || "Individual")
+      setValue("porcentajeComision", ventaCompleta.comision_porcentaje || 0)
+      setValue("importeComision", ventaCompleta.importe_comision || 0)
+      setValue("cuotasComision", ventaCompleta.cuotas_comision || "")
+      setValue("porcentajeInteres", ventaCompleta.porcentaje_interes || 0)
     } catch (error) {
       console.error("Error cargando datos de venta:", error)
       showNotification("error", "Error al cargar los datos de la venta", "Error")
@@ -260,7 +265,21 @@ export function VentaForm({ mode, ventaData, onClose, onSave }: VentaFormProps) 
         </TabsContent>
 
         <TabsContent value="pagos">
-          <PlanPagosTab data={datosPlanPagos} onChange={setDatosPlanPagos} readOnly={isViewMode} />
+          <PlanPagosTab 
+            data={datosPlanPagos} 
+            onChange={setDatosPlanPagos} 
+            datosFinancieros={{
+              precio: Number(watch("precio")) || 0,
+              descuento: Number(watch("descuento")) || 0,
+              aplicarDescuento: Number(watch("descuento")) > 0,
+              ivasCuotas: Number(watch("ivasCuotas")) || 10,
+              aplicarIva: Number(watch("ivasCuotas")) > 0,
+              cobrarInteres: datosGenerales.cobrar_interes || false,
+              porcentajeInteres: Number(watch("porcentajeInteres")) || 0,
+              ivasSobreIntereses: datosGenerales.iva_interes || false,
+            }}
+            readOnly={isViewMode} 
+          />
         </TabsContent>
       </Tabs>
     </div>

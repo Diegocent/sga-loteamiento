@@ -1,26 +1,22 @@
 // Servicio centralizado para comunicación con backend
 // Este archivo contiene funciones preparadas para conectar con tu API
 
-const API_BASE_URL =
-  import.meta.env.VITE_API_URL || "http://localhost:5000/api";
+const API_BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:5000/api"
 
-import { useAuthStore } from "@/store/authStore";
+import { useAuthStore } from "@/store/authStore"
 
 class ApiService {
   private getAuthToken(): string | null {
     try {
-      const token = localStorage.getItem("auth_token");
-      return token;
+      const token = localStorage.getItem("auth_token")
+      return token
     } catch {
-      return null;
+      return null
     }
   }
 
-  private async request<T>(
-    endpoint: string,
-    options: RequestInit = {}
-  ): Promise<T> {
-    const url = `${API_BASE_URL}${endpoint}`;
+  private async request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+    const url = `${API_BASE_URL}${endpoint}`
 
     const config: RequestInit = {
       ...options,
@@ -31,56 +27,58 @@ class ApiService {
         }),
         ...options.headers,
       },
-    };
+    }
 
     try {
-      const response = await fetch(url, config);
+      const response = await fetch(url, config)
 
       if (response.status === 401) {
         try {
           // Sync auth store state so ProtectedRoute / login don't cause immediate redirect loops
-          const logout = useAuthStore.getState().logout;
-          if (logout) logout();
+          const logout = useAuthStore.getState().logout
+          if (logout) logout()
         } catch (e) {
           // ignore
         }
-        console.debug("API 401 on", url);
+        console.debug("API 401 on", url)
         // still remove any persisted tokens just in case
         try {
-          localStorage.removeItem("auth_token");
-          localStorage.removeItem("auth_user");
+          localStorage.removeItem("auth_token")
+          localStorage.removeItem("auth_user")
         } catch (e) {}
         // navigate to login page (keep existing behavior but after store sync)
-        window.location.href = "/login";
+        window.location.href = "/login"
       }
 
       if (!response.ok) {
         // try to parse error body and attach it to the thrown Error so callers can inspect fields
-        let errorBody: any = null;
+        let errorBody: any = null
         try {
-          errorBody = await response.json();
+          errorBody = await response.json()
         } catch (e) {
           /* ignore parse errors */
         }
 
         const errMessage =
-          (errorBody && (errorBody.error || (errorBody.message || null))) ||
+          (errorBody && (errorBody.error || errorBody.message || null)) ||
           (errorBody && errorBody.errors
             ? // if field errors exist, include the first message
-              Object.values(errorBody.errors).flat().join(", ")
-            : `HTTP error! status: ${response.status}`);
+              Object.values(errorBody.errors)
+                .flat()
+                .join(", ")
+            : `HTTP error! status: ${response.status}`)
 
-        const err = new Error(errMessage);
+        const err = new Error(errMessage)
         // attach parsed body for higher-level handling
-        (err as any).body = errorBody;
-        (err as any).status = response.status;
-        throw err;
+        ;(err as any).body = errorBody
+        ;(err as any).status = response.status
+        throw err
       }
 
-      return await response.json();
+      return await response.json()
     } catch (error) {
-      console.error("API Error:", error);
-      throw error;
+      console.error("API Error:", error)
+      throw error
     }
   }
 
@@ -89,268 +87,270 @@ class ApiService {
     return this.request("/auth/login", {
       method: "POST",
       body: JSON.stringify({ usuario, password }),
-    });
+    })
   }
 
   async getCurrentUser() {
-    return this.request("/auth/me");
+    return this.request("/auth/me")
   }
 
   // CATALOGOS / MAESTROS
   async getFracciones() {
-    return this.request("/catalogos/fracciones");
+    return this.request("/catalogos/fracciones")
   }
 
   async getFraccion(id: number) {
-    return this.request(`/catalogos/fracciones/${id}`);
+    return this.request(`/catalogos/fracciones/${id}`)
   }
 
   async createFraccion(payload: any) {
     return this.request(`/catalogos/fracciones`, {
       method: "POST",
       body: JSON.stringify(payload),
-    });
+    })
   }
 
   async updateFraccion(id: number, payload: any) {
     return this.request(`/catalogos/fracciones/${id}`, {
       method: "PUT",
       body: JSON.stringify(payload),
-    });
+    })
   }
 
   async deleteFraccion(id: number) {
-    return this.request(`/catalogos/fracciones/${id}`, { method: "DELETE" });
+    return this.request(`/catalogos/fracciones/${id}`, { method: "DELETE" })
   }
 
   async getClientes() {
-    return this.request("/catalogos/clientes");
+    return this.request("/catalogos/clientes")
   }
 
   async getCliente(id: number) {
-    return this.request(`/catalogos/clientes/${id}`);
+    return this.request(`/catalogos/clientes/${id}`)
   }
 
   async createCliente(payload: any) {
     return this.request(`/catalogos/clientes`, {
       method: "POST",
       body: JSON.stringify(payload),
-    });
+    })
   }
 
   async updateCliente(id: number, payload: any) {
     return this.request(`/catalogos/clientes/${id}`, {
       method: "PUT",
       body: JSON.stringify(payload),
-    });
+    })
   }
 
   async deleteCliente(id: number) {
-    return this.request(`/catalogos/clientes/${id}`, { method: "DELETE" });
+    return this.request(`/catalogos/clientes/${id}`, { method: "DELETE" })
   }
 
   async getVendedores() {
-    return this.request("/catalogos/vendedores");
+    return this.request("/catalogos/vendedores")
   }
 
   async getVendedor(id: number) {
-    return this.request(`/catalogos/vendedores/${id}`);
+    return this.request(`/catalogos/vendedores/${id}`)
   }
 
   async createVendedor(payload: any) {
     return this.request(`/catalogos/vendedores`, {
       method: "POST",
       body: JSON.stringify(payload),
-    });
+    })
   }
 
   async updateVendedor(id: number, payload: any) {
     return this.request(`/catalogos/vendedores/${id}`, {
       method: "PUT",
       body: JSON.stringify(payload),
-    });
+    })
   }
 
   async deleteVendedor(id: number) {
-    return this.request(`/catalogos/vendedores/${id}`, { method: "DELETE" });
+    return this.request(`/catalogos/vendedores/${id}`, { method: "DELETE" })
   }
 
   async getTiposComision() {
-    return this.request("/catalogos/tipos-comision");
+    return this.request("/catalogos/tipos-comision")
   }
 
   async getTipoComision(id: number) {
-    return this.request(`/catalogos/tipos-comision/${id}`);
+    return this.request(`/catalogos/tipos-comision/${id}`)
   }
 
   async createTipoComision(payload: any) {
     return this.request(`/catalogos/tipos-comision`, {
       method: "POST",
       body: JSON.stringify(payload),
-    });
+    })
   }
 
   async updateTipoComision(id: number, payload: any) {
     return this.request(`/catalogos/tipos-comision/${id}`, {
       method: "PUT",
       body: JSON.stringify(payload),
-    });
+    })
   }
 
   async deleteTipoComision(id: number) {
     return this.request(`/catalogos/tipos-comision/${id}`, {
       method: "DELETE",
-    });
+    })
   }
 
   async getUsuarios() {
-    return this.request("/catalogos/usuarios");
+    return this.request("/catalogos/usuarios")
   }
 
   async getUsuario(id: number) {
-    return this.request(`/catalogos/usuarios/${id}`);
+    return this.request(`/catalogos/usuarios/${id}`)
   }
 
   async createUsuario(payload: any) {
     return this.request(`/catalogos/usuarios`, {
       method: "POST",
       body: JSON.stringify(payload),
-    });
+    })
   }
 
   async updateUsuario(id: number, payload: any) {
     return this.request(`/catalogos/usuarios/${id}`, {
       method: "PUT",
       body: JSON.stringify(payload),
-    });
+    })
   }
 
   async deleteUsuario(id: number) {
-    return this.request(`/catalogos/usuarios/${id}`, { method: "DELETE" });
+    return this.request(`/catalogos/usuarios/${id}`, { method: "DELETE" })
   }
 
   // LOTES
   async getLotes() {
-    return this.request("/catalogos/lotes");
+    return this.request("/catalogos/lotes")
   }
 
   async getLote(id: number) {
-    return this.request(`/catalogos/lotes/${id}`);
+    return this.request(`/catalogos/lotes/${id}`)
   }
 
   async createLote(payload: any) {
     return this.request(`/catalogos/lotes`, {
       method: "POST",
       body: JSON.stringify(payload),
-    });
+    })
   }
 
   async updateLote(id: number, payload: any) {
     return this.request(`/catalogos/lotes/${id}`, {
       method: "PUT",
       body: JSON.stringify(payload),
-    });
+    })
   }
 
   async deleteLote(id: number) {
-    return this.request(`/catalogos/lotes/${id}`, { method: "DELETE" });
+    return this.request(`/catalogos/lotes/${id}`, { method: "DELETE" })
   }
 
   // PAISES
   async getPaises() {
-    return this.request("/catalogos/paises");
+    return this.request("/catalogos/paises")
   }
 
   async createPais(payload: any) {
     return this.request(`/catalogos/paises`, {
       method: "POST",
       body: JSON.stringify(payload),
-    });
+    })
   }
 
   async deletePais(id: number) {
-    return this.request(`/catalogos/paises/${id}`, { method: "DELETE" });
+    return this.request(`/catalogos/paises/${id}`, { method: "DELETE" })
   }
 
   // VENTAS
   async getVentas() {
-    return this.request("/ventas");
+    return this.request("/ventas")
   }
 
   async getVenta(id: number) {
-    return this.request(`/ventas/${id}`);
+    return this.request(`/ventas/${id}`)
   }
 
   async createVenta(payload: any) {
     return this.request("/ventas", {
       method: "POST",
       body: JSON.stringify(payload),
-    });
+    })
   }
 
   async updateVenta(id: number, payload: any) {
     return this.request(`/ventas/${id}`, {
       method: "PUT",
       body: JSON.stringify(payload),
-    });
+    })
   }
 
   async deleteVenta(id: number) {
-    return this.request(`/ventas/${id}`, { method: "DELETE" });
+    return this.request(`/ventas/${id}`, { method: "DELETE" })
   }
 
   async getLoteByUbicacion(fraccionId: number, manzana: number, lote: number) {
-    return this.request(`/ventas/lote/${fraccionId}/${manzana}/${lote}`);
+    return this.request(`/ventas/lote/${fraccionId}/${manzana}/${lote}`)
+  }
+
+  async getHistorialLote(loteId: number) {
+    return this.request(`/ventas/lote/${loteId}/historial`)
   }
 
   // COBRANZAS
   async getCobranzas() {
-    return this.request("/cobranzas");
+    return this.request("/cobranzas")
   }
 
   async createCobranza(payload: any) {
     return this.request("/cobranzas", {
       method: "POST",
       body: JSON.stringify(payload),
-    });
+    })
   }
 
   async getCuotasVencidas(fraccionId: number, manzana: number, lote: number) {
-    return this.request(
-      `/cobranzas/cuotas-vencidas?fraccion_id=${fraccionId}&manzana=${manzana}&lote=${lote}`
-    );
+    return this.request(`/cobranzas/cuotas-vencidas?fraccion_id=${fraccionId}&manzana=${manzana}&lote=${lote}`)
   }
 
   async getClienteCuotas(clienteId: number) {
-    return this.request(`/cobranzas/cliente/${clienteId}/cuotas`);
+    return this.request(`/cobranzas/cliente/${clienteId}/cuotas`)
   }
 
   async registrarCobranzasMultiples(payload: { cuotas_ids: number[] }) {
     return this.request("/cobranzas/registrar-multiple", {
       method: "POST",
       body: JSON.stringify(payload),
-    });
+    })
   }
 
   // CIERRE DE CAJA
   async getCierres() {
-    return this.request("/cierre-caja");
+    return this.request("/cierre-caja")
   }
 
   async getUltimoCierre() {
-    return this.request("/cierre-caja/ultimo");
+    return this.request("/cierre-caja/ultimo")
   }
 
   async createCierre(payload: any) {
     return this.request("/cierre-caja", {
       method: "POST",
       body: JSON.stringify(payload),
-    });
+    })
   }
 
   async getPlanilla(numeroPlanilla: number) {
-    return this.request(`/cierre-caja/planilla/${numeroPlanilla}`);
+    return this.request(`/cierre-caja/planilla/${numeroPlanilla}`)
   }
 }
 
-export const apiService = new ApiService();
+export const apiService = new ApiService()
