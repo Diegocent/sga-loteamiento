@@ -40,7 +40,9 @@ export function CierreCaja() {
   const [showForm, setShowForm] = useState(false);
   const [cierresData, setCierresData] = useState<any[]>([]);
 
-  const esAdministrador = user?.nivelAcceso === 1;
+  // Usuario cargado
+
+  const esAdministrador = user?.nivel_acceso === 1;
 
   const cierresColumns: GridColDef[] = [
     { field: "numeroPlanilla", headerName: "N° Planilla", width: 120, flex: 0.8 },
@@ -103,44 +105,37 @@ export function CierreCaja() {
     },
   ];
 
-  const [cobranzasPendientes, setCobranzasPendientes] = useState<any[]>([]);
+  const [pendientesResumen, setPendientesResumen] = useState({
+    cantidad: 0,
+    total: 0,
+    totalIva: 0,
+    totalInteres: 0,
+  });
   const [loading, setLoading] = useState(false);
 
-  // Calcular totales de cobranzas pendientes de cierre
-  const calcularTotales = () => {
-    const total = cobranzasPendientes.reduce(
-      (sum: number, cob: any) => sum + (cob.total_cobrado || 0),
-      0
-    );
-    return {
-      cantidad: cobranzasPendientes.length,
-      total,
-      cobranzas: cobranzasPendientes,
-    };
+  const totales = {
+    cantidad: pendientesResumen.cantidad,
+    total: pendientesResumen.total,
   };
-
-  const totales = calcularTotales();
 
   // Cargar cobranzas pendientes, cierres y último cierre
   useEffect(() => {
     const cargarDatos = async () => {
       try {
         setLoading(true);
-        // Obtener todas las cobranzas
-        const todasCobranzas = (await apiService.getCobranzas()) as any[];
-        
-        // Filtrar cobranzas sin cierre (cierre_caja_id es null)
-        const pendientes = todasCobranzas.filter(
-          (cob: any) => !cob.cierre_caja_id
-        );
-        
-        setCobranzasPendientes(pendientes);
+        const pendientesResp = (await apiService.getCobranzasPendientesCierre()) as any;
+        setPendientesResumen({
+          cantidad: pendientesResp.cantidad || 0,
+          total: pendientesResp.total_cobrado || 0,
+          totalIva: pendientesResp.total_iva || 0,
+          totalInteres: pendientesResp.total_interes || 0,
+        });
 
         // Cargar cierres desde el backend
         const cierresBackend = (await apiService.getCierres()) as any[];
         setCierresData(cierresBackend);
       } catch (error) {
-        console.error("Error cargando datos:", error);
+        // Error handling
       } finally {
         setLoading(false);
       }
@@ -182,15 +177,16 @@ export function CierreCaja() {
       // Recargar datos
       const cierresBackend = (await apiService.getCierres()) as any[];
       setCierresData(cierresBackend);
-      const todasCobranzas = (await apiService.getCobranzas()) as any[];
-      const pendientes = todasCobranzas.filter(
-        (cob: any) => !cob.cierre_caja_id
-      );
-      setCobranzasPendientes(pendientes);
+      const pendientesResp = (await apiService.getCobranzasPendientesCierre()) as any;
+      setPendientesResumen({
+        cantidad: pendientesResp.cantidad || 0,
+        total: pendientesResp.total_cobrado || 0,
+        totalIva: pendientesResp.total_iva || 0,
+        totalInteres: pendientesResp.total_interes || 0,
+      });
 
       setTimeout(() => setMostrarExito(false), 5000);
     } catch (error) {
-      console.error("Error ejecutando cierre:", error);
       alert("Error al ejecutar el cierre de caja");
     } finally {
       setLoading(false);
@@ -209,7 +205,6 @@ export function CierreCaja() {
       generarPlanillaCaja(planillaData.cierre, planillaData.cobranzas);
       marcarComoImpreso(cierre.id);
     } catch (error) {
-      console.error("Error obteniendo planilla:", error);
       alert("Error al obtener la planilla");
     }
   };

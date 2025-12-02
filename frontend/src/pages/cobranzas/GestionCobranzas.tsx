@@ -41,7 +41,7 @@ export function GestionCobranzas() {
 
       setCobranzas(cobranzasMapeadas)
     } catch (error) {
-      console.error("Error cargando cobranzas:", error)
+      // Error handling
     } finally {
       setLoading(false)
     }

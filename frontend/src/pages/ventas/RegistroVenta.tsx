@@ -7,12 +7,18 @@ import { NotificationBanner } from "@/lib/notification"
 
 export function RegistroVenta() {
   const [showForm, setShowForm] = useState(false)
-  const [viewMode, setViewMode] = useState<"create" | "view">("create")
+  const [viewMode, setViewMode] = useState<"create" | "view" | "edit">("create")
   const [selectedVenta, setSelectedVenta] = useState<any>(null)
 
   const handleViewVenta = (venta: any) => {
     setSelectedVenta(venta)
     setViewMode("view")
+    setShowForm(true)
+  }
+
+  const handleEditVenta = (venta: any) => {
+    setSelectedVenta(venta)
+    setViewMode("edit")
     setShowForm(true)
   }
 
@@ -27,7 +33,11 @@ export function RegistroVenta() {
       <NotificationBanner />
 
       {!showForm ? (
-        <VentasTable onNewVenta={() => setShowForm(true)} onViewVenta={handleViewVenta} />
+        <VentasTable 
+          onNewVenta={() => setShowForm(true)} 
+          onViewVenta={handleViewVenta}
+          onEditVenta={handleEditVenta}
+        />
       ) : (
         <VentaForm mode={viewMode} ventaData={selectedVenta} onClose={handleCloseForm} onSave={handleCloseForm} />
       )}

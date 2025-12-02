@@ -65,6 +65,8 @@ from routes.cobranzas import cobranzas_bp
 from routes.catalogos import catalogos_bp
 from routes.reportes import reportes_bp
 from routes.cierre_caja import cierre_caja_bp
+from routes.dashboard import dashboard_bp
+from routes.configuracion import configuracion_bp
 
 app.register_blueprint(auth_bp)
 app.register_blueprint(ventas_bp)
@@ -72,6 +74,8 @@ app.register_blueprint(cobranzas_bp)
 app.register_blueprint(catalogos_bp)
 app.register_blueprint(reportes_bp)
 app.register_blueprint(cierre_caja_bp)
+app.register_blueprint(dashboard_bp)
+app.register_blueprint(configuracion_bp)
 
 @app.route('/api/health', methods=['GET'])
 def health():

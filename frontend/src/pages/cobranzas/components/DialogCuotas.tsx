@@ -84,7 +84,6 @@ interface DialogCuotasProps {
 }
 
 export function DialogCuotas({ ventaData, clienteData, cuotasSeleccionadas, onSeleccionCuotas }: DialogCuotasProps) {
-  console.log("las ventas, clientes, y cuotas son", ventaData, clienteData, cuotasSeleccionadas)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [cuotas, setCuotas] = useState<any[]>([])
   const [selectedIds, setSelectedIds] = useState<GridRowSelectionModel>([])
@@ -106,7 +105,6 @@ export function DialogCuotas({ ventaData, clienteData, cuotasSeleccionadas, onSe
       setLoading(true)
       // Las cuotas ya vienen en ventaData.cuotas si se obtuvieron correctamente
       if (ventaData.cuotas && ventaData.cuotas.length > 0) {
-        console.log("entra para cargar cuotas")
         setCuotas(ventaData.cuotas)
       } else {
         // Alternativamente, cargar cuotas por cliente
@@ -114,7 +112,7 @@ export function DialogCuotas({ ventaData, clienteData, cuotasSeleccionadas, onSe
         setCuotas(cuotasData)
       }
     } catch (error) {
-      console.error("Error cargando cuotas:", error)
+      // Error handling
     } finally {
       setLoading(false)
     }
@@ -129,13 +127,19 @@ export function DialogCuotas({ ventaData, clienteData, cuotasSeleccionadas, onSe
   const calcularTotales = () => {
     const cuotasActuales = cuotas.filter((cuota) => selectedIds.includes(cuota.id))
     return cuotasActuales.reduce(
-      (acc, cuota) => ({
-        cuotas: acc.cuotas + 1,
-        capital: acc.capital + cuota.capital,
-        iva: acc.iva + cuota.iva,
-        interes: acc.interes + cuota.interes,
-        total: acc.total + cuota.total,
-      }),
+      (acc, cuota) => {
+        const capital = Number(cuota.capital) || 0
+        const iva = Number(cuota.iva) || 0
+        const interes = Number(cuota.interes) || 0
+        const total = Number(cuota.total) || capital + iva + interes
+        return {
+          cuotas: acc.cuotas + 1,
+          capital: acc.capital + capital,
+          iva: acc.iva + iva,
+          interes: acc.interes + interes,
+          total: acc.total + total,
+        }
+      },
       { cuotas: 0, capital: 0, iva: 0, interes: 0, total: 0 },
     )
   }

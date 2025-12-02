@@ -88,7 +88,7 @@ export function DatosGeneralesTab({
           setVendedores(vendedoresData as any[])
           setPlanesComision(planesData as any[])
         } catch (error) {
-          console.error("Error cargando catálogos:", error)
+          // Error handling
         }
       }
     }
@@ -106,7 +106,7 @@ export function DatosGeneralesTab({
           )
           setLotes(lotesFiltrados)
         } catch (error) {
-          console.error("Error cargando lotes:", error)
+          // Error handling
         }
       }
     }
@@ -126,7 +126,7 @@ export function DatosGeneralesTab({
             try {
               lote = await apiService.getLote(Number.parseInt(data.lote_id)) as any
             } catch (e) {
-              console.error("Error cargando lote desde API:", e)
+              // Error handling
             }
           }
           
@@ -151,10 +151,10 @@ export function DatosGeneralesTab({
               })
             }
           } catch (e) {
-            console.error("Error cargando historial del lote:", e)
+            // Error handling
           }
         } catch (error) {
-          console.error("Error cargando datos del lote:", error)
+          // Error handling
         }
       }
     }

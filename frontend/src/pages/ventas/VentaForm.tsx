@@ -5,7 +5,7 @@ import { useForm } from "react-hook-form"
 import { Card, CardHeader, CardTitle } from "@/components/ui/card"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Button } from "@/components/ui/button"
-import { Save, X, FileText } from "lucide-react"
+import { Save, X, FileText, Edit } from "lucide-react"
 import { apiService } from "@/services/api"
 import { showNotification } from "@/lib/notification"
 import { DatosGeneralesTab } from "./tabs/DatosGeneralesTab"
@@ -13,7 +13,7 @@ import { DatosClienteTab } from "./tabs/DatosClienteTab"
 import { PlanPagosTab } from "./tabs/PlanPagosTab"
 
 interface VentaFormProps {
-  mode: "create" | "view"
+  mode: "create" | "view" | "edit"
   ventaData?: any
   onClose: () => void
   onSave: () => void
@@ -22,7 +22,10 @@ interface VentaFormProps {
 export function VentaForm({ mode, ventaData, onClose, onSave }: VentaFormProps) {
   const [activeTab, setActiveTab] = useState("general")
   const [loading, setLoading] = useState(false)
-  const isViewMode = mode === "view"
+  const [editMode, setEditMode] = useState(false)
+  const [historialCambios, setHistorialCambios] = useState<any[]>([])
+  const isViewMode = mode === "view" && !editMode
+  const isEditMode = mode === "edit" || editMode
 
   const [datosGenerales, setDatosGenerales] = useState<any>({})
   const [datosCliente, setDatosCliente] = useState<any>({})
@@ -43,21 +46,29 @@ export function VentaForm({ mode, ventaData, onClose, onSave }: VentaFormProps) 
   })
 
   useEffect(() => {
-    if (isViewMode && ventaData) {
+    if ((isViewMode || isEditMode) && ventaData) {
       cargarDatosVenta(ventaData)
+      if (ventaData.id) {
+        cargarHistorial(ventaData.id)
+      }
     }
-  }, [isViewMode, ventaData])
+  }, [isViewMode, isEditMode, ventaData])
+
+  const cargarHistorial = async (ventaId: number) => {
+    try {
+      const historial = await apiService.getHistorialVenta(ventaId) as any
+      setHistorialCambios(historial.historial_cambios || [])
+    } catch (error) {
+      // Silenciar error si no hay historial
+    }
+  }
 
   const cargarDatosVenta = async (venta: any) => {
     try {
       setLoading(true)
 
-      console.log("[v0] Cargando datos de venta:", venta)
-
       // Cargar detalles completos de la venta incluyendo cuotas, lote, cliente, vendedor
       const ventaCompleta = await apiService.getVenta(venta.id) as any
-      
-      console.log("[v0] Venta completa del backend:", ventaCompleta)
 
       // Usar datos del cliente que vienen en la venta completa
       const clienteData = ventaCompleta.cliente || venta.cliente || null
@@ -87,15 +98,6 @@ export function VentaForm({ mode, ventaData, onClose, onSave }: VentaFormProps) 
         iva_interes: ventaCompleta.iva_interes || false,
         precio_neto: ventaCompleta.precio_neto || 0,
       })
-      
-      console.log("[v0] Datos generales configurados:", {
-        lote_id: ventaCompleta.lote_id,
-        lote_estado: loteData?.estado,
-        cobrar_interes: ventaCompleta.cobrar_interes,
-        porcentaje_interes: ventaCompleta.porcentaje_interes,
-        iva_interes: ventaCompleta.iva_interes,
-        plan_comision_id: ventaCompleta.plan_comision_id
-      })
 
       // Configurar datos del cliente
       setDatosCliente(clienteData || {})
@@ -107,13 +109,6 @@ export function VentaForm({ mode, ventaData, onClose, onSave }: VentaFormProps) 
         fecha_inicio: ventaCompleta.fecha_inicio || ventaCompleta.fecha || new Date().toISOString().split("T")[0],
         dia_vencimiento: ventaCompleta.dia_vencimiento || 1,
         cuotas: ventaCompleta.cuotas || [],
-      })
-      
-      console.log("[v0] Plan de pagos cargado:", {
-        cantidad_cuotas: ventaCompleta.cantidad_cuotas,
-        fecha_inicio: ventaCompleta.fecha_inicio,
-        dia_vencimiento: ventaCompleta.dia_vencimiento,
-        cuotas: ventaCompleta.cuotas?.length
       })
 
       // Establecer valores en react-hook-form usando ventaCompleta
@@ -127,7 +122,6 @@ export function VentaForm({ mode, ventaData, onClose, onSave }: VentaFormProps) 
       setValue("cuotasComision", ventaCompleta.cuotas_comision || "")
       setValue("porcentajeInteres", ventaCompleta.porcentaje_interes || 0)
     } catch (error) {
-      console.error("Error cargando datos de venta:", error)
       showNotification("error", "Error al cargar los datos de la venta", "Error")
     } finally {
       setLoading(false)
@@ -185,19 +179,31 @@ export function VentaForm({ mode, ventaData, onClose, onSave }: VentaFormProps) 
         cantidad_cuotas: datosPlanPagos.cantidad_cuotas || 1,
         fecha_inicio: datosPlanPagos.fecha_inicio || new Date().toISOString().split("T")[0],
         dia_vencimiento: datosPlanPagos.dia_vencimiento || 1,
+        cuotas: Array.isArray(datosPlanPagos.cuotas_preview)
+          ? datosPlanPagos.cuotas_preview.map((cuota: any, index: number) => ({
+              numero_cuota: cuota.numero_cuota ?? index + 1,
+              fecha_vencimiento: cuota.fecha_vencimiento,
+              capital: cuota.capital,
+              interes: cuota.interes,
+              iva: cuota.iva,
+              total: cuota.total,
+              saldo: cuota.total,
+            }))
+          : undefined,
 
         estado: "Vendido",
       }
 
-      console.log("[v0] Enviando venta al backend:", payload)
-
       // Llamar al API
-      await apiService.createVenta(payload)
-
-      showNotification("success", "Venta registrada correctamente", "Proceso Completado")
+      if (isEditMode && ventaData?.id) {
+        await apiService.updateVenta(ventaData.id, payload)
+        showNotification("success", "Venta actualizada correctamente", "Proceso Completado")
+      } else {
+        await apiService.createVenta(payload)
+        showNotification("success", "Venta registrada correctamente", "Proceso Completado")
+      }
       onSave()
     } catch (error) {
-      console.error("Error guardando venta:", error)
       showNotification("error", "Error al guardar la venta", "Error")
     } finally {
       setLoading(false)
@@ -206,7 +212,7 @@ export function VentaForm({ mode, ventaData, onClose, onSave }: VentaFormProps) 
 
   const imprimirContrato = () => {
     // Implementar generación de PDF
-    console.log("Generar contrato PDF")
+    // Generar contrato PDF
   }
 
   return (
@@ -226,12 +232,18 @@ export function VentaForm({ mode, ventaData, onClose, onSave }: VentaFormProps) 
                 {isViewMode ? "Cerrar" : "Cancelar"}
               </Button>
               {isViewMode && (
-                <Button variant="outline" size="sm" onClick={imprimirContrato}>
-                  <FileText className="mr-2 h-4 w-4" />
-                  Imprimir Contrato
-                </Button>
+                <>
+                  <Button variant="outline" size="sm" onClick={() => setEditMode(true)}>
+                    <Edit className="mr-2 h-4 w-4" />
+                    Editar
+                  </Button>
+                  <Button variant="outline" size="sm" onClick={imprimirContrato}>
+                    <FileText className="mr-2 h-4 w-4" />
+                    Imprimir Contrato
+                  </Button>
+                </>
               )}
-              {!isViewMode && (
+              {(isEditMode || mode === "create") && (
                 <Button size="sm" onClick={guardarVenta} disabled={loading}>
                   <Save className="mr-2 h-4 w-4" />
                   Guardar
@@ -262,6 +274,35 @@ export function VentaForm({ mode, ventaData, onClose, onSave }: VentaFormProps) 
 
         <TabsContent value="cliente">
           <DatosClienteTab data={datosCliente} onChange={setDatosCliente} readOnly={isViewMode} />
+          {isViewMode && historialCambios.length > 0 && (
+            <Card className="mt-4">
+              <CardHeader>
+                <CardTitle className="text-sm">Historial de Cambios de Cliente</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <div className="space-y-2">
+                  {historialCambios.map((h: any) => (
+                    <div key={h.id} className="p-3 border rounded-md bg-muted/50">
+                      <div className="flex justify-between items-start">
+                        <div>
+                          <p className="text-sm font-medium">
+                            {h.cliente_anterior ? `${h.cliente_anterior.nombre} ${h.cliente_anterior.apellido}` : "N/A"} → {h.cliente_nuevo ? `${h.cliente_nuevo.nombre} ${h.cliente_nuevo.apellido}` : "N/A"}
+                          </p>
+                          <p className="text-xs text-muted-foreground">
+                            {h.fecha_cambio ? new Date(h.fecha_cambio).toLocaleString("es-PY") : ""}
+                          </p>
+                          {h.motivo && <p className="text-xs text-muted-foreground">Motivo: {h.motivo}</p>}
+                        </div>
+                        <span className="text-xs text-muted-foreground">
+                          {h.usuario_cambio_nombre || "Sistema"}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </CardContent>
+            </Card>
+          )}
         </TabsContent>
 
         <TabsContent value="pagos">

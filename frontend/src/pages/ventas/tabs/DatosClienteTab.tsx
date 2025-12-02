@@ -64,7 +64,7 @@ export function DatosClienteTab({ data, onChange, readOnly = false }: DatosClien
           setClientes(clientesData as any[])
           setPaises(paisesData as any[])
         } catch (error) {
-          console.error("Error cargando datos:", error)
+          // Error handling
         }
       }
     }
@@ -97,7 +97,7 @@ export function DatosClienteTab({ data, onChange, readOnly = false }: DatosClien
       setBusqueda("")
       setMostrarSugerencias(false)
     } catch (error) {
-      console.error("Error cargando cliente:", error)
+      // Error handling
     }
   }
 
@@ -175,7 +175,6 @@ export function DatosClienteTab({ data, onChange, readOnly = false }: DatosClien
       })
       setBusqueda("")
     } catch (error) {
-      console.error("Error guardando cliente:", error)
       alert("Error al guardar el cliente")
     }
   }

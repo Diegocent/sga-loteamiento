@@ -10,7 +10,7 @@ export function showNotification(type: 'success' | 'error', message?: string, ti
   } catch (e) {
     // fallback: console
     // eslint-disable-next-line no-console
-    console.log('notify', type, title, message);
+    // Logging removido para producción
   }
 }
 

@@ -78,13 +78,19 @@ export function FormularioCobranza({ onCancel, onSuccess }: FormularioCobranzaPr
 
   const calcularTotales = () => {
     const totalesBase = cuotasSeleccionadas.reduce(
-      (acc, cuota) => ({
-        cuotas: acc.cuotas + 1,
-        capital: acc.capital + cuota.capital,
-        iva: acc.iva + cuota.iva,
-        interes: acc.interes + cuota.interes,
-        total: acc.total + cuota.total,
-      }),
+      (acc, cuota) => {
+        const capital = Number(cuota.capital) || 0
+        const iva = Number(cuota.iva) || 0
+        const interes = Number(cuota.interes) || 0
+        const total = Number(cuota.total) || capital + iva + interes
+        return {
+          cuotas: acc.cuotas + 1,
+          capital: acc.capital + capital,
+          iva: acc.iva + iva,
+          interes: acc.interes + interes,
+          total: acc.total + total,
+        }
+      },
       { cuotas: 0, capital: 0, iva: 0, interes: 0, total: 0 },
     )
 
@@ -103,6 +109,23 @@ export function FormularioCobranza({ onCancel, onSuccess }: FormularioCobranzaPr
     }
   }
 
+  const distribuirMonto = (monto: number, cuotas: CuotaSeleccionada[], key: "capital" | "interes") => {
+    if (!monto || monto <= 0 || cuotas.length === 0) {
+      return cuotas.map(() => 0)
+    }
+    let restante = monto
+    return cuotas.map((cuota) => {
+      if (restante <= 0) return 0
+      const limite = Number((cuota as any)[key]) || 0
+      if (limite <= 0) {
+        return 0
+      }
+      const aplicado = Math.min(restante, limite)
+      restante -= aplicado
+      return aplicado
+    })
+  }
+
   const handleGuardar = async () => {
     if (cuotasSeleccionadas.length === 0) {
       alert("Debe seleccionar al menos una cuota")
@@ -114,39 +137,58 @@ export function FormularioCobranza({ onCancel, onSuccess }: FormularioCobranzaPr
       return
     }
 
+    const cobradorId = Number.parseInt(datosPago.cobrador_id)
+    if (Number.isNaN(cobradorId)) {
+      alert("El cobrador seleccionado no es válido")
+      return
+    }
+
+    if (datosPago.tipo_pago === "adelantado" && (!datosPago.monto_adelantado || datosPago.monto_adelantado <= 0)) {
+      alert("Debe ingresar un monto adelantado válido")
+      return
+    }
+
     try {
       setSaving(true)
 
       // Si es pago adelantado, enviar como tal
       if (datosPago.tipo_pago === "adelantado") {
-        // Lógica para pago adelantado - se puede implementar un endpoint específico
         const payload = {
           cliente_id: clienteData.id,
           monto_adelantado: datosPago.monto_adelantado,
           fecha_cobro: datosPago.fecha_cobro,
-          cobrador_id: Number.parseInt(datosPago.cobrador_id),
-          concepto: "Pago adelantado",
+          cobrador_id: cobradorId,
+          concepto: datosPago.concepto || "Pago adelantado",
         }
 
-        // Llamar endpoint para pago adelantado (puede ser el mismo que registrar-multiple)
-        await apiService.createCobranza({
-          ...payload,
-          cuota_id: cuotasSeleccionadas[0].id, // La primera cuota disponible
-          importe_cuota: datosPago.monto_adelantado,
-          iva_cobrado: 0,
-          interes_cobrado: 0,
-        })
+        await apiService.registrarPagoAdelantado(payload)
       } else {
-        // Pago normal de cuotas seleccionadas
+        const distribucionCapital = distribuirMonto(descuentos.descuento_capital, cuotasSeleccionadas, "capital")
+        const distribucionInteres = distribuirMonto(descuentos.descuento_interes, cuotasSeleccionadas, "interes")
+
+        const cuotasPayload = cuotasSeleccionadas.map((cuota, index) => ({
+          cuota_id: cuota.id,
+          capital: Number(cuota.capital) || 0,
+          interes: Number(cuota.interes) || 0,
+          iva: Number(cuota.iva) || 0,
+          otros_cargos: index === 0 ? descuentos.otros_cargos || 0 : 0,
+          descuento_capital: distribucionCapital[index] || 0,
+          descuento_interes: distribucionInteres[index] || 0,
+        }))
+
         await apiService.registrarCobranzasMultiples({
-          cuotas_ids: cuotasSeleccionadas.map((c) => c.id),
+          cuotas: cuotasPayload,
+          fecha_cobro: datosPago.fecha_cobro,
+          cobrador_id: cobradorId,
+          concepto: datosPago.concepto,
+          cliente_id: clienteData.id,
+          venta_id: ventaData?.id,
         })
       }
 
       alert("Cobranza registrada exitosamente")
       onSuccess()
     } catch (error: any) {
-      console.error("Error guardando cobranza:", error)
       alert(`Error al guardar: ${error.message || "Error desconocido"}`)
     } finally {
       setSaving(false)

@@ -1,7 +1,8 @@
 from flask import Blueprint, request, jsonify
-from models import db, Venta, Cuota, Cliente, Lote, Manzana, Fraccion, Vendedor, TipoComision, Usuario
+from models import db, Venta, Cuota, Cliente, Lote, Manzana, Fraccion, Vendedor, TipoComision, Usuario, HistorialVenta, ConfiguracionSistema
 from auth import token_required, supervisor_required
 from datetime import datetime, timedelta
+import json
 
 ventas_bp = Blueprint('ventas', __name__, url_prefix='/api/ventas')
 
@@ -177,6 +178,59 @@ def create_venta(current_user):
     # Obtener datos del plan de pagos
     cantidad_cuotas = data.get('cantidad_cuotas', 1)
     dia_vencimiento = data.get('dia_vencimiento', 1)
+
+    # Permitir que el frontend envíe el detalle de cuotas ya calculado
+    cuotas_payload = data.get('cuotas') or data.get('cuotas_preview')
+    cuotas_desde_front = []
+    # Helper local para parsear fechas ISO (sin depender de dateutil)
+    def _parse_fecha(valor, default_date):
+        if not valor:
+            return default_date
+        if isinstance(valor, datetime):
+            return valor.date()
+        if isinstance(valor, str):
+            try:
+                return datetime.fromisoformat(valor).date()
+            except Exception:
+                pass
+        return default_date
+
+    if isinstance(cuotas_payload, list) and cuotas_payload:
+        for idx, cuota_data in enumerate(cuotas_payload, start=1):
+            if not isinstance(cuota_data, dict):
+                continue
+            numero_cuota = cuota_data.get('numero_cuota') or idx
+            fecha_venc = _parse_fecha(cuota_data.get('fecha_vencimiento'), fecha_val)
+            try:
+                capital_val = float(cuota_data.get('capital') or 0)
+            except Exception:
+                capital_val = 0
+            try:
+                interes_val = float(cuota_data.get('interes') or 0)
+            except Exception:
+                interes_val = 0
+            try:
+                iva_val = float(cuota_data.get('iva') or 0)
+            except Exception:
+                iva_val = 0
+            total_val = capital_val + interes_val + iva_val
+            try:
+                total_val = float(cuota_data.get('total') or total_val)
+            except Exception:
+                total_val = capital_val + interes_val + iva_val
+
+            cuotas_desde_front.append({
+                'numero_cuota': int(numero_cuota),
+                'fecha_vencimiento': fecha_venc,
+                'capital': capital_val,
+                'interes': interes_val,
+                'iva': iva_val,
+                'total': total_val,
+                'saldo': float(cuota_data.get('saldo') or total_val)
+            })
+
+        if cuotas_desde_front:
+            cantidad_cuotas = len(cuotas_desde_front)
     
     # Parsear fecha de inicio
     try:
@@ -208,10 +262,16 @@ def create_venta(current_user):
         cuotas_comision=data.get('cuotas_comision')
     )
 
+    # Sincronizar la cantidad de cuotas final con el modelo de venta
+    try:
+        venta.cantidad_cuotas = int(cantidad_cuotas)
+    except Exception:
+        venta.cantidad_cuotas = cantidad_cuotas
+
     descuento = (venta.precio or 0) * ((venta.descuento_porcentaje or 0) / 100)
     base = (venta.precio or 0) - descuento
 
-    # Intereses totales sobre la base
+    # Intereses totales sobre la base (si no viene detalle desde frontend)
     porcentaje_interes = float(venta.porcentaje_interes or 0)
     total_interes = base * (porcentaje_interes / 100)
 
@@ -223,7 +283,14 @@ def create_venta(current_user):
     except Exception:
         total_iva_sobre_interes = 0
 
-    venta.precio_neto = base + total_interes + (total_iva_sobre_interes or 0)
+    # Si el frontend envía el detalle de cuotas usamos esos totales
+    if cuotas_desde_front:
+        total_capital = sum(c['capital'] for c in cuotas_desde_front)
+        total_interes = sum(c['interes'] for c in cuotas_desde_front)
+        total_iva_sobre_interes = sum(c['iva'] for c in cuotas_desde_front)
+        venta.precio_neto = sum(c['total'] for c in cuotas_desde_front)
+    else:
+        venta.precio_neto = base + total_interes + (total_iva_sobre_interes or 0)
 
     # Calcular importe comisión (sobre el precio neto)
     if venta.comision_porcentaje:
@@ -242,51 +309,109 @@ def create_venta(current_user):
 
     import calendar
     
-    for i in range(1, cantidad_cuotas + 1):
-        # Calcular fecha de vencimiento
-        # La primera cuota vence en el mes siguiente a la fecha de inicio
-        mes_objetivo = fecha_inicio.month + i
-        ano_objetivo = fecha_inicio.year
-        
-        # Ajustar año si el mes supera 12
-        while mes_objetivo > 12:
-            mes_objetivo -= 12
-            ano_objetivo += 1
-        
-        # Obtener el último día del mes objetivo
-        ultimo_dia_mes = calendar.monthrange(ano_objetivo, mes_objetivo)[1]
-        
-        # Usar el día de vencimiento o el último día del mes si es menor
-        dia_real = min(dia_vencimiento, ultimo_dia_mes)
-        
-        try:
-            fecha_vence = datetime(ano_objetivo, mes_objetivo, dia_real).date()
-        except ValueError:
-            # Fallback al día 28 si algo falla
-            fecha_vence = datetime(ano_objetivo, mes_objetivo, 28).date()
+    if cuotas_desde_front:
+        for cuota_data in cuotas_desde_front:
+            cuota = Cuota(
+                venta_id=venta.id,
+                numero_cuota=cuota_data['numero_cuota'],
+                fecha_vencimiento=cuota_data['fecha_vencimiento'],
+                capital=cuota_data['capital'],
+                interes=cuota_data['interes'],
+                iva=cuota_data['iva'],
+                total=cuota_data['total'],
+                estado='Pendiente',
+                saldo=cuota_data['saldo']
+            )
+            db.session.add(cuota)
+    else:
+        for i in range(1, cantidad_cuotas + 1):
+            # Calcular fecha de vencimiento
+            # La primera cuota vence en el mes siguiente a la fecha de inicio
+            mes_objetivo = fecha_inicio.month + i
+            ano_objetivo = fecha_inicio.year
+            
+            # Ajustar año si el mes supera 12
+            while mes_objetivo > 12:
+                mes_objetivo -= 12
+                ano_objetivo += 1
+            
+            # Obtener el último día del mes objetivo
+            ultimo_dia_mes = calendar.monthrange(ano_objetivo, mes_objetivo)[1]
+            
+            # Usar el día de vencimiento o el último día del mes si es menor
+            dia_real = min(dia_vencimiento, ultimo_dia_mes)
+            
+            try:
+                fecha_vence = datetime(ano_objetivo, mes_objetivo, dia_real).date()
+            except ValueError:
+                # Fallback al día 28 si algo falla
+                fecha_vence = datetime(ano_objetivo, mes_objetivo, 28).date()
 
-        # Distribuir monto entre cuotas
-        capital = (base) / cantidad_cuotas if cantidad_cuotas else 0
-        interes = (total_interes) / cantidad_cuotas if cantidad_cuotas else 0
-        if venta.iva_interes:
-            iva = interes * ((venta.iva_porcentaje or 0) / 100)
-        else:
-            iva = capital * ((venta.iva_porcentaje or 0) / 100)
+            # Distribuir monto entre cuotas
+            capital = (base) / cantidad_cuotas if cantidad_cuotas else 0
+            interes = (total_interes) / cantidad_cuotas if cantidad_cuotas else 0
+            if venta.iva_interes:
+                iva = interes * ((venta.iva_porcentaje or 0) / 100)
+            else:
+                iva = capital * ((venta.iva_porcentaje or 0) / 100)
 
-        total_cuota = capital + interes + iva
+            total_cuota = capital + interes + iva
 
-        cuota = Cuota(
-            venta_id=venta.id,
-            numero_cuota=i,
-            fecha_vencimiento=fecha_vence,
-            capital=capital,
-            interes=interes,
-            iva=iva,
-            total=total_cuota,
-            estado='Pendiente',
-            saldo=total_cuota
-        )
-        db.session.add(cuota)
+            cuota = Cuota(
+                venta_id=venta.id,
+                numero_cuota=i,
+                fecha_vencimiento=fecha_vence,
+                capital=capital,
+                interes=interes,
+                iva=iva,
+                total=total_cuota,
+                estado='Pendiente',
+                saldo=total_cuota
+            )
+            db.session.add(cuota)
+
+    # Obtener y asignar número de factura
+    try:
+        config_factura = ConfiguracionSistema.query.filter_by(clave='numero_factura_actual').first()
+        if config_factura:
+            numero_factura = config_factura.valor
+            # Obtener siguiente número
+            partes = numero_factura.split('-')
+            if len(partes) >= 3:
+                try:
+                    numero_secuencial = int(partes[-1])
+                    reiniciar_anual = ConfiguracionSistema.query.filter_by(clave='reiniciar_anual').first()
+                    año_actual = datetime.now().year
+                    if reiniciar_anual and reiniciar_anual.valor.lower() == 'true':
+                        ultimo_uso = ConfiguracionSistema.query.filter_by(clave='ultimo_uso_factura').first()
+                        if ultimo_uso and ultimo_uso.valor != str(año_actual):
+                            numero_secuencial = 1
+                        else:
+                            numero_secuencial += 1
+                    else:
+                        numero_secuencial += 1
+                    
+                    partes[-1] = str(numero_secuencial).zfill(7)
+                    siguiente_numero = '-'.join(partes)
+                    venta.numero_factura = siguiente_numero
+                    
+                    # Actualizar configuración
+                    config_factura.valor = siguiente_numero
+                    config_ultimo_uso = ConfiguracionSistema.query.filter_by(clave='ultimo_uso_factura').first()
+                    if config_ultimo_uso:
+                        config_ultimo_uso.valor = str(año_actual)
+                    else:
+                        config_ultimo_uso = ConfiguracionSistema(
+                            clave='ultimo_uso_factura',
+                            valor=str(año_actual),
+                            tipo='string',
+                            descripcion='Año del último uso de factura'
+                        )
+                        db.session.add(config_ultimo_uso)
+                except Exception:
+                    pass
+    except Exception:
+        pass
 
     # Mark lote as vendido
     try:
@@ -353,12 +478,44 @@ def update_venta(current_user, id):
     venta = Venta.query.get_or_404(id)
     data = request.get_json()
     
-    for key, value in data.items():
-        if hasattr(venta, key) and key != 'id':
-            setattr(venta, key, value)
+    # Si se cambia el cliente, registrar en historial
+    nuevo_cliente_id = data.get('cliente_id')
+    if nuevo_cliente_id and nuevo_cliente_id != venta.cliente_id:
+        historial = HistorialVenta(
+            venta_id=venta.id,
+            cliente_id_anterior=venta.cliente_id,
+            cliente_id_nuevo=nuevo_cliente_id,
+            usuario_cambio_id=current_user.id,
+            motivo=data.get('motivo_cambio_cliente'),
+            observaciones=data.get('observaciones_cambio_cliente')
+        )
+        db.session.add(historial)
+    
+    # Actualizar campos permitidos
+    campos_permitidos = [
+        'cliente_id', 'vendedor_id', 'precio', 'descuento_porcentaje',
+        'iva_porcentaje', 'precio_neto', 'forma_pago', 'plan_comision_id',
+        'comision_porcentaje', 'importe_comision', 'cuotas_comision',
+        'tipo_libreta', 'cobrar_interes', 'porcentaje_interes', 'iva_interes',
+        'cantidad_cuotas', 'fecha_inicio', 'dia_vencimiento', 'estado',
+        'numero_factura'
+    ]
+    
+    for key in campos_permitidos:
+        if key in data and hasattr(venta, key):
+            setattr(venta, key, data[key])
     
     db.session.commit()
-    return jsonify(venta.to_dict()), 200
+    
+    venta_dict = venta.to_dict()
+    if venta.cliente:
+        venta_dict['cliente'] = venta.cliente.to_dict()
+    if venta.vendedor:
+        venta_dict['vendedor'] = venta.vendedor.to_dict()
+    if venta.lote:
+        venta_dict['lote'] = venta.lote.to_dict()
+    
+    return jsonify(venta_dict), 200
 
 @ventas_bp.route('/<int:id>', methods=['DELETE'])
 @supervisor_required
@@ -439,4 +596,16 @@ def get_historial_lote(current_user, lote_id):
         'total_ventas': total_ventas,
         'ventas_recuperadas': ventas_recuperadas,
         'proximo_numero_venta': proximo_numero_venta
+    }), 200
+
+@ventas_bp.route('/<int:id>/historial', methods=['GET'])
+@token_required
+def get_historial_venta(current_user, id):
+    """GET /api/ventas/<id>/historial - Obtiene historial de cambios de una venta"""
+    venta = Venta.query.get_or_404(id)
+    historial = HistorialVenta.query.filter_by(venta_id=id).order_by(HistorialVenta.fecha_cambio.desc()).all()
+    
+    return jsonify({
+        'venta': venta.to_dict(),
+        'historial_cambios': [h.to_dict() for h in historial]
     }), 200

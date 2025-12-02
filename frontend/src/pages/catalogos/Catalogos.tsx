@@ -557,9 +557,6 @@ export function Catalogos() {
     message?: string,
     title?: string
   ) => {
-    // debug log to verify runtime calls
-    // eslint-disable-next-line no-console
-    console.log("showNotification", type, message, title);
 
     if (type === "success") {
       setNotification({
@@ -700,7 +697,7 @@ export function Catalogos() {
       }
       closeDialog();
     } catch (err) {
-      console.error("Save error", err);
+      // Error handling
     }
   };
 
@@ -771,7 +768,6 @@ export function Catalogos() {
       // show success notification
       showNotification("success", "Registro eliminado correctamente");
     } catch (err) {
-      console.error("Confirm delete error", err);
       const msg = err && (err as any).message ? (err as any).message : String(err);
       showNotification("error", `Error al eliminar: ${msg}`);
     } finally {
@@ -997,10 +993,6 @@ export function Catalogos() {
         // Normalize response and adapt backend field names to UI expectations
         const raw = normalize(resp) || [];
         // Debug: log raw fracciones coming from API to help trace missing fields
-        try {
-          // eslint-disable-next-line no-console
-          console.log("[Catalogos] raw fracciones from API:", raw.slice(0, 10));
-        } catch (e) {}
         const mapped = raw.map((f: any) => ({
           ...f,
           // Prefer explicit numero; fallback to id when missing so the grid shows something
@@ -1331,7 +1323,7 @@ export function Catalogos() {
           break;
       }
     } catch (err) {
-      console.error("Delete error", err);
+      // Error handling
     }
   };
 
@@ -1439,12 +1431,9 @@ export function Catalogos() {
         showNotification("success", "El registro se inserto con exito", "Proceso Completado");
       } catch (refreshErr) {
         // If refresh fails, still show success for create but log the issue
-        // eslint-disable-next-line no-console
-        console.error("Refresh after create error", refreshErr);
         showNotification("success", "El registro se inserto con exito");
       }
     } catch (err: any) {
-      console.error("Create error", err);
       const body = err && err.body ? err.body : null;
       if (body && body.errors) {
         // show first field error
@@ -1520,7 +1509,7 @@ export function Catalogos() {
       // reset draft after successful save
       setLoteDraft({} as any);
     } catch (err) {
-      console.error("Save lote error", err);
+      // Error handling
     }
   };
 
@@ -2856,7 +2845,6 @@ export function Catalogos() {
                         await handleCreate("clientes", payload);
                       }
                     } catch (err) {
-                      console.error("Error saving cliente", err);
                       showNotification("error", "Error al guardar el cliente");
                     }
                   }}
@@ -3013,7 +3001,6 @@ export function Catalogos() {
                           await handleCreate("vendedores", payload);
                         }
                       } catch (err) {
-                        console.error("Error saving vendedor", err);
                         showNotification("error", "Error al guardar el vendedor");
                       }
                     }}
@@ -3156,7 +3143,6 @@ export function Catalogos() {
                           await handleCreate("comisiones", payload);
                         }
                       } catch (err) {
-                        console.error("Error saving comision", err);
                         showNotification("error", "Error al guardar el tipo de comisión");
                       }
                     }}
@@ -3373,7 +3359,6 @@ export function Catalogos() {
                           await handleCreate("usuarios", fullPayload);
                         }
                       } catch (err) {
-                        console.error("Error saving usuario", err);
                         const body = (err as any)?.body ?? null;
                         if (body && body.errors) {
                           const first = Object.keys(body.errors)[0];

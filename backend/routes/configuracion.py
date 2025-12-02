@@ -1,0 +1,244 @@
+from flask import Blueprint, request, jsonify
+from models import db, ConfiguracionSistema, Pais
+from auth import token_required, admin_required
+from datetime import datetime
+import json
+import os
+
+configuracion_bp = Blueprint('configuracion', __name__, url_prefix='/api/configuracion')
+
+def _get_config(clave, default=None):
+    """Obtiene un valor de configuración"""
+    config = ConfiguracionSistema.query.filter_by(clave=clave).first()
+    if config:
+        return config.valor if config.tipo != 'json' else json.loads(config.valor)
+    return default
+
+def _set_config(clave, valor, tipo='string', descripcion=''):
+    """Establece un valor de configuración"""
+    config = ConfiguracionSistema.query.filter_by(clave=clave).first()
+    if config:
+        if tipo == 'json':
+            config.valor = json.dumps(valor) if not isinstance(valor, str) else valor
+        else:
+            config.valor = str(valor)
+        config.tipo = tipo
+        config.descripcion = descripcion
+        config.fecha_actualizacion = datetime.utcnow()
+    else:
+        valor_str = json.dumps(valor) if tipo == 'json' and not isinstance(valor, str) else str(valor)
+        config = ConfiguracionSistema(
+            clave=clave,
+            valor=valor_str,
+            tipo=tipo,
+            descripcion=descripcion
+        )
+        db.session.add(config)
+    db.session.commit()
+    return config
+
+@configuracion_bp.route('/sistema', methods=['GET'])
+@token_required
+def get_configuracion_sistema(current_user):
+    """GET /api/configuracion/sistema - Obtiene toda la configuración del sistema"""
+    
+    config = {
+        # Deducciones
+        'resolucion_deduccion': _get_config('resolucion_deduccion', ''),
+        'porcentaje_deduccion': float(_get_config('porcentaje_deduccion', 0)),
+        'fecha_resolucion_deduccion': _get_config('fecha_resolucion_deduccion', ''),
+        'fecha_vigencia_deduccion': _get_config('fecha_vigencia_deduccion', ''),
+        'vigente_deduccion': _get_config('vigente_deduccion', 'true').lower() == 'true',
+        
+        # IVA e Intereses
+        'iva_cuotas': int(_get_config('iva_cuotas', 10)),
+        'iva_intereses': int(_get_config('iva_intereses', 10)),
+        'aplicar_desde': _get_config('aplicar_desde', ''),
+        'mantener_config_antigua': _get_config('mantener_config_antigua', 'false').lower() == 'true',
+        
+        # Numeradores
+        'numero_factura_actual': _get_config('numero_factura_actual', '001-001-0000001'),
+        'formato_numeracion': _get_config('formato_numeracion', '001-001-0000000'),
+        'reiniciar_anual': _get_config('reiniciar_anual', 'false').lower() == 'true',
+        
+        # Backup
+        'backup_automatico': _get_config('backup_automatico', 'diario'),
+        'hora_backup': _get_config('hora_backup', '02:00'),
+        'ubicacion_backup': _get_config('ubicacion_backup', ''),
+        'comprimir_backup': _get_config('comprimir_backup', 'true').lower() == 'true',
+        'ultimo_backup': _get_config('ultimo_backup', ''),
+        
+        # Permisos (JSON)
+        'permisos_pantallas': json.loads(_get_config('permisos_pantallas', '{}')),
+        
+        # Personalización de contratos
+        'plantilla_contrato': _get_config('plantilla_contrato', ''),
+        'imagenes_contrato': json.loads(_get_config('imagenes_contrato', '{}'))
+    }
+    
+    return jsonify(config), 200
+
+@configuracion_bp.route('/sistema', methods=['PUT'])
+@admin_required
+def update_configuracion_sistema(current_user):
+    """PUT /api/configuracion/sistema - Actualiza configuración del sistema"""
+    data = request.get_json()
+    
+    # Deducciones
+    if 'resolucion_deduccion' in data:
+        _set_config('resolucion_deduccion', data['resolucion_deduccion'], 'string', 'Resolución de deducciones')
+    if 'porcentaje_deduccion' in data:
+        _set_config('porcentaje_deduccion', data['porcentaje_deduccion'], 'number', 'Porcentaje de deducción')
+    if 'fecha_resolucion_deduccion' in data:
+        _set_config('fecha_resolucion_deduccion', data['fecha_resolucion_deduccion'], 'string', 'Fecha resolución deducciones')
+    if 'fecha_vigencia_deduccion' in data:
+        _set_config('fecha_vigencia_deduccion', data['fecha_vigencia_deduccion'], 'string', 'Fecha vigencia deducciones')
+    if 'vigente_deduccion' in data:
+        _set_config('vigente_deduccion', str(data['vigente_deduccion']).lower(), 'boolean', 'Deducciones vigentes')
+    
+    # IVA e Intereses
+    if 'iva_cuotas' in data:
+        _set_config('iva_cuotas', data['iva_cuotas'], 'number', 'Porcentaje IVA sobre cuotas')
+    if 'iva_intereses' in data:
+        _set_config('iva_intereses', data['iva_intereses'], 'number', 'Porcentaje IVA sobre intereses')
+    if 'aplicar_desde' in data:
+        _set_config('aplicar_desde', data['aplicar_desde'], 'string', 'Fecha desde cuando aplicar IVA')
+    if 'mantener_config_antigua' in data:
+        _set_config('mantener_config_antigua', str(data['mantener_config_antigua']).lower(), 'boolean', 'Mantener configuración antigua')
+    
+    # Numeradores
+    if 'numero_factura_actual' in data:
+        _set_config('numero_factura_actual', data['numero_factura_actual'], 'string', 'Número de factura actual')
+    if 'formato_numeracion' in data:
+        _set_config('formato_numeracion', data['formato_numeracion'], 'string', 'Formato de numeración')
+    if 'reiniciar_anual' in data:
+        _set_config('reiniciar_anual', str(data['reiniciar_anual']).lower(), 'boolean', 'Reiniciar numeración anual')
+    
+    # Backup
+    if 'backup_automatico' in data:
+        _set_config('backup_automatico', data['backup_automatico'], 'string', 'Frecuencia de backup automático')
+    if 'hora_backup' in data:
+        _set_config('hora_backup', data['hora_backup'], 'string', 'Hora de ejecución de backup')
+    if 'ubicacion_backup' in data:
+        _set_config('ubicacion_backup', data['ubicacion_backup'], 'string', 'Ubicación de backup local')
+    if 'comprimir_backup' in data:
+        _set_config('comprimir_backup', str(data['comprimir_backup']).lower(), 'boolean', 'Comprimir backup')
+    
+    # Permisos
+    if 'permisos_pantallas' in data:
+        _set_config('permisos_pantallas', data['permisos_pantallas'], 'json', 'Permisos por pantalla')
+    
+    # Personalización de contratos
+    if 'plantilla_contrato' in data:
+        _set_config('plantilla_contrato', data['plantilla_contrato'], 'string', 'Plantilla de contrato personalizada')
+    if 'imagenes_contrato' in data:
+        _set_config('imagenes_contrato', data['imagenes_contrato'], 'json', 'Imágenes para contratos')
+    
+    return jsonify({'mensaje': 'Configuración actualizada correctamente'}), 200
+
+@configuracion_bp.route('/backup', methods=['POST'])
+@admin_required
+def ejecutar_backup(current_user):
+    """POST /api/configuracion/backup - Ejecuta backup manual"""
+    import os
+    import shutil
+    import zipfile
+    from datetime import datetime
+    
+    try:
+        ubicacion = _get_config('ubicacion_backup', '')
+        comprimir = _get_config('comprimir_backup', 'true').lower() == 'true'
+        
+        # Crear directorio de backup si no existe
+        if ubicacion and not os.path.exists(ubicacion):
+            os.makedirs(ubicacion, exist_ok=True)
+        
+        # Backup de la base de datos SQLite
+        db_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'db.sqlite')
+        timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+        
+        if comprimir:
+            backup_file = os.path.join(ubicacion or '.', f'backup_{timestamp}.zip')
+            with zipfile.ZipFile(backup_file, 'w', zipfile.ZIP_DEFLATED) as zipf:
+                if os.path.exists(db_path):
+                    zipf.write(db_path, 'db.sqlite')
+                # Incluir archivos WAL y SHM si existen
+                for ext in ['-wal', '-shm']:
+                    wal_path = db_path + ext
+                    if os.path.exists(wal_path):
+                        zipf.write(wal_path, f'db.sqlite{ext}')
+        else:
+            backup_file = os.path.join(ubicacion or '.', f'backup_{timestamp}.sqlite')
+            if os.path.exists(db_path):
+                shutil.copy2(db_path, backup_file)
+        
+        # Guardar fecha del último backup
+        _set_config('ultimo_backup', datetime.now().isoformat(), 'string', 'Último backup realizado')
+        
+        # TODO: Implementar backup a NEON (requiere configuración de conexión)
+        # Por ahora solo backup local
+        
+        return jsonify({
+            'mensaje': 'Backup realizado correctamente',
+            'archivo': backup_file,
+            'fecha': datetime.now().isoformat()
+        }), 200
+        
+    except Exception as e:
+        return jsonify({'error': f'Error al realizar backup: {str(e)}'}), 500
+
+@configuracion_bp.route('/numerador-factura/siguiente', methods=['GET'])
+@token_required
+def get_siguiente_numero_factura(current_user):
+    """GET /api/configuracion/numerador-factura/siguiente - Obtiene el siguiente número de factura"""
+    numero_actual = _get_config('numero_factura_actual', '001-001-0000001')
+    formato = _get_config('formato_numeracion', '001-001-0000000')
+    reiniciar_anual = _get_config('reiniciar_anual', 'false').lower() == 'true'
+    
+    # Extraer el número secuencial (última parte)
+    partes = numero_actual.split('-')
+    if len(partes) >= 3:
+        try:
+            numero_secuencial = int(partes[-1])
+            
+            # Verificar si hay que reiniciar (cambio de año)
+            if reiniciar_anual:
+                ultimo_uso = _get_config('ultimo_uso_factura', '')
+                año_actual = datetime.now().year
+                if ultimo_uso and ultimo_uso != str(año_actual):
+                    # Reiniciar a 1
+                    numero_secuencial = 1
+                else:
+                    numero_secuencial += 1
+            else:
+                numero_secuencial += 1
+            
+            # Formatear con ceros a la izquierda
+            partes[-1] = str(numero_secuencial).zfill(7)
+            siguiente_numero = '-'.join(partes)
+            
+            return jsonify({
+                'numero_actual': numero_actual,
+                'siguiente_numero': siguiente_numero,
+                'formato': formato
+            }), 200
+        except:
+            pass
+    
+    return jsonify({'error': 'Error al generar siguiente número'}), 500
+
+@configuracion_bp.route('/numerador-factura/actualizar', methods=['POST'])
+@admin_required
+def actualizar_numerador_factura(current_user):
+    """POST /api/configuracion/numerador-factura/actualizar - Actualiza el numerador después de usar una factura"""
+    data = request.get_json()
+    numero_usado = data.get('numero_factura')
+    
+    if numero_usado:
+        _set_config('numero_factura_actual', numero_usado, 'string', 'Número de factura actual')
+        _set_config('ultimo_uso_factura', str(datetime.now().year), 'string', 'Año del último uso')
+        
+        return jsonify({'mensaje': 'Numerador actualizado'}), 200
+    
+    return jsonify({'error': 'Número de factura requerido'}), 400
+

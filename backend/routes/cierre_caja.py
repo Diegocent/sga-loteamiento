@@ -73,6 +73,23 @@ def get_planilla(current_user, numero_planilla):
         'cobranzas': [c.to_dict() for c in cobranzas]
     }), 200
 
+@cierre_caja_bp.route('/pendientes', methods=['GET'])
+@admin_required
+def get_pendientes(current_user):
+    """GET /api/cierre-caja/pendientes - Cobranzas sin asignar a un cierre"""
+    cobranzas = Cobranza.query.filter(Cobranza.cierre_caja_id == None).order_by(Cobranza.fecha_cobro.asc()).all()
+    total_cobrado = sum(c.total_cobrado or 0 for c in cobranzas)
+    total_iva = sum(c.iva_cobrado or 0 for c in cobranzas)
+    total_interes = sum(c.interes_cobrado or 0 for c in cobranzas)
+
+    return jsonify({
+        'cantidad': len(cobranzas),
+        'total_cobrado': total_cobrado,
+        'total_iva': total_iva,
+        'total_interes': total_interes,
+        'cobranzas': [c.to_dict() for c in cobranzas]
+    }), 200
+
 @cierre_caja_bp.route('', methods=['GET'])
 @admin_required
 def get_cierres(current_user):

@@ -28,31 +28,27 @@ export function BusquedaRapida({ onBusquedaExitosa }: BusquedaRapidaProps) {
   useEffect(() => {
     async function obtenerLotes() {
       const lotesTemp = await apiService.getLotes();
-      console.log("los lotes son",lotesTemp);
       setLotesList(lotesTemp);
     }
     obtenerLotes()
   }, [])
   
-  useEffect(()=>{
-    console.log("actualizados los lotes",lotesList);
-  },[lotesList])
-  
 
-  // const handleKeyDown = async (e: React.KeyboardEvent, field: string) => {
-  //   if (e.key === "Enter") {
-  //     if (field === "lote" && fraccion && manzana && lote) {
-  //       await buscarCuotas()
-  //     }
-  //   }
-  // }
+  const handleKeyDown = async (e: React.KeyboardEvent<HTMLInputElement>, field: string) => {
+    if (e.key === "Enter" && field === "lote" && fraccion && manzana && lote) {
+      await buscarCuotas()
+    }
+  }
 
   useEffect(()=>{
     if(fraccion){
-      const loteFraccionTemp= lotesList.filter(lote => lote.fraccion_id === fraccion);
+      const loteFraccionTemp= lotesList.filter(lote => String(lote.fraccion_id) === fraccion);
       setLoteFraccionList(loteFraccionTemp)
+    } else {
+      setLoteFraccionList([])
+      setLote("")
     }
-  },[fraccion])
+  },[fraccion, lotesList])
 
   const buscarCuotas = async () => {
     try {
@@ -71,10 +67,13 @@ export function BusquedaRapida({ onBusquedaExitosa }: BusquedaRapidaProps) {
 
       // Obtener datos del lote y venta
       const loteData = await apiService.getLoteByUbicacion(fraccionId, manzanaNum, loteNum)
-      console.log(loteData)
 
       // Obtener la venta asociada al primer cuota (todas pertenecen a la misma venta)
-      const ventaId = cuotasData.pop().venta_id
+      const ventaId = cuotasData[0]?.venta_id
+      if (!ventaId) {
+        alert("No se pudo determinar la venta asociada")
+        return
+      }
       const ventaData = await apiService.getVenta(ventaId)
 
       // Obtener datos del cliente
@@ -82,7 +81,6 @@ export function BusquedaRapida({ onBusquedaExitosa }: BusquedaRapidaProps) {
 
       onBusquedaExitosa(cuotasData, clienteData, ventaData)
     } catch (error: any) {
-      console.error("Error cargando cuotas:", error)
       alert(`Error al cargar las cuotas: ${error.message || "Verifique los datos ingresados"}`)
     } finally {
       setLoading(false)
@@ -104,11 +102,19 @@ export function BusquedaRapida({ onBusquedaExitosa }: BusquedaRapidaProps) {
               </SelectTrigger>
               <SelectContent>
               {lotesList && (
-                lotesList.map(lote => (
-                  <SelectItem value={lote.fraccion_id}>{lote.fraccion_nombre}</SelectItem>
-                ))
-
-              ) }
+                lotesList
+                  .reduce((acc: any[], lote) => {
+                    if (!acc.find((item) => item.id === lote.fraccion_id)) {
+                      acc.push({ id: lote.fraccion_id, nombre: lote.fraccion_nombre })
+                    }
+                    return acc
+                  }, [])
+                  .map((fr) => (
+                    <SelectItem key={fr.id} value={String(fr.id)}>
+                      {fr.nombre}
+                    </SelectItem>
+                  ))
+              )}
               </SelectContent>
             </Select>
           </div>
@@ -133,10 +139,11 @@ export function BusquedaRapida({ onBusquedaExitosa }: BusquedaRapidaProps) {
               <SelectContent>
               {loteFraccionList && (
                 loteFraccionList.map(lote => (
-                  <SelectItem value={lote.id}>{lote.lote}</SelectItem>
+                  <SelectItem key={lote.id} value={String(lote.id)}>
+                    {lote.lote}
+                  </SelectItem>
                 ))
-
-              ) }
+              )}
               </SelectContent>
             </Select>
           </div>

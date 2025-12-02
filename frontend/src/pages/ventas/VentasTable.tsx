@@ -7,11 +7,12 @@ import { DataGrid, type GridColDef } from "@mui/x-data-grid"
 import { esGridLocale } from "@/lib/gridLocale"
 import { apiService } from "@/services/api"
 import { formatCurrency } from "@/lib/utils"
-import { Plus, Eye } from "lucide-react"
+import { Plus, Eye, Edit } from "lucide-react"
 
 interface VentasTableProps {
   onNewVenta: () => void
   onViewVenta: (venta: any) => void
+  onEditVenta?: (venta: any) => void
 }
 
 const ventasColumns: GridColDef[] = [
@@ -66,18 +67,23 @@ const ventasColumns: GridColDef[] = [
   {
     field: "actions",
     headerName: "Acciones",
-    width: 100,
+    width: 120,
     renderCell: (params: any) => (
       <div className="flex gap-2">
         <Button size="sm" variant="ghost" onClick={() => params.row.onView?.(params.row)} title="Ver detalles">
           <Eye className="h-4 w-4" />
         </Button>
+        {params.row.onEdit && (
+          <Button size="sm" variant="ghost" onClick={() => params.row.onEdit?.(params.row)} title="Editar">
+            <Edit className="h-4 w-4" />
+          </Button>
+        )}
       </div>
     ),
   },
 ]
 
-export function VentasTable({ onNewVenta, onViewVenta }: VentasTableProps) {
+export function VentasTable({ onNewVenta, onViewVenta, onEditVenta }: VentasTableProps) {
   const [ventas, setVentas] = useState<any[]>([])
   const [loading, setLoading] = useState(false)
 
@@ -122,7 +128,7 @@ export function VentasTable({ onNewVenta, onViewVenta }: VentasTableProps) {
           if (vd && vd.id != null) vendedoresById[vd.id] = vd
         })
       } catch (e) {
-        console.warn("No se pudo cargar lista de vendedores", e)
+        // Error handling
       }
     }
 
@@ -154,6 +160,7 @@ export function VentasTable({ onNewVenta, onViewVenta }: VentasTableProps) {
         precio_neto: venta.precio_neto != null ? Number(venta.precio_neto) : 0,
         cantidad_cuotas: venta.cantidad_cuotas || 0,
         onView: onViewVenta,
+        onEdit: onEditVenta,
       }
     })
   }
@@ -164,10 +171,9 @@ export function VentasTable({ onNewVenta, onViewVenta }: VentasTableProps) {
         setLoading(true)
         const data = await apiService.getVentas()
         const ventasMapeadas = await normalizeVentas(data)
-        console.log("[v0] Ventas cargadas:", ventasMapeadas)
         setVentas(ventasMapeadas)
       } catch (error) {
-        console.error("Error cargando ventas:", error)
+        // Error handling
       } finally {
         setLoading(false)
       }

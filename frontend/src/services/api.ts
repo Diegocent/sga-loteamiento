@@ -40,7 +40,6 @@ class ApiService {
         } catch (e) {
           // ignore
         }
-        console.debug("API 401 on", url)
         // still remove any persisted tokens just in case
         try {
           localStorage.removeItem("auth_token")
@@ -77,7 +76,6 @@ class ApiService {
 
       return await response.json()
     } catch (error) {
-      console.error("API Error:", error)
       throw error
     }
   }
@@ -297,12 +295,95 @@ class ApiService {
     return this.request(`/ventas/${id}`, { method: "DELETE" })
   }
 
+  // Reportes
+  async getEstadoCuenta(clienteId: number, ventaId?: number, incluir: string = 'todas') {
+    const params = new URLSearchParams({ cliente_id: clienteId.toString(), incluir })
+    if (ventaId) params.append('venta_id', ventaId.toString())
+    return this.request(`/reportes/estado-cuenta?${params}`)
+  }
+
+  async getClientesAtrasados(fechaCorte?: string, fraccionId?: number, incluirTelefono: boolean = true, incluirDireccion: boolean = true) {
+    const params = new URLSearchParams()
+    if (fechaCorte) params.append('fecha_corte', fechaCorte)
+    if (fraccionId) params.append('fraccion_id', fraccionId.toString())
+    params.append('incluir_telefono', incluirTelefono.toString())
+    params.append('incluir_direccion', incluirDireccion.toString())
+    return this.request(`/reportes/clientes-atrasados?${params}`)
+  }
+
+  async getClientesReclamo(fechaCorte?: string, fraccionId?: number, incluirTelefono: boolean = true, incluirDireccion: boolean = true) {
+    return this.getClientesAtrasados(fechaCorte, fraccionId, incluirTelefono, incluirDireccion)
+  }
+
+  async getComisionVendedores() {
+    return this.request('/reportes/comision-vendedores')
+  }
+
+  async getSaldoFraccion(fraccionId?: number, fechaCorte?: string) {
+    const params = new URLSearchParams()
+    if (fraccionId) params.append('fraccion_id', fraccionId.toString())
+    if (fechaCorte) params.append('fecha_corte', fechaCorte)
+    return this.request(`/reportes/saldo-fraccion?${params}`)
+  }
+
+  async getComparativoCobranza(fechaDesde: string, fechaHasta: string) {
+    const params = new URLSearchParams({ fecha_desde: fechaDesde, fecha_hasta: fechaHasta })
+    return this.request(`/reportes/comparativo-cobranza?${params}`)
+  }
+
+  async getRegistroLotes(clienteId: number, fraccionId?: number, manzana?: string, lote?: string) {
+    const params = new URLSearchParams({ cliente_id: clienteId.toString() })
+    if (fraccionId) params.append('fraccion_id', fraccionId.toString())
+    if (manzana) params.append('manzana', manzana)
+    if (lote) params.append('lote', lote)
+    return this.request(`/reportes/registro-lotes?${params}`)
+  }
+
+  async getVentasPeriodo(fechaDesde: string, fechaHasta: string, fraccionId?: number, vendedorId?: number) {
+    const params = new URLSearchParams({ fecha_desde: fechaDesde, fecha_hasta: fechaHasta })
+    if (fraccionId) params.append('fraccion_id', fraccionId.toString())
+    if (vendedorId) params.append('vendedor_id', vendedorId.toString())
+    return this.request(`/reportes/ventas-periodo?${params}`)
+  }
+
+  async getCobranzasPeriodo(fechaDesde: string, fechaHasta: string, fraccionId?: number, estado?: string) {
+    const params = new URLSearchParams({ fecha_desde: fechaDesde, fecha_hasta: fechaHasta })
+    if (fraccionId) params.append('fraccion_id', fraccionId.toString())
+    if (estado) params.append('estado', estado)
+    return this.request(`/reportes/cobranzas-periodo?${params}`)
+  }
+
+  async getLotesDisponibles(fraccionId?: number, estado?: string) {
+    const params = new URLSearchParams()
+    if (fraccionId) params.append('fraccion_id', fraccionId.toString())
+    if (estado) params.append('estado', estado)
+    return this.request(`/reportes/lotes-disponibles?${params}`)
+  }
+
+  async getConsultaTransferencias(clienteId?: number, fraccionId?: number, fechaDesde?: string, fechaHasta?: string) {
+    const params = new URLSearchParams()
+    if (clienteId) params.append('cliente_id', clienteId.toString())
+    if (fraccionId) params.append('fraccion_id', fraccionId.toString())
+    if (fechaDesde) params.append('fecha_desde', fechaDesde)
+    if (fechaHasta) params.append('fecha_hasta', fechaHasta)
+    return this.request(`/reportes/consulta-transferencias?${params}`)
+  }
+
+  // Dashboard
+  async getDashboardEstadisticas() {
+    return this.request('/dashboard/estadisticas')
+  }
+
   async getLoteByUbicacion(fraccionId: number, manzana: number, lote: number) {
     return this.request(`/ventas/lote/${fraccionId}/${manzana}/${lote}`)
   }
 
   async getHistorialLote(loteId: number) {
     return this.request(`/ventas/lote/${loteId}/historial`)
+  }
+
+  async getHistorialVenta(ventaId: number) {
+    return this.request(`/ventas/${ventaId}/historial`)
   }
 
   // COBRANZAS
@@ -325,8 +406,15 @@ class ApiService {
     return this.request(`/cobranzas/cliente/${clienteId}/cuotas`)
   }
 
-  async registrarCobranzasMultiples(payload: { cuotas_ids: number[] }) {
+  async registrarCobranzasMultiples(payload: any) {
     return this.request("/cobranzas/registrar-multiple", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    })
+  }
+
+  async registrarPagoAdelantado(payload: any) {
+    return this.request("/cobranzas/pago-adelantado", {
       method: "POST",
       body: JSON.stringify(payload),
     })
@@ -350,6 +438,39 @@ class ApiService {
 
   async getPlanilla(numeroPlanilla: number) {
     return this.request(`/cierre-caja/planilla/${numeroPlanilla}`)
+  }
+
+  async getCobranzasPendientesCierre() {
+    return this.request("/cierre-caja/pendientes")
+  }
+
+  // CONFIGURACIÓN
+  async getConfiguracionSistema() {
+    return this.request("/configuracion/sistema")
+  }
+
+  async updateConfiguracionSistema(payload: any) {
+    return this.request("/configuracion/sistema", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    })
+  }
+
+  async ejecutarBackup() {
+    return this.request("/configuracion/backup", {
+      method: "POST",
+    })
+  }
+
+  async getSiguienteNumeroFactura() {
+    return this.request("/configuracion/numerador-factura/siguiente")
+  }
+
+  async actualizarNumeradorFactura(numeroFactura: string) {
+    return this.request("/configuracion/numerador-factura/actualizar", {
+      method: "POST",
+      body: JSON.stringify({ numero_factura: numeroFactura }),
+    })
   }
 }
 

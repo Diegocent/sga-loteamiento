@@ -41,7 +41,6 @@ export const useAuthStore = create<AuthState>()(
           }
           return false;
         } catch (err) {
-          console.error("Login error:", err);
           return false;
         }
       },

@@ -33,7 +33,6 @@ class Usuario(db.Model):
             'nivel_acceso': self.nivel_acceso,
             'activo': self.activo,
             'iniciales': self.iniciales,
-            # some consumers expect a 'codigo' field for display; include if present
             'codigo': getattr(self, 'codigo', None)
         }
 
@@ -128,9 +127,6 @@ class Lote(db.Model):
         return 0
     
     def to_dict(self):
-        # Include related manzana and fraccion identifiers/numbers so the frontend
-        # grid can display 'fraccion', 'manzana' and 'lote' fields without extra
-        # client-side mapping.
         manzana_num = None
         fraccion_num = None
         fraccion_nombre = None
@@ -143,12 +139,10 @@ class Lote(db.Model):
                     fraccion_nombre = self.manzana.fraccion.nombre
                     fraccion_id = self.manzana.fraccion.id
             except Exception:
-                # defensive: ignore attribute errors
                 pass
 
         return {
             'id': self.id,
-            # Keep original numeric lote as 'numero' but also expose 'lote' for UI
             'numero': self.numero,
             'lote': self.numero,
             'cuenta_catastral': self.cuenta_catastral,
@@ -165,7 +159,6 @@ class Lote(db.Model):
             'lindero_este': self.lindero_este,
             'lindero_oeste': self.lindero_oeste,
             'notas': self.notas,
-            # friendly fields for frontend
             'manzana': manzana_num,
             'fraccion': fraccion_num,
             'fraccion_nombre': fraccion_nombre,
@@ -309,17 +302,19 @@ class Venta(db.Model):
     porcentaje_interes = db.Column(db.Float, default=0)
     iva_interes = db.Column(db.Boolean, default=False)
     cantidad_cuotas = db.Column(db.Integer, default=1)
-    fecha_inicio = db.Column(db.Date)  # Fecha de inicio de vigencia del plan de pagos
-    dia_vencimiento = db.Column(db.Integer, default=1)  # Día del mes para vencimiento de cuotas
+    fecha_inicio = db.Column(db.Date)
+    dia_vencimiento = db.Column(db.Integer, default=1)
     usuario_registra_id = db.Column(db.Integer, db.ForeignKey('usuarios.id'))
     numero_ventas_lote = db.Column(db.Integer, default=1)
     estado = db.Column(db.String(50), default='Reserva')
     fecha_creacion = db.Column(db.DateTime, default=datetime.utcnow)
+    numero_factura = db.Column(db.String(100))
     
     lote = db.relationship('Lote')
     plan_comision = db.relationship('TipoComision')
     usuario_registra = db.relationship('Usuario')
     cuotas = db.relationship('Cuota', backref='venta', lazy=True, cascade='all, delete-orphan')
+    historial_cambios = db.relationship('HistorialVenta', backref='venta', lazy=True, cascade='all, delete-orphan')
     
     def to_dict(self):
         return {
@@ -347,6 +342,40 @@ class Venta(db.Model):
             'dia_vencimiento': self.dia_vencimiento,
             'numero_ventas_lote': self.numero_ventas_lote,
             'estado': self.estado,
+            'numero_factura': self.numero_factura,
+        }
+
+# MÓDULO DE HISTORIAL DE VENTAS
+
+class HistorialVenta(db.Model):
+    __tablename__ = 'historial_ventas'
+    
+    id = db.Column(db.Integer, primary_key=True)
+    venta_id = db.Column(db.Integer, db.ForeignKey('ventas.id'), nullable=False)
+    cliente_id_anterior = db.Column(db.Integer, db.ForeignKey('clientes.id'))
+    cliente_id_nuevo = db.Column(db.Integer, db.ForeignKey('clientes.id'), nullable=False)
+    fecha_cambio = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    usuario_cambio_id = db.Column(db.Integer, db.ForeignKey('usuarios.id'))
+    motivo = db.Column(db.String(255))
+    observaciones = db.Column(db.Text)
+    
+    cliente_anterior = db.relationship('Cliente', foreign_keys=[cliente_id_anterior])
+    cliente_nuevo = db.relationship('Cliente', foreign_keys=[cliente_id_nuevo])
+    usuario_cambio = db.relationship('Usuario')
+    
+    def to_dict(self):
+        return {
+            'id': self.id,
+            'venta_id': self.venta_id,
+            'cliente_id_anterior': self.cliente_id_anterior,
+            'cliente_id_nuevo': self.cliente_id_nuevo,
+            'fecha_cambio': self.fecha_cambio.isoformat() if self.fecha_cambio else None,
+            'usuario_cambio_id': self.usuario_cambio_id,
+            'motivo': self.motivo,
+            'observaciones': self.observaciones,
+            'cliente_anterior': self.cliente_anterior.to_dict() if self.cliente_anterior else None,
+            'cliente_nuevo': self.cliente_nuevo.to_dict() if self.cliente_nuevo else None,
+            'usuario_cambio_nombre': self.usuario_cambio.nombre if self.usuario_cambio else None
         }
 
 # MÓDULO DE TESORERÍA
@@ -411,6 +440,7 @@ class Cobranza(db.Model):
             'numero_recibo': self.numero_recibo,
             'cuota_id': self.cuota_id,
             'fecha_cobro': self.fecha_cobro.isoformat(),
+            'concepto': self.concepto,
             'importe_cuota': self.importe_cuota,
             'iva_cobrado': self.iva_cobrado,
             'interes_cobrado': self.interes_cobrado,
@@ -419,7 +449,11 @@ class Cobranza(db.Model):
             'descuento_interes': self.descuento_interes,
             'subtotal': self.subtotal,
             'total_cobrado': self.total_cobrado,
-            'nuevo_saldo': self.nuevo_saldo
+            'nuevo_saldo': self.nuevo_saldo,
+            'cierre_caja_id': self.cierre_caja_id,
+            'cobrador_id': self.cobrador_id,
+            'cobrador_nombre': self.cobrador.nombre if self.cobrador else None,
+            'fecha_creacion': self.fecha_creacion.isoformat() if self.fecha_creacion else None
         }
 
 # MÓDULO DE CIERRE DE CAJA
@@ -452,4 +486,39 @@ class CierreCaja(db.Model):
             'total_intereses': self.total_intereses,
             'cantidad_recibos': self.cantidad_recibos,
             'observaciones': self.observaciones
+        }
+
+# MÓDULO DE CONFIGURACIÓN DEL SISTEMA
+
+class ConfiguracionSistema(db.Model):
+    __tablename__ = 'configuracion_sistema'
+    
+    id = db.Column(db.Integer, primary_key=True)
+    clave = db.Column(db.String(100), unique=True, nullable=False)
+    valor = db.Column(db.Text)
+    tipo = db.Column(db.String(50), default='string')  # string, number, boolean, json
+    descripcion = db.Column(db.String(255))
+    fecha_actualizacion = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    
+    def to_dict(self):
+        valor_convertido = self.valor
+        if self.tipo == 'number':
+            try:
+                valor_convertido = float(self.valor) if '.' in self.valor else int(self.valor)
+            except:
+                valor_convertido = 0
+        elif self.tipo == 'boolean':
+            valor_convertido = self.valor.lower() == 'true'
+        elif self.tipo == 'json':
+            try:
+                import json
+                valor_convertido = json.loads(self.valor)
+            except:
+                valor_convertido = {}
+        
+        return {
+            'clave': self.clave,
+            'valor': valor_convertido,
+            'tipo': self.tipo,
+            'descripcion': self.descripcion
         }

@@ -1,7 +1,7 @@
 from flask import Blueprint, request, jsonify
 from sqlalchemy.exc import IntegrityError
 from datetime import datetime, date
-from models import db, Fraccion, Manzana, Lote, Cliente, Vendedor, TipoComision, Usuario, Pais
+from models import db, Fraccion, Manzana, Lote, Cliente, Vendedor, TipoComision, Usuario, Pais, Venta
 from auth import token_required, admin_required, supervisor_required
 
 catalogos_bp = Blueprint('catalogos', __name__, url_prefix='/api/catalogos')
@@ -275,6 +275,18 @@ def update_lote(current_user, id):
 
     # If only fraccion_id provided (no manzana change), we don't change manzana_id automatically
     # (changing fraccion without specifying manzana could leave lote in inconsistent state).
+
+    nuevo_estado = data.get('estado')
+    if nuevo_estado:
+        estado_lower = str(nuevo_estado).lower()
+        if estado_lower != 'vendido':
+            ventas_activas = Venta.query.filter(
+                Venta.lote_id == lote.id,
+                Venta.estado.in_(['Vendido', 'Activo'])
+            ).all()
+            for venta in ventas_activas:
+                venta.estado = 'Inactiva'
+                db.session.add(venta)
 
     try:
         db.session.commit()

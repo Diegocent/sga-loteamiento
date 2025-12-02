@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Card,
   CardContent,
@@ -30,50 +30,293 @@ import {
   generarConsultaTransferencias,
   generarReporteSaldoPorFraccion,
   generarComparativoCobranza,
+  generarVentasPeriodo,
+  generarCobranzasPeriodo,
+  generarLotesDisponibles,
 } from "@/lib/pdfGenerator";
-import {
-  mockEstadoCuentaData,
-  mockClientesAtrasadosData,
-  mockLiquidacionComisionData,
-  mockRegistroLotesData,
-  mockListadoReclamoData,
-  mockConsultaTransferenciasData,
-  mockReporteSaldoPorFraccionData,
-  mockComparativoCobranzaData,
-} from "@/lib/mockData";
+import { apiService } from "@/services/api"
 
 export function Reportes() {
   const [tipoReporte, setTipoReporte] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [previewData, setPreviewData] = useState<any>(null);
+  const [showPreview, setShowPreview] = useState(false);
+  
+  // Estado del formulario general (filtros comunes)
+  const [filtrosGenerales, setFiltrosGenerales] = useState({
+    fechaDesde: "",
+    fechaHasta: "",
+    fraccion: "",
+    vendedor: "",
+    estadoCuotas: "todos"
+  });
+  
+  // Estado del formulario específico (filtros por tipo de reporte)
+  const [filtrosEspecificos, setFiltrosEspecificos] = useState<any>({
+    clienteEstado: "",
+    incluirEstado: "todas",
+    vencidosHasta: "",
+    fraccionReclamo: "",
+    incluirTelefono: true,
+    incluirDireccion: true,
+    agruparPor: "vendedor"
+  });
+  
+  // Opciones de reporte
+  const [incluirTotales, setIncluirTotales] = useState(true);
+  const [exportarFormato, setExportarFormato] = useState(true);
+  
+  const [lotesList, setLotesList] = useState<Array<any>>([]);
+  const [vendedoresList, setVendedoresList] = useState<Array<any>>([]);
+  const [clientesList, setClientesList] = useState<Array<any>>([]);
 
-  const generarReporte = () => {
-    switch (tipoReporte) {
-      case "estado-cuenta":
-        generarEstadoCuenta(mockEstadoCuentaData);
-        break;
-      case "consulta-transferencias":
-        generarConsultaTransferencias(mockConsultaTransferenciasData);
-        break;
-      case "saldo-fraccion":
-        generarReporteSaldoPorFraccion(mockReporteSaldoPorFraccionData);
-        break;
-      case "comparativo-cobranza":
-        generarComparativoCobranza(mockComparativoCobranzaData);
-        break;
-      case "clientes-reclamo":
-        generarListadoReclamo(mockListadoReclamoData);
-        break;
-      case "comision-vendedores":
-        generarLiquidacionComision(mockLiquidacionComisionData);
-        break;
-      case "clientes-atrasados":
-        generarClientesAtrasados(mockClientesAtrasadosData);
-        break;
-      case "registro-lotes":
-        generarRegistroLotes(mockRegistroLotesData);
-        break;
-      default:
-        alert("Seleccione un tipo de reporte");
+  useEffect(() => {
+    async function cargarDatos() {
+      try {
+        const lotesTemp = await apiService.getLotes();
+        setLotesList(lotesTemp);
+        const vendedoresTemp = await apiService.getVendedores();
+        setVendedoresList(vendedoresTemp);
+        const clientesTemp = await apiService.getClientes();
+        setClientesList(clientesTemp);
+      } catch (error) {
+        // Silenciar errores
+      }
     }
+    cargarDatos()
+  }, [])
+
+  const cargarDatosReporte = async () => {
+    if (!tipoReporte) {
+      alert("Seleccione un tipo de reporte");
+      return null;
+    }
+
+    setLoading(true);
+    try {
+      let data: any = null;
+      
+      switch (tipoReporte) {
+        case "estado-cuenta":
+          if (!filtrosEspecificos.clienteEstado) {
+            alert("Debe seleccionar un cliente");
+            return null;
+          }
+          const clienteId = clientesList.find(c => 
+            `${c.nombre} ${c.apellido}` === filtrosEspecificos.clienteEstado
+          )?.id;
+          if (!clienteId) {
+            alert("Cliente no encontrado");
+            return null;
+          }
+          data = await apiService.getEstadoCuenta(clienteId, undefined, filtrosEspecificos.incluirEstado);
+          // Transformar datos al formato esperado
+          data = {
+            cliente: data.cliente,
+            numeroVenta: data.numeroVenta,
+            cuenta: data.cuenta,
+            manzana: data.manzana,
+            lote: data.lote,
+            cuotas: data.cuotas.map((c: any) => ({
+              numero: c.numero,
+              mes: c.mes,
+              importe: c.importe,
+              interes: c.interes,
+              descuento: c.descuento || 0,
+              total: c.total,
+              fechaPago: c.fechaPago,
+              saldo: c.saldo
+            }))
+          };
+          break;
+        case "clientes-atrasados":
+          data = await apiService.getClientesAtrasados(
+            filtrosEspecificos.vencidosHasta || undefined,
+            filtrosGenerales.fraccion ? parseInt(filtrosGenerales.fraccion) : undefined,
+            filtrosEspecificos.incluirTelefono,
+            filtrosEspecificos.incluirDireccion
+          );
+          break;
+        case "clientes-reclamo":
+          data = await apiService.getClientesReclamo(
+            filtrosEspecificos.vencidosHasta || undefined,
+            filtrosEspecificos.fraccionReclamo ? parseInt(filtrosEspecificos.fraccionReclamo) : undefined,
+            filtrosEspecificos.incluirTelefono,
+            filtrosEspecificos.incluirDireccion
+          );
+          break;
+        case "comision-vendedores":
+          data = await apiService.getComisionVendedores();
+          // El backend ya retorna el formato correcto
+          break;
+        case "saldo-fraccion":
+          data = await apiService.getSaldoFraccion(
+            filtrosGenerales.fraccion ? parseInt(filtrosGenerales.fraccion) : undefined,
+            filtrosGenerales.fechaDesde || undefined
+          );
+          break;
+        case "comparativo-cobranza":
+          if (!filtrosGenerales.fechaDesde || !filtrosGenerales.fechaHasta) {
+            alert("Debe seleccionar fechas desde y hasta");
+            return null;
+          }
+          data = await apiService.getComparativoCobranza(filtrosGenerales.fechaDesde, filtrosGenerales.fechaHasta);
+          break;
+        case "registro-lotes":
+          if (!filtrosEspecificos.clienteEstado) {
+            alert("Debe seleccionar un cliente");
+            return null;
+          }
+          const clienteIdReg = clientesList.find(c => 
+            `${c.nombre} ${c.apellido}` === filtrosEspecificos.clienteEstado
+          )?.id;
+          if (!clienteIdReg) {
+            alert("Cliente no encontrado");
+            return null;
+          }
+          data = await apiService.getRegistroLotes(
+            clienteIdReg,
+            filtrosGenerales.fraccion ? parseInt(filtrosGenerales.fraccion) : undefined
+          );
+          break;
+        case "ventas-periodo":
+          if (!filtrosGenerales.fechaDesde || !filtrosGenerales.fechaHasta) {
+            alert("Debe seleccionar fechas desde y hasta");
+            return null;
+          }
+          data = await apiService.getVentasPeriodo(
+            filtrosGenerales.fechaDesde,
+            filtrosGenerales.fechaHasta,
+            filtrosGenerales.fraccion ? parseInt(filtrosGenerales.fraccion) : undefined,
+            filtrosGenerales.vendedor ? parseInt(filtrosGenerales.vendedor) : undefined
+          );
+          break;
+        case "cobranzas-periodo":
+          if (!filtrosGenerales.fechaDesde || !filtrosGenerales.fechaHasta) {
+            alert("Debe seleccionar fechas desde y hasta");
+            return null;
+          }
+          data = await apiService.getCobranzasPeriodo(
+            filtrosGenerales.fechaDesde,
+            filtrosGenerales.fechaHasta,
+            filtrosGenerales.fraccion ? parseInt(filtrosGenerales.fraccion) : undefined,
+            filtrosGenerales.estadoCuotas !== "todos" ? filtrosGenerales.estadoCuotas : undefined
+          );
+          break;
+        case "lotes-disponibles":
+          data = await apiService.getLotesDisponibles(
+            filtrosGenerales.fraccion ? parseInt(filtrosGenerales.fraccion) : undefined
+          );
+          break;
+        case "consulta-transferencias":
+          const clienteIdTrans = filtrosEspecificos.clienteEstado ? clientesList.find(c => 
+            `${c.nombre} ${c.apellido}` === filtrosEspecificos.clienteEstado
+          )?.id : undefined;
+          data = await apiService.getConsultaTransferencias(
+            clienteIdTrans,
+            filtrosGenerales.fraccion ? parseInt(filtrosGenerales.fraccion) : undefined,
+            filtrosGenerales.fechaDesde || undefined,
+            filtrosGenerales.fechaHasta || undefined
+          );
+          break;
+        default:
+          alert("Tipo de reporte no implementado");
+          return null;
+      }
+      
+      return data;
+    } catch (error) {
+      alert("Error al cargar datos del reporte");
+      return null;
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const generarReporte = async () => {
+    // Generar reporte abre previsualización
+    const data = await cargarDatosReporte();
+    if (!data) return;
+    
+    setPreviewData(data);
+    setShowPreview(true);
+  };
+
+  const generarReporteConDatos = async (data: any, imprimir: boolean = false) => {
+    try {
+      switch (tipoReporte) {
+        case "estado-cuenta":
+          await generarEstadoCuenta(data);
+          break;
+        case "consulta-transferencias":
+          await generarConsultaTransferencias(data);
+          break;
+        case "ventas-periodo":
+          await generarVentasPeriodo(data);
+          break;
+        case "cobranzas-periodo":
+          await generarCobranzasPeriodo(data);
+          break;
+        case "lotes-disponibles":
+          await generarLotesDisponibles(data);
+          break;
+        case "saldo-fraccion":
+          await generarReporteSaldoPorFraccion(data);
+          break;
+        case "comparativo-cobranza":
+          await generarComparativoCobranza(data);
+          break;
+        case "clientes-reclamo":
+          await generarListadoReclamo(data);
+          break;
+        case "comision-vendedores":
+          await generarLiquidacionComision(data);
+          break;
+        case "clientes-atrasados":
+          await generarClientesAtrasados(data);
+          break;
+        case "registro-lotes":
+          await generarRegistroLotes(data);
+          break;
+        case "ventas-periodo":
+          await generarVentasPeriodo(data);
+          break;
+        case "cobranzas-periodo":
+          await generarCobranzasPeriodo(data);
+          break;
+        case "lotes-disponibles":
+          await generarLotesDisponibles(data);
+          break;
+        case "consulta-transferencias":
+          await generarConsultaTransferencias(data);
+          break;
+        default:
+          alert("Seleccione un tipo de reporte");
+      }
+    } catch (error) {
+      alert("Error al generar el reporte");
+    }
+  };
+
+  const handleImprimir = async () => {
+    // Imprimir envía directo a la impresora
+    const data = await cargarDatosReporte();
+    if (!data) return;
+    
+    // Generar PDF en memoria
+    await generarReporteConDatos(data, true);
+    
+    // Abrir diálogo de impresión
+    setTimeout(() => {
+      window.print();
+    }, 1000);
+  };
+
+  const handleExportarPDF = async () => {
+    // Exportar PDF descarga directamente
+    const data = await cargarDatosReporte();
+    if (!data) return;
+    await generarReporteConDatos(data, false);
   };
 
   return (
@@ -137,53 +380,61 @@ export function Reportes() {
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-2">
               <Label htmlFor="fechaDesde">Fecha Desde</Label>
-              <Input id="fechaDesde" type="date" />
+              <Input 
+                id="fechaDesde" 
+                type="date" 
+                value={filtrosGenerales.fechaDesde}
+                onChange={(e) => setFiltrosGenerales({...filtrosGenerales, fechaDesde: e.target.value})}
+              />
             </div>
             <div className="space-y-2">
               <Label htmlFor="fechaHasta">Fecha Hasta</Label>
-              <Input id="fechaHasta" type="date" />
+              <Input 
+                id="fechaHasta" 
+                type="date" 
+                value={filtrosGenerales.fechaHasta}
+                onChange={(e) => setFiltrosGenerales({...filtrosGenerales, fechaHasta: e.target.value})}
+              />
             </div>
           </div>
-
+<div className="grid grid-cols-2 gap-4">
           <div className="space-y-2">
-            <Label>Fracciones</Label>
-            <div className="grid grid-cols-3 gap-2">
-              <div className="flex items-center space-x-2">
-                <Checkbox id="fraccion1" />
-                <Label htmlFor="fraccion1">Fracción 1</Label>
-              </div>
-              <div className="flex items-center space-x-2">
-                <Checkbox id="fraccion2" />
-                <Label htmlFor="fraccion2">Fracción 2</Label>
-              </div>
-              <div className="flex items-center space-x-2">
-                <Checkbox id="fraccion3" />
-                <Label htmlFor="fraccion3">Fracción 3</Label>
-              </div>
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="vendedores">Vendedores</Label>
-            <div className="flex items-center gap-2">
-              <Checkbox id="todosVendedores" />
-              <Label htmlFor="todosVendedores">Todos</Label>
-            </div>
-            <Select>
-              <SelectTrigger id="vendedores">
-                <SelectValue placeholder="Seleccionar vendedores" />
+            <Label htmlFor="fraccion">Fracción</Label>
+            <Select value={filtrosGenerales.fraccion} onValueChange={(val) => setFiltrosGenerales({...filtrosGenerales, fraccion: val})}>
+              <SelectTrigger id="fraccion">
+                <SelectValue placeholder="Seleccione una Fracción" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="1">Juan Pérez</SelectItem>
-                <SelectItem value="2">María González</SelectItem>
-                <SelectItem value="3">Carlos Rodríguez</SelectItem>
+              {lotesList && (
+                lotesList.map(lote => (
+                  <SelectItem key={lote.fraccion_id} value={lote.fraccion_id.toString()}>{lote.fraccion_nombre}</SelectItem>
+                ))
+
+              ) }
               </SelectContent>
             </Select>
           </div>
 
           <div className="space-y-2">
-            <Label htmlFor="estado">Estado</Label>
-            <Select>
+            <Label htmlFor="vendedores">Vendedores</Label>
+            <Select value={filtrosGenerales.vendedor} onValueChange={(val) => setFiltrosGenerales({...filtrosGenerales, vendedor: val})}>
+              <SelectTrigger id="vendedores">
+                <SelectValue placeholder="Seleccionar vendedores" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="0">Todos los vendedores</SelectItem>
+                {vendedoresList && (
+                  vendedoresList.map(vendedor => (
+                  <SelectItem key={vendedor.id} value={vendedor.id.toString()}>{vendedor.nombre}</SelectItem>
+                ))
+                )}
+              </SelectContent>
+            </Select>
+          </div>
+</div>
+          <div className="space-y-2">
+            <Label htmlFor="estado">Estados de cuotas</Label>
+            <Select value={filtrosGenerales.estadoCuotas} onValueChange={(val) => setFiltrosGenerales({...filtrosGenerales, estadoCuotas: val})}>
               <SelectTrigger id="estado">
                 <SelectValue placeholder="Filtrar por estado" />
               </SelectTrigger>
@@ -209,21 +460,23 @@ export function Reportes() {
           <CardContent className="space-y-4">
             <div className="space-y-2">
               <Label htmlFor="clienteEstado">Cliente *</Label>
-              <Input
-                id="clienteEstado"
-                placeholder="Buscar cliente..."
-                list="clientes"
-              />
-              <datalist id="clientes">
-                <option value="Juan Pérez" />
-                <option value="María González" />
-                <option value="Carlos Rodríguez" />
-              </datalist>
+              <Select value={filtrosEspecificos.clienteEstado} onValueChange={(val) => setFiltrosEspecificos({...filtrosEspecificos, clienteEstado: val})}>
+                <SelectTrigger id="clienteEstado">
+                  <SelectValue placeholder="Seleccionar cliente" />
+                </SelectTrigger>
+                <SelectContent>
+                  {clientesList.map((cliente) => (
+                    <SelectItem key={cliente.id} value={`${cliente.nombre} ${cliente.apellido}`}>
+                      {cliente.nombre} {cliente.apellido}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
 
             <div className="space-y-2">
               <Label>Incluir</Label>
-              <RadioGroup defaultValue="todas">
+              <RadioGroup value={filtrosEspecificos.incluirEstado} onValueChange={(val) => setFiltrosEspecificos({...filtrosEspecificos, incluirEstado: val})}>
                 <div className="flex items-center space-x-2">
                   <RadioGroupItem value="todas" id="todas" />
                   <Label htmlFor="todas">Todas</Label>
@@ -253,20 +506,27 @@ export function Reportes() {
           <CardContent className="space-y-4">
             <div className="space-y-2">
               <Label htmlFor="vencidosHasta">Vencidos hasta</Label>
-              <Input id="vencidosHasta" type="date" />
+              <Input 
+                id="vencidosHasta" 
+                type="date" 
+                value={filtrosEspecificos.vencidosHasta}
+                onChange={(e) => setFiltrosEspecificos({...filtrosEspecificos, vencidosHasta: e.target.value})}
+              />
             </div>
 
             <div className="space-y-2">
               <Label htmlFor="fraccionReclamo">Fracción</Label>
-              <Select>
+              <Select value={filtrosEspecificos.fraccionReclamo} onValueChange={(val) => setFiltrosEspecificos({...filtrosEspecificos, fraccionReclamo: val})}>
                 <SelectTrigger id="fraccionReclamo">
                   <SelectValue placeholder="Todas las fracciones" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="todas">Todas</SelectItem>
-                  <SelectItem value="1">Fracción 1</SelectItem>
-                  <SelectItem value="2">Fracción 2</SelectItem>
-                  <SelectItem value="3">Fracción 3</SelectItem>
+                  <SelectItem value="">Todas</SelectItem>
+                  {lotesList.map((lote) => (
+                    <SelectItem key={lote.fraccion_id} value={lote.fraccion_id.toString()}>
+                      {lote.fraccion_nombre}
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             </div>
@@ -274,11 +534,19 @@ export function Reportes() {
             <div className="space-y-3">
               <Label>Incluir en el reporte</Label>
               <div className="flex items-center space-x-2">
-                <Checkbox id="incluirTelefono" defaultChecked />
+                <Checkbox 
+                  id="incluirTelefono" 
+                  checked={filtrosEspecificos.incluirTelefono}
+                  onCheckedChange={(checked) => setFiltrosEspecificos({...filtrosEspecificos, incluirTelefono: checked === true})}
+                />
                 <Label htmlFor="incluirTelefono">Teléfono</Label>
               </div>
               <div className="flex items-center space-x-2">
-                <Checkbox id="incluirDireccion" defaultChecked />
+                <Checkbox 
+                  id="incluirDireccion" 
+                  checked={filtrosEspecificos.incluirDireccion}
+                  onCheckedChange={(checked) => setFiltrosEspecificos({...filtrosEspecificos, incluirDireccion: checked === true})}
+                />
                 <Label htmlFor="incluirDireccion">Dirección</Label>
               </div>
             </div>
@@ -297,7 +565,7 @@ export function Reportes() {
           <CardContent className="space-y-4">
             <div className="space-y-2">
               <Label>Agrupar por</Label>
-              <RadioGroup defaultValue="vendedor">
+              <RadioGroup value={filtrosEspecificos.agruparPor} onValueChange={(val) => setFiltrosEspecificos({...filtrosEspecificos, agruparPor: val})}>
                 <div className="flex items-center space-x-2">
                   <RadioGroupItem value="vendedor" id="porVendedor" />
                   <Label htmlFor="porVendedor">Vendedor</Label>
@@ -333,24 +601,26 @@ export function Reportes() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Vista Previa y Acciones</CardTitle>
+          <CardTitle>Acciones</CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="space-y-3">
             <div className="flex items-center space-x-2">
-              <Checkbox id="vistaPrevia" defaultChecked />
-              <Label htmlFor="vistaPrevia">
-                Vista previa antes de imprimir
-              </Label>
-            </div>
-            <div className="flex items-center space-x-2">
-              <Checkbox id="incluirTotales" defaultChecked />
+              <Checkbox 
+                id="incluirTotales" 
+                checked={incluirTotales}
+                onCheckedChange={(checked) => setIncluirTotales(checked === true)}
+              />
               <Label htmlFor="incluirTotales">
                 Incluir totales por sección
               </Label>
             </div>
             <div className="flex items-center space-x-2">
-              <Checkbox id="exportarFormato" defaultChecked />
+              <Checkbox 
+                id="exportarFormato" 
+                checked={exportarFormato}
+                onCheckedChange={(checked) => setExportarFormato(checked === true)}
+              />
               <Label htmlFor="exportarFormato">
                 Exportar con logos y formato
               </Label>
@@ -358,19 +628,62 @@ export function Reportes() {
           </div>
 
           <div className="flex gap-2 pt-4">
-            <Button className="flex-1" onClick={generarReporte}>
+            <Button 
+              className="flex-1" 
+              onClick={generarReporte}
+              disabled={loading}
+            >
               <FileText className="mr-2 h-4 w-4" />
-              Generar Reporte
+              {loading ? "Cargando..." : "Generar Reporte"}
             </Button>
-            <Button variant="outline" onClick={generarReporte}>
+            <Button 
+              variant="outline" 
+              onClick={handleImprimir}
+              disabled={loading || !tipoReporte}
+            >
               <Printer className="mr-2 h-4 w-4" />
               Imprimir
             </Button>
-            <Button variant="outline" onClick={generarReporte}>
+            <Button 
+              variant="outline" 
+              onClick={handleExportarPDF}
+              disabled={loading || !tipoReporte}
+            >
               <Download className="mr-2 h-4 w-4" />
               Exportar PDF
             </Button>
           </div>
+          
+          {showPreview && previewData && (
+            <Card className="mt-4">
+              <CardHeader>
+                <CardTitle>Vista Previa</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <pre className="text-xs overflow-auto max-h-96">
+                  {JSON.stringify(previewData, null, 2)}
+                </pre>
+                <div className="flex gap-2 mt-4">
+                  <Button onClick={async () => {
+                    await generarReporteConDatos(previewData, false);
+                    setShowPreview(false);
+                  }}>
+                    Generar PDF
+                  </Button>
+                  <Button variant="outline" onClick={async () => {
+                    await generarReporteConDatos(previewData, true);
+                    setTimeout(() => window.print(), 500);
+                    setShowPreview(false);
+                  }}>
+                    Imprimir
+                  </Button>
+                  <Button variant="outline" onClick={() => setShowPreview(false)}>
+                    Cerrar
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
+          )}
         </CardContent>
       </Card>
     </div>
