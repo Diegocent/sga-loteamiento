@@ -74,31 +74,29 @@ export function DatosGeneralesTab({
 
   const precioNeto = calcularPrecioNeto()
 
-  // Cargar catálogos
+  // Cargar catálogos (también en modo readOnly para que los Select muestren valores)
   useEffect(() => {
     const cargarDatos = async () => {
-      if (!readOnly) {
-        try {
-          const [fraccionesData, vendedoresData, planesData] = await Promise.all([
-            apiService.getFracciones(),
-            apiService.getVendedores(),
-            apiService.getTiposComision(),
-          ])
-          setFracciones(fraccionesData as any[])
-          setVendedores(vendedoresData as any[])
-          setPlanesComision(planesData as any[])
-        } catch (error) {
-          // Error handling
-        }
+      try {
+        const [fraccionesData, vendedoresData, planesData] = await Promise.all([
+          apiService.getFracciones(),
+          apiService.getVendedores(),
+          apiService.getTiposComision(),
+        ])
+        setFracciones(fraccionesData as any[])
+        setVendedores(vendedoresData as any[])
+        setPlanesComision(planesData as any[])
+      } catch (error) {
+        // Error handling
       }
     }
     cargarDatos()
-  }, [readOnly])
+  }, [])
 
-  // Cargar lotes cuando se selecciona fracción
+  // Cargar lotes cuando se selecciona fracción (también en modo readOnly para que el Select muestre el valor)
   useEffect(() => {
     const cargarLotes = async () => {
-      if (data.fraccion_id && !readOnly) {
+      if (data.fraccion_id) {
         try {
           const lotesData = await apiService.getLotes()
           const lotesFiltrados = (lotesData as any[]).filter(
@@ -108,10 +106,13 @@ export function DatosGeneralesTab({
         } catch (error) {
           // Error handling
         }
+      } else {
+        // Si no hay fracción seleccionada, limpiar lotes
+        setLotes([])
       }
     }
     cargarLotes()
-  }, [data.fraccion_id, readOnly])
+  }, [data.fraccion_id])
 
   // Cargar datos del lote (en modo crear o ver)
   useEffect(() => {
@@ -125,6 +126,17 @@ export function DatosGeneralesTab({
           if (!lote && readOnly) {
             try {
               lote = await apiService.getLote(Number.parseInt(data.lote_id)) as any
+              
+              // Si se cargó el lote desde la API y no hay fraccion_id establecido, establecerlo
+              // para que los lotes se carguen y el Select pueda mostrar el valor
+              if (lote && lote.fraccion_id && !data.fraccion_id) {
+                onChange({
+                  ...data,
+                  fraccion_id: lote.fraccion_id.toString(),
+                  manzana: lote.manzana || data.manzana,
+                  lote: lote.numero || lote.lote || data.lote,
+                })
+              }
             } catch (e) {
               // Error handling
             }
@@ -200,28 +212,25 @@ export function DatosGeneralesTab({
           <div className="grid grid-cols-4 gap-4">
             <div className="space-y-2">
               <Label>Fracción *</Label>
-              {readOnly ? (
-                <Input value={data.fraccion_id || ""} readOnly />
-              ) : (
-                <Select
-                  value={data.fraccion_id || ""}
-                  onValueChange={(value) => {
-                    onChange({ ...data, fraccion_id: value, lote_id: "" })
-                    setLoteData(null)
-                  }}
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="Seleccionar" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {fracciones.map((f: any) => (
-                      <SelectItem key={f.id} value={f.id.toString()}>
-                        {f.numero} - {f.nombre}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              )}
+              <Select
+                value={data.fraccion_id || ""}
+                onValueChange={(value) => {
+                  onChange({ ...data, fraccion_id: value, lote_id: "" })
+                  setLoteData(null)
+                }}
+                disabled={readOnly}
+              >
+                <SelectTrigger>
+                  <SelectValue placeholder="Seleccionar" />
+                </SelectTrigger>
+                <SelectContent>
+                  {fracciones.map((f: any) => (
+                    <SelectItem key={f.id} value={f.id.toString()}>
+                      {f.numero} - {f.nombre}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
 
             <div className="space-y-2">
@@ -231,47 +240,45 @@ export function DatosGeneralesTab({
 
             <div className="space-y-2">
               <Label>Lote *</Label>
-              {readOnly ? (
-                <Input value={data.lote || ""} readOnly />
-              ) : (
-                <Select
-                  value={data.lote_id?.toString() || ""}
-                  onValueChange={(value) => {
-                    const loteSeleccionado = lotes.find((l: any) => l.id.toString() === value)
-                    
-                    // Validar que el lote no esté vendido
-                    if (loteSeleccionado && loteSeleccionado.estado && 
-                        loteSeleccionado.estado.toLowerCase() === "vendido") {
-                      showNotification("error", "Este lote no se encuentra disponible. Ya fue vendido.", "Lote No Disponible")
-                      return
-                    }
-                    
-                    onChange({
-                      ...data,
-                      lote_id: value,
-                      manzana: loteSeleccionado?.manzana || "",
-                      lote: loteSeleccionado?.numero || "",
-                    })
-                  }}
-                  disabled={!data.fraccion_id}
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="Seleccionar" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {lotes.map((l: any) => (
-                      <SelectItem 
-                        key={l.id} 
-                        value={l.id.toString()}
-                        disabled={l.estado?.toLowerCase() === "vendido"}
-                        className={l.estado?.toLowerCase() === "vendido" ? "text-muted-foreground line-through" : ""}
-                      >
-                        Mz. {l.manzana} - Lote {l.numero} {l.estado?.toLowerCase() === "vendido" ? "(Vendido)" : ""}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              )}
+              <Select
+                value={data.lote_id?.toString() || ""}
+                onValueChange={(value) => {
+                  if (readOnly) return // No permitir cambios en modo readOnly
+                  
+                  const loteSeleccionado = lotes.find((l: any) => l.id.toString() === value)
+                  
+                  // Validar que el lote no esté vendido
+                  if (loteSeleccionado && loteSeleccionado.estado && 
+                      loteSeleccionado.estado.toLowerCase() === "vendido") {
+                    showNotification("error", "Este lote no se encuentra disponible. Ya fue vendido.", "Lote No Disponible")
+                    return
+                  }
+                  
+                  onChange({
+                    ...data,
+                    lote_id: value,
+                    manzana: loteSeleccionado?.manzana || "",
+                    lote: loteSeleccionado?.numero || "",
+                  })
+                }}
+                disabled={!data.fraccion_id || readOnly}
+              >
+                <SelectTrigger>
+                  <SelectValue placeholder="Seleccionar" />
+                </SelectTrigger>
+                <SelectContent>
+                  {lotes.map((l: any) => (
+                    <SelectItem 
+                      key={l.id} 
+                      value={l.id.toString()}
+                      disabled={l.estado?.toLowerCase() === "vendido"}
+                      className={l.estado?.toLowerCase() === "vendido" ? "text-muted-foreground line-through" : ""}
+                    >
+                      Mz. {l.manzana} - Lote {l.numero} {l.estado?.toLowerCase() === "vendido" ? "(Vendido)" : ""}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
 
             <div className="space-y-2">
@@ -436,60 +443,42 @@ export function DatosGeneralesTab({
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-2">
               <Label>Vendedor *</Label>
-              {readOnly ? (
-                <Input
-                  value={
-                    vendedores.find((v: any) => v.id.toString() === data.vendedor_id)?.nombre || data.vendedor_id || ""
-                  }
-                  readOnly
-                />
-              ) : (
-                <Select
-                  value={data.vendedor_id || ""}
-                  onValueChange={(value) => onChange({ ...data, vendedor_id: value })}
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="Seleccionar vendedor" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {vendedores.map((v: any) => (
-                      <SelectItem key={v.id} value={v.id.toString()}>
-                        {v.nombre} {v.apellido || ""}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              )}
+              <Select
+                value={data.vendedor_id || ""}
+                onValueChange={(value) => onChange({ ...data, vendedor_id: value })}
+                disabled={readOnly}
+              >
+                <SelectTrigger>
+                  <SelectValue placeholder="Seleccionar vendedor" />
+                </SelectTrigger>
+                <SelectContent>
+                  {vendedores.map((v: any) => (
+                    <SelectItem key={v.id} value={v.id.toString()}>
+                      {v.nombre} {v.apellido || ""}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
 
             <div className="space-y-2">
               <Label>Plan de comisión *</Label>
-              {readOnly ? (
-                <Input
-                  value={
-                    planesComision.find((p: any) => p.id.toString() === data.plan_comision_id)?.descripcion ||
-                    data.plan_comision_id ||
-                    ""
-                  }
-                  readOnly
-                />
-              ) : (
-                <Select
-                  value={data.plan_comision_id || ""}
-                  onValueChange={(value) => onChange({ ...data, plan_comision_id: value })}
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="Seleccionar plan" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {planesComision.map((p: any) => (
-                      <SelectItem key={p.id} value={p.id.toString()}>
-                        {p.descripcion || p.codigo} ({p.porcentaje}%)
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              )}
+              <Select
+                value={data.plan_comision_id || ""}
+                onValueChange={(value) => onChange({ ...data, plan_comision_id: value })}
+                disabled={readOnly}
+              >
+                <SelectTrigger>
+                  <SelectValue placeholder="Seleccionar plan" />
+                </SelectTrigger>
+                <SelectContent>
+                  {planesComision.map((p: any) => (
+                    <SelectItem key={p.id} value={p.id.toString()}>
+                      {p.descripcion || p.codigo} ({p.porcentaje}%)
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
           </div>
 

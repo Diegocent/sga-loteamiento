@@ -14,18 +14,24 @@ interface DesgloseImportesProps {
     otros_cargos: number
   }
   onDescuentosChange: (descuentos: any) => void
-  ventaData:any
+  ventaData: any
+  cuotasSeleccionadas?: any[]
+  montoAdelantado?: number
 }
 
-export function DesgloseImportes({ totales, descuentos, onDescuentosChange,ventaData }: DesgloseImportesProps) {
+export function DesgloseImportes({ totales, descuentos, onDescuentosChange, ventaData, cuotasSeleccionadas = [], montoAdelantado = 0 }: DesgloseImportesProps) {
   const handleDescuentoChange = (field: string, value: string) => {
     const numValue = Number.parseFloat(value) || 0
     onDescuentosChange({ ...descuentos, [field]: numValue })
   }
 
-  // Calcular saldo pendiente (esto debería venir del backend en producción)
-  const saldoTotal = ventaData?.precio_neto || 0 // Valor de ejemplo
-  const nuevoSaldo = saldoTotal - totales.totalCobrar
+  // Calcular nuevo saldo: precio_neto de la venta - total a cobrar (que incluye adelanto) - descuentos
+  // Los descuentos también deben restar al nuevo saldo porque es dinero que no se cobrará después
+  const precioNeto = Number(ventaData?.precio_neto) || 0
+  const totalDescuentos = descuentos.descuento_capital + descuentos.descuento_interes
+  
+  // Nuevo saldo = precio_neto - totalCobrar (con adelanto incluido) - descuentos (asegurar que no sea negativo)
+  const nuevoSaldo = Math.max(0, precioNeto - totales.totalCobrar - totalDescuentos)
 
   return (
     <Card>
@@ -93,6 +99,12 @@ export function DesgloseImportes({ totales, descuentos, onDescuentosChange,venta
             <span className="font-medium">Subtotal:</span>
             <span className="font-bold">{formatCurrency(totales.subtotal)}</span>
           </div>
+          {montoAdelantado > 0 && (
+            <div className="flex justify-between">
+              <span className="font-medium">Pago adelantado:</span>
+              <span className="font-bold">{formatCurrency(montoAdelantado)}</span>
+            </div>
+          )}
           <div className="flex justify-between text-lg">
             <span className="font-medium">Total a cobrar:</span>
             <span className="font-bold text-primary">{formatCurrency(totales.totalCobrar)}</span>

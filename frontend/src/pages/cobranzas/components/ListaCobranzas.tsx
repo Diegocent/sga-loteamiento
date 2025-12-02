@@ -18,7 +18,16 @@ const cobranzasColumns: GridColDef[] = [
     },
   },
   { field: "cliente_nombre", headerName: "Cliente", width: 200, flex: 2 },
-  { field: "ubicacion", headerName: "F-M-L", width: 100, flex: 1 },
+  { 
+    field: "ubicacion", 
+    headerName: "Ubicación", 
+    width: 300, 
+    flex: 2,
+    valueFormatter: (params: any) => {
+      // Si ya viene formateado desde el backend, mostrarlo tal cual
+      return params.value || "-"
+    }
+  },
   { field: "cuota_info", headerName: "Cuota", width: 80, flex: 0.8 },
   {
     field: "total_cobrado",

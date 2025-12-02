@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button"
 import { Save, Printer, FileText } from "lucide-react"
 import { apiService } from "@/services/api"
 import { generarEstadoCuenta, generarPlanillaCaja } from "@/lib/pdfGenerator"
+import { formatCurrency } from "@/lib/utils"
 import type { CuotaSeleccionada, DatosPagoForm } from "@/types/cobranza"
 
 interface FormularioCobranzaProps {
@@ -38,6 +39,11 @@ export function FormularioCobranza({ onCancel, onSuccess }: FormularioCobranzaPr
     setClienteCargado(true)
     setClienteData(cliente)
     setVentaData(venta)
+    // Si no hay cuotas pero hay venta, permitir pago adelantado
+    if (cuotas.length === 0 && venta) {
+      // No mostrar alerta, simplemente permitir continuar
+      // El usuario podrá seleccionar pago adelantado
+    }
   }
 
   const handleSeleccionCuotas = (cuotas: CuotaSeleccionada[]) => {
@@ -100,7 +106,12 @@ export function FormularioCobranza({ onCancel, onSuccess }: FormularioCobranzaPr
       descuentos.otros_cargos -
       descuentos.descuento_capital -
       descuentos.descuento_interes
-    const totalCobrar = subtotal + totalesBase.iva
+    let totalCobrar = subtotal + totalesBase.iva
+    
+    // Si es pago adelantado, sumar el monto adelantado al total a cobrar
+    if (datosPago.tipo_pago === "adelantado") {
+      totalCobrar += Number(datosPago.monto_adelantado) || 0
+    }
 
     return {
       ...totalesBase,
@@ -143,9 +154,35 @@ export function FormularioCobranza({ onCancel, onSuccess }: FormularioCobranzaPr
       return
     }
 
-    if (datosPago.tipo_pago === "adelantado" && (!datosPago.monto_adelantado || datosPago.monto_adelantado <= 0)) {
-      alert("Debe ingresar un monto adelantado válido")
-      return
+    if (datosPago.tipo_pago === "adelantado") {
+      if (!datosPago.monto_adelantado || datosPago.monto_adelantado <= 0) {
+        alert("Debe ingresar un monto adelantado válido")
+        return
+      }
+      
+      // Obtener la próxima cuota pendiente para validaciones
+      const proximaCuota = ventaData?.cuotas?.find((c: any) => 
+        c.estado === 'Pendiente' || c.estado === 'Vencida'
+      ) || cuotasSeleccionadas[0]
+      
+      if (!proximaCuota) {
+        alert("No hay cuotas pendientes para aplicar el pago adelantado")
+        return
+      }
+      
+      const saldoCuota = proximaCuota.saldo !== null && proximaCuota.saldo !== undefined 
+        ? proximaCuota.saldo 
+        : proximaCuota.total
+      const montoMaximoCuota = Math.min(saldoCuota || 0, proximaCuota.total || 0)
+      
+      // El monto máximo es el menor entre el saldo de la cuota y el nuevo saldo base (sin adelanto)
+      // La validación es: monto_adelantado <= nuevo_saldo_base
+      const montoMaximo = Math.min(montoMaximoCuota, nuevoSaldoBase)
+      
+      if (datosPago.monto_adelantado > montoMaximo) {
+        alert(`El monto adelantado no puede ser mayor a ${formatCurrency(montoMaximo)} (nuevo saldo disponible)`)
+        return
+      }
     }
 
     try {
@@ -211,6 +248,26 @@ export function FormularioCobranza({ onCancel, onSuccess }: FormularioCobranzaPr
   }
 
   const totales = calcularTotales()
+  
+  // Calcular nuevo saldo base (sin incluir adelanto) para la validación
+  // Nuevo saldo base = precio_neto - totalCobrar_sin_adelanto - descuentos
+  const precioNeto = Number(ventaData?.precio_neto) || 0
+  const totalDescuentos = descuentos.descuento_capital + descuentos.descuento_interes
+  
+  // Calcular totalCobrar sin adelanto para el nuevo saldo base
+  const subtotalSinAdelanto = 
+    totales.capital +
+    totales.interes +
+    descuentos.otros_cargos -
+    descuentos.descuento_capital -
+    descuentos.descuento_interes
+  const totalCobrarSinAdelanto = subtotalSinAdelanto + totales.iva
+  
+  // Nuevo saldo base (sin adelanto) para validación
+  const nuevoSaldoBase = Math.max(0, precioNeto - totalCobrarSinAdelanto - totalDescuentos)
+  
+  // Nuevo saldo final (con adelanto incluido en totalCobrar)
+  const nuevoSaldo = Math.max(0, precioNeto - totales.totalCobrar - totalDescuentos)
 
   return (
     <div className="space-y-6">
@@ -226,9 +283,17 @@ export function FormularioCobranza({ onCancel, onSuccess }: FormularioCobranzaPr
             onDatosPagoChange={setDatosPago}
             onSeleccionCuotas={handleSeleccionCuotas}
             totales={totales}
+            nuevoSaldo={nuevoSaldoBase}
           />
 
-          <DesgloseImportes totales={totales} descuentos={descuentos} onDescuentosChange={setDescuentos} ventaData={ventaData}/>
+          <DesgloseImportes 
+            totales={totales} 
+            descuentos={descuentos} 
+            onDescuentosChange={setDescuentos} 
+            ventaData={ventaData}
+            cuotasSeleccionadas={cuotasSeleccionadas}
+            montoAdelantado={datosPago.tipo_pago === "adelantado" ? Number(datosPago.monto_adelantado) || 0 : 0}
+          />
 
           <div className="flex gap-2">
             <Button variant="outline" className="flex-1 bg-transparent" onClick={onCancel} disabled={saving}>

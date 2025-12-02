@@ -6,6 +6,7 @@ import { Label } from "@/components/ui/label"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { DialogCuotas } from "./DialogCuotas"
+import { formatCurrency } from "@/lib/utils"
 import type { CuotaSeleccionada, DatosPagoForm } from "@/types/cobranza"
 
 interface DatosPagoProps {
@@ -16,6 +17,7 @@ interface DatosPagoProps {
   onDatosPagoChange: (datos: DatosPagoForm) => void
   onSeleccionCuotas: (cuotas: CuotaSeleccionada[]) => void
   totales: any
+  nuevoSaldo?: number
 }
 
 export function DatosPago({
@@ -26,6 +28,7 @@ export function DatosPago({
   onDatosPagoChange,
   onSeleccionCuotas,
   totales,
+  nuevoSaldo = 0,
 }: DatosPagoProps) {
   const handleChange = (field: keyof DatosPagoForm, value: any) => {
     onDatosPagoChange({ ...datosPago, [field]: value })
@@ -79,10 +82,58 @@ export function DatosPago({
               placeholder="Ingrese el monto adelantado"
               value={datosPago.monto_adelantado || ""}
               onChange={(e) => handleChange("monto_adelantado", Number.parseFloat(e.target.value) || 0)}
+              min="0"
             />
-            <p className="text-sm text-muted-foreground">
-              Este monto se descontará de las siguientes cuotas disponibles
-            </p>
+            {(() => {
+              // Obtener la próxima cuota pendiente para validaciones
+              const proximaCuota = ventaData?.cuotas?.find((c: any) => 
+                c.estado === 'Pendiente' || c.estado === 'Vencida'
+              ) || cuotasSeleccionadas[0]
+              
+              if (!proximaCuota) {
+                return (
+                  <p className="text-sm text-amber-600">
+                    No hay cuotas pendientes disponibles
+                  </p>
+                )
+              }
+              
+              const saldoCuota = proximaCuota.saldo !== null && proximaCuota.saldo !== undefined 
+                ? proximaCuota.saldo 
+                : proximaCuota.total
+              const montoAdelantado = Number(datosPago.monto_adelantado) || 0
+              
+              // El monto máximo es el menor entre: saldo de la cuota, total de la cuota, y el nuevo saldo base
+              // nuevoSaldo aquí es el nuevo saldo base (sin incluir adelanto) que viene de FormularioCobranza
+              const montoMaximoCuota = Math.min(saldoCuota || 0, proximaCuota.total || 0)
+              const montoMaximo = Math.min(montoMaximoCuota, nuevoSaldo)
+              
+              // El nuevo saldo después del adelanto es: nuevo saldo base - monto adelantado
+              const nuevoSaldoAdelantado = Math.max(0, nuevoSaldo - montoAdelantado)
+              
+              const errorMonto = montoAdelantado > montoMaximo
+              
+              return (
+                <>
+                  {errorMonto && (
+                    <p className="text-sm text-red-600 font-medium">
+                      El monto no puede ser mayor a {formatCurrency(montoMaximo)} (nuevo saldo disponible)
+                    </p>
+                  )}
+                  <p className="text-sm text-muted-foreground">
+                    Máximo permitido: {formatCurrency(montoMaximo)} (no puede exceder el nuevo saldo)
+                  </p>
+                  {montoAdelantado > 0 && (
+                    <div className="mt-2 p-2 bg-background border rounded">
+                      <div className="flex justify-between text-sm">
+                        <span className="font-medium">Nuevo saldo después del adelanto:</span>
+                        <span className="font-bold">{formatCurrency(nuevoSaldoAdelantado)}</span>
+                      </div>
+                    </div>
+                  )}
+                </>
+              )
+            })()}
           </div>
         )}
 

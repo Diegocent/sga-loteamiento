@@ -413,6 +413,20 @@ def create_venta(current_user):
     except Exception:
         pass
 
+    # Marcar ventas anteriores del mismo lote como Inactiva
+    # Esto debe ejecutarse después del flush para que venta.id esté disponible
+    try:
+        ventas_anteriores = Venta.query.filter(
+            Venta.lote_id == lote_id,
+            Venta.id != venta.id,  # Excluir la venta actual
+            Venta.estado.in_(['Vendido', 'Activo'])
+        ).all()
+        for venta_anterior in ventas_anteriores:
+            venta_anterior.estado = 'Inactiva'
+            db.session.add(venta_anterior)
+    except Exception:
+        pass  # Si hay error, continuar con el proceso
+    
     # Mark lote as vendido
     try:
         if lote_obj:

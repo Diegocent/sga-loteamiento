@@ -403,10 +403,10 @@ class Cuota(db.Model):
             'venta_id': self.venta_id,
             'numero_cuota': self.numero_cuota,
             'fecha_vencimiento': self.fecha_vencimiento.isoformat(),
-            'capital': self.capital,
-            'interes': self.interes,
-            'iva': self.iva,
-            'total': self.total,
+            'capital': self.capital or 0,
+            'interes': self.interes if self.interes is not None else 0,
+            'iva': self.iva or 0,
+            'total': self.total or 0,
             'estado': self.estado,
             'saldo': self.saldo
         }

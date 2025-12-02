@@ -286,48 +286,6 @@ export async function generarContratoVenta(datosVenta: any) {
   doc.save(`Contrato_${datosVenta.numeroVenta}.pdf`);
 }
 
-// Generar Consulta de transferencias
-export async function generarConsultaTransferencias(datos: any) {
-  const doc = new jsPDF();
-  let yPos = await addHeader(doc, "Consulta de Transferencias");
-
-  doc.setFontSize(10);
-  doc.text(
-    `Fecha: ${datos.fecha || format(new Date(), "dd/MM/yyyy")}`,
-    20,
-    yPos
-  );
-  yPos += 8;
-
-  const tableData = (datos.transferencias || []).map((t: any, i: number) => [
-    (i + 1).toString(),
-    t.fecha,
-    t.origen,
-    t.destino,
-    formatCurrency(t.monto),
-    t.referencia || "",
-    t.usuario || "",
-  ]);
-
-  autoTable(doc, {
-    startY: yPos,
-    head: [
-      ["N°", "Fecha", "Origen", "Destino", "Monto", "Referencia", "Usuario"],
-    ],
-    body: tableData,
-    theme: "grid",
-    headStyles: { fillColor: COLORS.primary },
-    styles: { fontSize: 9 },
-  });
-
-  addFooter(doc);
-  doc.save(
-    `Consulta_Transferencias_${
-      datos.fecha || format(new Date(), "ddMMyyyy")
-    }.pdf`
-  );
-}
-
 // Generar reporte: Saldo por Fracción
 export async function generarReporteSaldoPorFraccion(datos: any) {
   const doc = new jsPDF("landscape");

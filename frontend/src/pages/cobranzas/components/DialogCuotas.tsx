@@ -23,16 +23,40 @@ import type { CuotaSeleccionada } from "@/types/cobranza"
 
 const cuotasColumns: GridColDef[] = [
   {
-    field: "fecha_vencimiento",
-    headerName: "Vencimiento",
-    width: 120,
-    flex: 1,
-  },
-  {
     field: "numero_cuota",
     headerName: "Cuota",
     width: 80,
     flex: 0.6,
+  },
+  {
+    field: "fecha_vencimiento",
+    headerName: "Vencimiento",
+    width: 120,
+    flex: 1,
+    valueFormatter: (params: any) => {
+      if (!params.value) return ""
+      const date = new Date(params.value)
+      return date.toLocaleDateString("es-PY")
+    },
+  },
+  {
+    field: "estado",
+    headerName: "Estado",
+    width: 100,
+    flex: 0.8,
+    renderCell: (params: any) => {
+      const estado = params?.row?.estado || "Pendiente"
+      const estadoColors: Record<string, string> = {
+        "Pendiente": "text-blue-600",
+        "Vencida": "text-red-600",
+        "Pagada": "text-green-600",
+      }
+      return (
+        <div className={estadoColors[estado] || ""}>
+          {estado}
+        </div>
+      )
+    },
   },
   {
     field: "capital",
@@ -45,16 +69,6 @@ const cuotasColumns: GridColDef[] = [
     },
   },
   {
-    field: "iva",
-    headerName: "IVA",
-    width: 120,
-    flex: 0.8,
-    renderCell: (params: any) => {
-      const iva = params?.row?.iva
-      return <div>{iva != null ? formatCurrency(Number(iva)) : ""}</div>
-    },
-  },
-  {
     field: "interes",
     headerName: "Interés",
     width: 120,
@@ -62,6 +76,16 @@ const cuotasColumns: GridColDef[] = [
     renderCell: (params: any) => {
       const interes = params?.row?.interes
       return <div>{interes != null ? formatCurrency(Number(interes)) : ""}</div>
+    },
+  },
+  {
+    field: "iva",
+    headerName: "IVA",
+    width: 120,
+    flex: 0.8,
+    renderCell: (params: any) => {
+      const iva = params?.row?.iva
+      return <div>{iva != null ? formatCurrency(Number(iva)) : ""}</div>
     },
   },
   {
@@ -104,15 +128,16 @@ export function DialogCuotas({ ventaData, clienteData, cuotasSeleccionadas, onSe
     try {
       setLoading(true)
       // Las cuotas ya vienen en ventaData.cuotas si se obtuvieron correctamente
-      if (ventaData.cuotas && ventaData.cuotas.length > 0) {
+      if (ventaData && ventaData.cuotas && ventaData.cuotas.length > 0) {
+        // Mostrar todas las cuotas, no solo las pendientes/vencidas
         setCuotas(ventaData.cuotas)
-      } else {
+      } else if (clienteData) {
         // Alternativamente, cargar cuotas por cliente
         const cuotasData = await apiService.getClienteCuotas(clienteData.id)
         setCuotas(cuotasData)
       }
     } catch (error) {
-      // Error handling
+      console.error("Error al cargar cuotas:", error)
     } finally {
       setLoading(false)
     }
