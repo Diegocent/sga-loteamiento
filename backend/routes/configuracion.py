@@ -73,7 +73,8 @@ def get_configuracion_sistema(current_user):
         
         # Personalización de contratos
         'plantilla_contrato': _get_config('plantilla_contrato', ''),
-        'imagenes_contrato': json.loads(_get_config('imagenes_contrato', '{}'))
+        'imagenes_contrato': json.loads(_get_config('imagenes_contrato', '{}')),
+        'contratos': json.loads(_get_config('contratos', '{}'))
     }
     
     return jsonify(config), 200
@@ -133,6 +134,8 @@ def update_configuracion_sistema(current_user):
         _set_config('plantilla_contrato', data['plantilla_contrato'], 'string', 'Plantilla de contrato personalizada')
     if 'imagenes_contrato' in data:
         _set_config('imagenes_contrato', data['imagenes_contrato'], 'json', 'Imágenes para contratos')
+    if 'contratos' in data:
+        _set_config('contratos', data['contratos'], 'json', 'Estructura completa de contratos (contado y crédito)')
     
     return jsonify({'mensaje': 'Configuración actualizada correctamente'}), 200
 

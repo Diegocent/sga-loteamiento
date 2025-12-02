@@ -33,6 +33,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { EditorContratos } from "@/components/contratos/EditorContratos";
 
 export function Configuracion() {
   const { user } = useAuthStore();
@@ -642,79 +643,7 @@ export function Configuracion() {
 
         {/* Contratos */}
         <TabsContent value="contratos">
-          <Card>
-            <CardHeader>
-              <CardTitle>
-                <FileText className="mr-2 inline h-5 w-5" />
-                Personalización de Contratos
-              </CardTitle>
-              <CardDescription>
-                Personalice las plantillas de contratos con valores dinámicos
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="space-y-2">
-                <Label htmlFor="plantillaContrato">Plantilla de Contrato</Label>
-                <Textarea
-                  id="plantillaContrato"
-                  value={config.plantilla_contrato}
-                  onChange={(e) =>
-                    setConfig((prev) => ({
-                      ...prev,
-                      plantilla_contrato: e.target.value,
-                    }))
-                  }
-                  placeholder="Ejemplo: El/La {cliente_nombre} {cliente_apellido} con CI {cliente_ci}..."
-                  rows={10}
-                />
-                <p className="text-sm text-muted-foreground">
-                  Variables disponibles: {"{cliente_nombre}"}, {"{cliente_apellido}"}, {"{cliente_ci}"}, {"{cliente_sexo}"}, {"{lote_numero}"}, {"{manzana_numero}"}, {"{fraccion_nombre}"}, {"{precio}"}, {"{fecha_venta}"}
-                </p>
-              </div>
-
-              <div className="space-y-2">
-                <Label>Imágenes para Contratos</Label>
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="space-y-2">
-                    <Label htmlFor="imagenLogo">Logo (Base64)</Label>
-                    <Textarea
-                      id="imagenLogo"
-                      value={config.imagenes_contrato.logo || ""}
-                      onChange={(e) =>
-                        setConfig((prev) => ({
-                          ...prev,
-                          imagenes_contrato: {
-                            ...prev.imagenes_contrato,
-                            logo: e.target.value,
-                          },
-                        }))
-                      }
-                      placeholder="data:image/png;base64,..."
-                      rows={3}
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="imagenFirma">Firma (Base64)</Label>
-                    <Textarea
-                      id="imagenFirma"
-                      value={config.imagenes_contrato.firma || ""}
-                      onChange={(e) =>
-                        setConfig((prev) => ({
-                          ...prev,
-                          imagenes_contrato: {
-                            ...prev.imagenes_contrato,
-                            firma: e.target.value,
-                          },
-                        }))
-                      }
-                      placeholder="data:image/png;base64,..."
-                      rows={3}
-                    />
-                  </div>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
+          <EditorContratos />
         </TabsContent>
       </Tabs>
 

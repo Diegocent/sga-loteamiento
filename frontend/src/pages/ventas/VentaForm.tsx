@@ -210,9 +210,44 @@ export function VentaForm({ mode, ventaData, onClose, onSave }: VentaFormProps) 
     }
   }
 
-  const imprimirContrato = () => {
-    // Implementar generación de PDF
-    // Generar contrato PDF
+  const imprimirContrato = async () => {
+    try {
+      const { generarContratoPersonalizado } = await import("@/lib/contratoGenerator");
+      const valores = getValues();
+      const formaPago = valores.formaPago || "Credito";
+      const tipoContrato = formaPago === "Contado" ? "contado" : "credito";
+      
+      // Obtener datos de los estados locales
+      const cliente = datosCliente.cliente || {};
+      const lote = datosGenerales.lote || {};
+      
+      // Preparar datos de venta para el contrato
+      const datosVenta = {
+        numeroVenta: ventaData?.numero_venta || "",
+        fecha: valores.fecha || ventaData?.fecha || new Date().toISOString(),
+        precio: valores.precio || datosGenerales.precio || 0,
+        cliente: {
+          nombre: cliente.nombre || datosCliente.nombre || "",
+          apellido: cliente.apellido || datosCliente.apellido || "",
+          ci: cliente.ci || datosCliente.ci || "",
+          sexo: cliente.sexo || datosCliente.sexo || "M",
+        },
+        lote: {
+          numero: lote.numero || datosGenerales.loteNumero || "",
+        },
+        manzana: {
+          numero: lote.manzana?.numero || datosGenerales.manzanaNumero || "",
+        },
+        fraccion: {
+          nombre: lote.manzana?.fraccion?.nombre || datosGenerales.fraccionNombre || "",
+          numero: lote.manzana?.fraccion?.numero || datosGenerales.fraccionNumero || "",
+        },
+      };
+      
+      await generarContratoPersonalizado(datosVenta, tipoContrato);
+    } catch (error: any) {
+      alert(`Error al generar contrato: ${error.message || "Error desconocido"}`);
+    }
   }
 
   return (
