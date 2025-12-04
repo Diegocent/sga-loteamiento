@@ -3,6 +3,7 @@ from models import db, Cobranza, Venta, Cliente, CierreCaja, Cuota, Vendedor, Lo
 from auth import token_required
 from datetime import datetime, date, timedelta
 from sqlalchemy import func, and_, or_
+import re
 
 reportes_bp = Blueprint('reportes', __name__, url_prefix='/api/reportes')
 
@@ -23,60 +24,176 @@ def estado_cuenta(current_user):
     query = Venta.query.filter_by(cliente_id=cliente_id, estado='Vendido')
     if venta_id:
         query = query.filter_by(id=venta_id)
+    else:
+        # Si no se especifica venta_id, tomar solo la venta más reciente para evitar confusión
+        query = query.order_by(Venta.fecha.desc(), Venta.id.desc()).limit(1)
     ventas = query.all()
     
-    cuotas_data = []
+    if not ventas:
+        return jsonify({'error': 'No se encontraron ventas para este cliente'}), 404
+    
+    # PRIMERO: Recopilar TODAS las cuotas de TODAS las ventas para calcular totales
+    # Esto se hace ANTES de aplicar filtros para que los totales siempre se muestren
+    todas_las_cuotas = []
+    for venta in ventas:
+        for cuota in venta.cuotas:
+            todas_las_cuotas.append({
+                'venta_id': venta.id,
+                'cuota': cuota
+            })
+    
+    # Calcular totales ANTES de aplicar filtros
     total_pagado = 0
     total_adeudado = 0
+    for item in todas_las_cuotas:
+        cuota = item['cuota']
+        if cuota.estado == 'Pagada':
+            total_pagado += cuota.total or 0
+        else:
+            total_adeudado += cuota.total or 0
+    
+    # Obtener todas las cobranzas de las ventas para mapear fechas de pago
+    venta_ids = [v.id for v in ventas]
+    cobranzas_ventas = Cobranza.query.join(Cuota).filter(
+        Cuota.venta_id.in_(venta_ids),
+        Cobranza.anulado == False
+    ).all()
+    
+    # Crear un mapa de cuota_id -> fecha_pago más reciente
+    cuota_fecha_pago = {}
+    
+    # Primero, mapear directamente por cuota_id
+    for cobranza in cobranzas_ventas:
+        cuota_id = cobranza.cuota_id
+        fecha_cobro = cobranza.fecha_cobro
+        
+        # Si la cuota ya tiene una fecha, usar la más reciente
+        if cuota_id not in cuota_fecha_pago or fecha_cobro > cuota_fecha_pago[cuota_id]:
+            cuota_fecha_pago[cuota_id] = fecha_cobro
+    
+    # Segundo, buscar cuotas pagadas en la misma fecha analizando el concepto
+    # Esto es importante cuando una cobranza paga múltiples cuotas
+    for cobranza in cobranzas_ventas:
+        if cobranza.concepto:
+            cuota_cobranza = Cuota.query.get(cobranza.cuota_id)
+            if not cuota_cobranza:
+                continue
+                
+            venta_id = cuota_cobranza.venta_id
+            venta = next((v for v in ventas if v.id == venta_id), None)
+            if not venta:
+                continue
+            
+            # Buscar números de cuota en el concepto (ej: "Pago de cuota/s: 1, 2, 3")
+            numeros_cuota = re.findall(r'cuota[s]?\s*:?\s*(\d+)', cobranza.concepto.lower())
+            if not numeros_cuota:
+                # Intentar buscar números separados por comas después de "cuota/s"
+                match = re.search(r'cuota[s]?[:\s]+([\d,\s]+)', cobranza.concepto.lower())
+                if match:
+                    numeros_cuota = re.findall(r'\d+', match.group(1))
+            
+            # Si encontramos números de cuota, buscar esas cuotas en la venta
+            if numeros_cuota:
+                for num_str in numeros_cuota:
+                    num_cuota = int(num_str)
+                    # Buscar la cuota por número en la venta (tomar la más reciente si hay duplicados)
+                    cuotas_encontradas = [c for c in venta.cuotas if c.numero_cuota == num_cuota]
+                    if cuotas_encontradas:
+                        # Tomar la cuota más reciente (mayor ID) si hay múltiples
+                        cuota_encontrada = max(cuotas_encontradas, key=lambda c: c.id)
+                        if cuota_encontrada.estado == 'Pagada':
+                            # Asignar la misma fecha de pago a todas las cuotas pagadas en la misma cobranza
+                            if cuota_encontrada.id not in cuota_fecha_pago or cobranza.fecha_cobro > cuota_fecha_pago[cuota_encontrada.id]:
+                                cuota_fecha_pago[cuota_encontrada.id] = cobranza.fecha_cobro
+    
+    # AHORA: Procesar cuotas para mostrar en la tabla (aplicando filtros)
+    cuotas_data = []
+    # Usar un set para evitar duplicados por (venta_id, numero_cuota)
+    cuotas_procesadas = set()
     
     for venta in ventas:
         lote = venta.lote
+        # Obtener cuotas únicas por número (por si hay duplicados en la BD)
+        # Agrupar por numero_cuota y tomar solo la primera (más reciente por ID)
+        cuotas_por_numero = {}
         for cuota in venta.cuotas:
-            # Aplicar filtro de incluir
+            num_cuota = cuota.numero_cuota
+            if num_cuota not in cuotas_por_numero:
+                cuotas_por_numero[num_cuota] = cuota
+            else:
+                # Si hay duplicados, tomar la que tiene el ID más alto (más reciente)
+                if cuota.id > cuotas_por_numero[num_cuota].id:
+                    cuotas_por_numero[num_cuota] = cuota
+        
+        # Ordenar cuotas por número antes de procesar
+        cuotas_ordenadas = sorted(cuotas_por_numero.values(), key=lambda c: c.numero_cuota)
+        
+        for cuota in cuotas_ordenadas:
+            # Evitar duplicados usando (venta_id, numero_cuota) como clave única
+            clave_cuota = (venta.id, cuota.numero_cuota)
+            if clave_cuota in cuotas_procesadas:
+                continue
+            cuotas_procesadas.add(clave_cuota)
+            
+            # Aplicar filtro de incluir (solo afecta qué se muestra en la tabla)
             if incluir == 'pendientes' and cuota.estado == 'Pagada':
                 continue
             if incluir == 'pagadas' and cuota.estado != 'Pagada':
                 continue
             
-            # Obtener fecha de pago si existe cobranza
+            # Obtener fecha de pago del mapa
             fecha_pago = None
-            cobranza = Cobranza.query.filter_by(cuota_id=cuota.id).first()
-            if cobranza:
-                fecha_pago = cobranza.fecha_cobro.strftime('%d/%m/%Y')
+            if cuota.id in cuota_fecha_pago:
+                fecha_pago = cuota_fecha_pago[cuota.id].strftime('%d/%m/%Y')
             
             # Calcular saldo acumulado
             saldo_anterior = 0
             if cuota.numero_cuota > 1:
-                # Sumar saldos de cuotas anteriores
-                for c_ant in venta.cuotas:
+                # Sumar saldos de cuotas anteriores de la misma venta
+                for c_ant in cuotas_ordenadas:
                     if c_ant.numero_cuota < cuota.numero_cuota:
                         if c_ant.estado != 'Pagada':
                             saldo_anterior += c_ant.saldo if c_ant.saldo else c_ant.total
             
             saldo = (saldo_anterior + cuota.total) if cuota.estado != 'Pagada' else 0
             
-            # Calcular descuentos aplicados
-            descuento = 0
-            if cobranza:
-                descuento = (cobranza.descuento_capital or 0) + (cobranza.descuento_interes or 0)
+            # Obtener IVA de la cuota (en lugar de descuento)
+            iva_a_pagar = cuota.iva or 0
+            
+            # Determinar estado de la cuota
+            estado_cuota = cuota.estado or 'Pendiente'
+            if cuota.estado == 'Pagada':
+                estado_cuota = 'Pagada'
+            elif cuota.estado == 'Vencida':
+                estado_cuota = 'Vencida'
+            else:
+                # Verificar si está vencida comparando fecha_vencimiento con hoy
+                if cuota.fecha_vencimiento and cuota.fecha_vencimiento < date.today():
+                    estado_cuota = 'Vencida'
+                else:
+                    estado_cuota = 'Pendiente'
+            
+            # Formatear mes en español
+            mes_espanol = ''
+            if cuota.fecha_vencimiento:
+                meses_es = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 
+                           'jul', 'ago', 'sep', 'oct', 'nov', 'dic']
+                mes_num = cuota.fecha_vencimiento.month - 1
+                mes_espanol = f"{meses_es[mes_num]}/{cuota.fecha_vencimiento.year}"
             
             cuota_info = {
                 'numero': cuota.numero_cuota,
-                'mes': cuota.fecha_vencimiento.strftime('%b/%Y').lower() if cuota.fecha_vencimiento else '',
+                'mes': mes_espanol,
                 'importe': cuota.capital or 0,
                 'interes': cuota.interes or 0,
-                'descuento': descuento,
+                'iva': iva_a_pagar,
                 'total': cuota.total or 0,
                 'fechaPago': fecha_pago,
-                'saldo': saldo
+                'saldo': saldo,
+                'estado': estado_cuota
             }
             
             cuotas_data.append(cuota_info)
-            
-            if cuota.estado == 'Pagada':
-                total_pagado += cuota.total or 0
-            else:
-                total_adeudado += cuota.total or 0
     
     # Ordenar cuotas por número
     cuotas_data.sort(key=lambda x: x['numero'])

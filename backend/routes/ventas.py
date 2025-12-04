@@ -1,7 +1,7 @@
 from flask import Blueprint, request, jsonify
 from models import db, Venta, Cuota, Cliente, Lote, Manzana, Fraccion, Vendedor, TipoComision, Usuario, HistorialVenta, ConfiguracionSistema
 from auth import token_required, supervisor_required
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, date
 import json
 
 ventas_bp = Blueprint('ventas', __name__, url_prefix='/api/ventas')
@@ -651,13 +651,28 @@ def update_venta(current_user, id):
         'iva_porcentaje', 'precio_neto', 'forma_pago', 'plan_comision_id',
         'comision_porcentaje', 'importe_comision', 'cuotas_comision',
         'tipo_libreta', 'cobrar_interes', 'porcentaje_interes', 'iva_interes',
-        'cantidad_cuotas', 'fecha_inicio', 'dia_vencimiento', 'estado',
+        'cantidad_cuotas', 'dia_vencimiento', 'estado',
         'numero_factura', 'numero_contrato'
     ]
     
     for key in campos_permitidos:
         if key in data and hasattr(venta, key):
             setattr(venta, key, data[key])
+    
+    # Manejar fecha_inicio por separado para convertir string a date
+    if 'fecha_inicio' in data:
+        try:
+            if isinstance(data['fecha_inicio'], str):
+                fecha_inicio = datetime.fromisoformat(data['fecha_inicio']).date()
+            elif isinstance(data['fecha_inicio'], date):
+                fecha_inicio = data['fecha_inicio']
+            else:
+                fecha_inicio = None
+            if fecha_inicio:
+                venta.fecha_inicio = fecha_inicio
+        except Exception:
+            # Si hay error al convertir, mantener el valor actual
+            pass
     
     db.session.commit()
     

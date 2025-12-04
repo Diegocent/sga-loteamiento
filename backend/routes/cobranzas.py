@@ -177,11 +177,21 @@ def create_cobranza(current_user):
     
     numero_recibo = data.get('numero_recibo') or _generar_numero_recibo()
 
+    # Manejar cobrador_id: si es None o "oficina", guardar como None
+    cobrador_id_raw = data.get('cobrador_id')
+    if cobrador_id_raw is None or cobrador_id_raw == "oficina":
+        cobrador_id_val = None
+    else:
+        try:
+            cobrador_id_val = int(cobrador_id_raw)
+        except (ValueError, TypeError):
+            cobrador_id_val = None
+    
     cobranza = Cobranza(
         numero_recibo=numero_recibo,
         cuota_id=data.get('cuota_id'),
         fecha_cobro=datetime.fromisoformat(data.get('fecha_cobro', str(date.today()))).date(),
-        cobrador_id=current_user.id,
+        cobrador_id=cobrador_id_val,
         concepto=data.get('concepto'),
         importe_cuota=data.get('importe_cuota'),
         iva_cobrado=data.get('iva_cobrado', 0),
@@ -292,7 +302,15 @@ def registrar_cobranzas_multiples(current_user):
     cuotas_detalle = data.get('cuotas')
     fecha_cobro = _parse_date(data.get('fecha_cobro'), date.today())
     concepto_base = data.get('concepto') or ''
-    cobrador_id = data.get('cobrador_id') or current_user.id
+    # Si cobrador_id es None o "oficina", guardar como None (Oficina)
+    cobrador_id_raw = data.get('cobrador_id')
+    if cobrador_id_raw is None or cobrador_id_raw == "oficina":
+        cobrador_id = None
+    else:
+        try:
+            cobrador_id = int(cobrador_id_raw)
+        except (ValueError, TypeError):
+            cobrador_id = None
     otros_global = float(data.get('otros_cargos') or 0)
     total_cobrar = float(data.get('total_cobrar') or 0)  # Total a cobrar desde el frontend
     monto_adelantado = float(data.get('monto_adelantado') or 0)  # Monto adelantado opcional
@@ -672,7 +690,15 @@ def registrar_pago_adelantado(current_user):
     monto_adelantado = data.get('monto_adelantado', 0)
     fecha_cobro = data.get('fecha_cobro', str(date.today()))
     concepto = data.get('concepto') or 'Pago adelantado'
-    cobrador_id = data.get('cobrador_id') or current_user.id
+    # Si cobrador_id es None o "oficina", guardar como None (Oficina)
+    cobrador_id_raw = data.get('cobrador_id')
+    if cobrador_id_raw is None or cobrador_id_raw == "oficina":
+        cobrador_id = None
+    else:
+        try:
+            cobrador_id = int(cobrador_id_raw)
+        except (ValueError, TypeError):
+            cobrador_id = None
     
     if not cliente_id or monto_adelantado <= 0:
         return jsonify({'error': 'Cliente y monto adelantado son requeridos'}), 400

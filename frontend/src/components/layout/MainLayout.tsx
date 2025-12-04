@@ -43,6 +43,66 @@ interface MainLayoutProps {
   children: ReactNode;
 }
 
+// Funcionalidades internas de cada pantalla
+const funcionalidades = [
+  // Dashboard
+  { name: "Dashboard", href: "/", keywords: ["dashboard", "inicio", "resumen", "estadísticas", "estadisticas"] },
+  
+  // Ventas
+  { name: "Nueva Venta", href: "/ventas", keywords: ["venta", "ventas", "nueva venta", "registrar venta", "comercial", "gestión comercial", "gestion comercial"] },
+  { name: "Lista de Ventas", href: "/ventas", keywords: ["ventas", "lista ventas", "registro ventas", "historial ventas"] },
+  { name: "Editar Venta", href: "/ventas", keywords: ["editar venta", "modificar venta", "actualizar venta"] },
+  { name: "Ver Venta", href: "/ventas", keywords: ["ver venta", "detalle venta", "detalles venta"] },
+  { name: "Contrato de Venta", href: "/ventas", keywords: ["contrato", "contratos", "imprimir contrato"] },
+  
+  // Cobranzas
+  { name: "Nuevo Cobro", href: "/cobranzas", keywords: ["cobro", "cobros", "cobranza", "cobranzas", "nuevo cobro", "registrar cobro", "pago", "pagos", "tesorería", "tesoreria"] },
+  { name: "Lista de Cobranzas", href: "/cobranzas", keywords: ["cobranzas", "lista cobranzas", "historial cobros", "recibos"] },
+  { name: "Anular Cobranza", href: "/cobranzas", keywords: ["anular cobro", "anular cobranza", "cancelar cobro"] },
+  { name: "Imprimir Factura", href: "/cobranzas", keywords: ["factura", "facturas", "imprimir factura", "recibo"] },
+  { name: "Estado de Cuenta", href: "/cobranzas", keywords: ["estado cuenta", "estado de cuenta", "resumen pagos"] },
+  
+  // Cierre de Caja
+  { name: "Cierre de Caja", href: "/cierre-caja", keywords: ["cierre", "cierre caja", "cierre de caja", "planilla", "planilla caja"] },
+  { name: "Imprimir Planilla", href: "/cierre-caja", keywords: ["imprimir planilla", "planilla caja", "reporte caja"] },
+  
+  // Catálogos
+  { name: "Fracciones", href: "/catalogos", keywords: ["fracción", "fracciones", "fraccion", "fracciones"] },
+  { name: "Lotes", href: "/catalogos", keywords: ["lote", "lotes", "terreno", "terrenos"] },
+  { name: "Clientes", href: "/catalogos", keywords: ["cliente", "clientes", "comprador", "compradores"] },
+  { name: "Vendedores", href: "/catalogos", keywords: ["vendedor", "vendedores", "agente", "agentes"] },
+  { name: "Comisiones", href: "/catalogos", keywords: ["comisión", "comisiones", "comision", "comisiones"] },
+  { name: "Usuarios", href: "/catalogos", keywords: ["usuario", "usuarios", "usuario sistema", "administrador"] },
+  
+  // Reportes
+  { name: "Estado de Cuenta", href: "/reportes", keywords: ["reporte estado cuenta", "estado cuenta", "resumen pagos"] },
+  { name: "Clientes Atrasados", href: "/reportes", keywords: ["clientes atrasados", "morosos", "deudores", "atrasos"] },
+  { name: "Comisión Vendedores", href: "/reportes", keywords: ["comisión vendedores", "comision vendedores", "liquidación comisión", "liquidacion comision"] },
+  { name: "Registro de Lotes", href: "/reportes", keywords: ["registro lotes", "historial lotes", "lotes vendidos"] },
+  { name: "Ventas por Período", href: "/reportes", keywords: ["ventas periodo", "ventas período", "ventas por periodo"] },
+  { name: "Cobranzas por Período", href: "/reportes", keywords: ["cobranzas periodo", "cobranzas período", "cobranzas por periodo"] },
+  { name: "Lotes Disponibles", href: "/reportes", keywords: ["lotes disponibles", "lotes libres", "inventario lotes"] },
+  { name: "Consulta Transferencias", href: "/reportes", keywords: ["transferencias", "consulta transferencias"] },
+  { name: "Planilla de Caja", href: "/reportes", keywords: ["planilla caja", "reporte caja", "cierre caja"] },
+  { name: "Cobranzas Realizadas", href: "/reportes", keywords: ["cobranzas realizadas", "pagos realizados"] },
+  { name: "Consulta Vencimientos", href: "/reportes", keywords: ["vencimientos", "cuotas vencidas", "vencidas"] },
+  { name: "Rendición Propietario", href: "/reportes", keywords: ["rendición", "rendicion", "propietario"] },
+  { name: "Presupuesto Cobranza", href: "/reportes", keywords: ["presupuesto", "presupuesto cobranza"] },
+  { name: "Clientes por Fracción", href: "/reportes", keywords: ["clientes fracción", "clientes fraccion"] },
+  { name: "Consulta Fracciones", href: "/reportes", keywords: ["consulta fracciones", "fracciones"] },
+  { name: "Cuadro Anual Ingresos", href: "/reportes", keywords: ["cuadro anual", "ingresos anuales", "resumen anual"] },
+  { name: "Documentos a Cobrar", href: "/reportes", keywords: ["documentos cobrar", "por cobrar"] },
+  
+  // Configuración
+  { name: "Configuración", href: "/configuracion", keywords: ["configuración", "configuracion", "config", "ajustes", "settings"] },
+  { name: "Intereses", href: "/configuracion", keywords: ["interés", "intereses", "interes", "tasa interés", "tasa interes"] },
+  { name: "Numeradores", href: "/configuracion", keywords: ["numerador", "numeradores", "número factura", "numero factura", "número contrato", "numero contrato"] },
+  { name: "Backup", href: "/configuracion", keywords: ["backup", "respaldo", "copia seguridad"] },
+  { name: "Permisos", href: "/configuracion", keywords: ["permiso", "permisos", "acceso", "nivel acceso"] },
+  { name: "Contratos", href: "/configuracion", keywords: ["contrato", "contratos", "plantilla contrato"] },
+  { name: "Países", href: "/configuracion", keywords: ["país", "paises", "pais", "países"] },
+];
+
 const navigation = [
   { name: "Dashboard", href: "/", icon: LayoutDashboard, keywords: ["dashboard", "inicio", "principal", "estadísticas"] },
   { name: "Gestión Comercial", href: "/ventas", icon: ShoppingCart, keywords: ["ventas", "comercial", "venta", "lote", "lotes"] },
@@ -186,24 +246,63 @@ export function MainLayout({ children }: MainLayoutProps) {
         <CommandInput placeholder="Buscar funcionalidad..." />
         <CommandList>
           <CommandEmpty>No se encontraron resultados.</CommandEmpty>
-          {navigation.map((item) => {
-            const pantallaId = item.href === "/" ? "dashboard" : item.href.substring(1);
-            if (!tienePermiso(pantallaId)) return null;
-            
-            return (
-              <CommandGroup key={item.href} heading={item.name}>
-                <CommandItem
-                  onSelect={() => {
-                    navigate(item.href);
-                    setOpenSearch(false);
-                  }}
-                >
-                  <item.icon className="mr-2 h-4 w-4" />
-                  <span>{item.name}</span>
-                </CommandItem>
-              </CommandGroup>
-            );
-          })}
+          {(() => {
+            // Combinar navegación y funcionalidades para búsqueda
+            const allItems = [
+              ...navigation.map((item) => ({
+                name: item.name,
+                href: item.href,
+                keywords: item.keywords || [],
+                icon: item.icon,
+                type: "pantalla" as const,
+              })),
+              ...funcionalidades.map((func) => ({
+                name: func.name,
+                href: func.href,
+                keywords: func.keywords || [],
+                icon: null,
+                type: "funcionalidad" as const,
+              })),
+            ];
+
+            // Filtrar por permisos
+            const filtered = allItems.filter((item) => {
+              const pantallaId = item.href === "/" ? "dashboard" : item.href.substring(1);
+              return tienePermiso(pantallaId);
+            });
+
+            // Agrupar por pantalla
+            const grouped: Record<string, typeof filtered> = {};
+            filtered.forEach((item) => {
+              if (!grouped[item.href]) {
+                grouped[item.href] = [];
+              }
+              grouped[item.href].push(item);
+            });
+
+            return Object.entries(grouped).map(([href, items]) => {
+              const pantalla = navigation.find((n) => n.href === href);
+              const pantallaName = pantalla?.name || href;
+              
+              return (
+                <CommandGroup key={href} heading={pantallaName}>
+                  {items.map((item, idx) => (
+                    <CommandItem
+                      key={`${href}-${item.name}-${idx}`}
+                      value={`${item.name} ${item.keywords.join(" ")}`}
+                      onSelect={() => {
+                        navigate(item.href);
+                        setOpenSearch(false);
+                      }}
+                    >
+                      {item.icon && <item.icon className="mr-2 h-4 w-4" />}
+                      <span>{item.name}</span>
+                    </CommandItem>
+                  ))}
+                </CommandGroup>
+              );
+            });
+          })()}
         </CommandList>
       </CommandDialog>
 

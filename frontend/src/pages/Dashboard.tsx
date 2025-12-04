@@ -9,10 +9,27 @@ import {
 import { Building2, Users, DollarSign, TrendingUp } from "lucide-react";
 import { apiService } from "@/services/api";
 import { formatCurrency } from "@/lib/utils";
+import { usePermisos } from "@/hooks/usePermisos";
 
 export function Dashboard() {
+  const { tienePermiso } = usePermisos();
   const [loading, setLoading] = useState(true);
   const [stats, setStats] = useState<any>(null);
+
+  // Verificar permisos
+  const puedeListar = tienePermiso("dashboard", "listar");
+
+  // Si no tiene permiso para listar, mostrar mensaje
+  if (!puedeListar) {
+    return (
+      <div className="space-y-6">
+        <div>
+          <h1 className="text-3xl font-bold tracking-tight">Dashboard</h1>
+          <p className="text-muted-foreground">No tiene permiso para acceder a esta sección</p>
+        </div>
+      </div>
+    );
+  }
 
   useEffect(() => {
     const cargarEstadisticas = async () => {

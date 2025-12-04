@@ -237,6 +237,24 @@ class Pais(db.Model):
             'activo': self.activo,
         }
 
+class Interes(db.Model):
+    __tablename__ = 'intereses'
+
+    id = db.Column(db.Integer, primary_key=True)
+    porcentaje = db.Column(db.Float, nullable=False, unique=True)
+    descripcion = db.Column(db.String(100))
+    activo = db.Column(db.Boolean, default=True)
+    fecha_creacion = db.Column(db.DateTime, default=datetime.utcnow)
+
+    def to_dict(self):
+        return {
+            'id': self.id,
+            'porcentaje': self.porcentaje,
+            'descripcion': self.descripcion,
+            'activo': self.activo,
+            'fecha_creacion': self.fecha_creacion.isoformat() if self.fecha_creacion else None,
+        }
+
 class Vendedor(db.Model):
     __tablename__ = 'vendedores'
     
@@ -251,6 +269,34 @@ class Vendedor(db.Model):
     fecha_creacion = db.Column(db.DateTime, default=datetime.utcnow)
     
     ventas = db.relationship('Venta', backref='vendedor', lazy=True)
+    
+    def to_dict(self):
+        return {
+            'id': self.id,
+            'codigo': self.codigo,
+            'nombre': self.nombre,
+            'cedula': self.cedula,
+            'direccion': self.direccion,
+            'telefono': self.telefono,
+            'iniciales': self.iniciales,
+            'activo': self.activo
+        }
+
+class Cobrador(db.Model):
+    __tablename__ = 'cobradores'
+    
+    id = db.Column(db.Integer, primary_key=True)
+    codigo = db.Column(db.String(50), unique=True)
+    nombre = db.Column(db.String(100), nullable=False)
+    cedula = db.Column(db.String(20), unique=True)
+    direccion = db.Column(db.String(255))
+    telefono = db.Column(db.String(20))
+    iniciales = db.Column(db.String(10))
+    activo = db.Column(db.Boolean, default=True)
+    fecha_creacion = db.Column(db.DateTime, default=datetime.utcnow)
+    
+    # Relación con Cobranza - la foreign key está en Cobranza
+    # No usamos backref aquí para evitar conflictos, la relación se define en Cobranza
     
     def to_dict(self):
         return {
@@ -434,7 +480,7 @@ class Cobranza(db.Model):
     numero_factura = db.Column(db.String(100), unique=True)  # Nuevo campo para número de factura
     cuota_id = db.Column(db.Integer, db.ForeignKey('cuotas.id'), nullable=False)
     fecha_cobro = db.Column(db.Date, nullable=False)
-    cobrador_id = db.Column(db.Integer, db.ForeignKey('usuarios.id'))
+    cobrador_id = db.Column(db.Integer, db.ForeignKey('cobradores.id'))
     concepto = db.Column(db.String(255))
     importe_cuota = db.Column(db.Float)
     iva_cobrado = db.Column(db.Float, default=0)
@@ -451,7 +497,7 @@ class Cobranza(db.Model):
     fecha_anulacion = db.Column(db.DateTime)
     usuario_anula_id = db.Column(db.Integer, db.ForeignKey('usuarios.id'))
     
-    cobrador = db.relationship('Usuario', foreign_keys=[cobrador_id])
+    cobrador = db.relationship('Cobrador', foreign_keys=[cobrador_id])
     usuario_anula = db.relationship('Usuario', foreign_keys=[usuario_anula_id])
     
     def to_dict(self):
@@ -473,7 +519,7 @@ class Cobranza(db.Model):
             'nuevo_saldo': self.nuevo_saldo,
             'cierre_caja_id': self.cierre_caja_id,
             'cobrador_id': self.cobrador_id,
-            'cobrador_nombre': self.cobrador.nombre if self.cobrador else None,
+            'cobrador_nombre': self.cobrador.nombre if self.cobrador else "Oficina",
             'fecha_creacion': self.fecha_creacion.isoformat() if self.fecha_creacion else None,
             'anulado': self.anulado,
             'fecha_anulacion': self.fecha_anulacion.isoformat() if self.fecha_anulacion else None,

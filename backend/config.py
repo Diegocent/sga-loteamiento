@@ -13,7 +13,15 @@ class Config:
       pass connect args such as a timeout.
     """
     # Prefer an explicit DATABASE_URL env var; otherwise use backend/db.sqlite
-    default_sqlite_path = os.path.join(basedir, 'db.sqlite')
+    # En Tauri, la base de datos debe estar en la carpeta de recursos de la aplicación
+    if os.getenv('TAURI_APP_RESOURCE_DIR'):
+        # Modo Tauri: usar la carpeta de recursos
+        resource_dir = os.getenv('TAURI_APP_RESOURCE_DIR')
+        default_sqlite_path = os.path.join(resource_dir, 'db.sqlite')
+    else:
+        # Modo desarrollo normal
+        default_sqlite_path = os.path.join(basedir, 'db.sqlite')
+    
     SQLALCHEMY_DATABASE_URI = os.getenv('DATABASE_URL', f'sqlite:///{default_sqlite_path}')
 
     # Engine options: set a reasonable timeout (seconds) and allow check_same_thread

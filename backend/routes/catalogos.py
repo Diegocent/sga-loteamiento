@@ -1,7 +1,7 @@
 from flask import Blueprint, request, jsonify
 from sqlalchemy.exc import IntegrityError
 from datetime import datetime, date
-from models import db, Fraccion, Manzana, Lote, Cliente, Vendedor, TipoComision, Usuario, Pais, Venta
+from models import db, Fraccion, Manzana, Lote, Cliente, Vendedor, Cobrador, TipoComision, Usuario, Pais, Interes, Venta, Cobranza, CierreCaja
 from auth import token_required, admin_required, supervisor_required
 
 catalogos_bp = Blueprint('catalogos', __name__, url_prefix='/api/catalogos')
@@ -462,6 +462,55 @@ def delete_pais(current_user, id):
     db.session.commit()
     return '', 204
 
+
+# ============ INTERESES ============
+
+@catalogos_bp.route('/intereses', methods=['GET'])
+@token_required
+def get_intereses(current_user):
+    """GET /api/catalogos/intereses - Lista todos los intereses"""
+    intereses = Interes.query.filter_by(activo=True).order_by(Interes.porcentaje).all()
+    return jsonify([i.to_dict() for i in intereses]), 200
+
+
+@catalogos_bp.route('/intereses', methods=['POST'])
+@supervisor_required
+def create_interes(current_user):
+    """POST /api/catalogos/intereses - Crea nuevo interes"""
+    data = request.get_json()
+    porcentaje = data.get('porcentaje')
+    if porcentaje is None:
+        return jsonify({'error': 'Porcentaje requerido'}), 400
+
+    try:
+        porcentaje = float(porcentaje)
+    except (ValueError, TypeError):
+        return jsonify({'error': 'Porcentaje debe ser un número'}), 400
+
+    # Verificar que no exista ya un interés con el mismo porcentaje
+    existe = Interes.query.filter_by(porcentaje=porcentaje, activo=True).first()
+    if existe:
+        return jsonify({'error': 'Ya existe un interés con este porcentaje'}), 400
+
+    interes = Interes(
+        porcentaje=porcentaje,
+        descripcion=data.get('descripcion', f'{porcentaje}%'),
+        activo=data.get('activo', True)
+    )
+    db.session.add(interes)
+    db.session.commit()
+    return jsonify(interes.to_dict()), 201
+
+
+@catalogos_bp.route('/intereses/<int:id>', methods=['DELETE'])
+@admin_required
+def delete_interes(current_user, id):
+    """DELETE /api/catalogos/intereses/<id> - Elimina interes"""
+    interes = Interes.query.get_or_404(id)
+    db.session.delete(interes)
+    db.session.commit()
+    return '', 204
+
 @catalogos_bp.route('/clientes/<int:id>', methods=['GET'])
 @token_required
 def get_cliente(current_user, id):
@@ -608,6 +657,97 @@ def delete_vendedor(current_user, id):
     """DELETE /api/catalogos/vendedores/<id> - Elimina vendedor"""
     vendedor = Vendedor.query.get_or_404(id)
     db.session.delete(vendedor)
+    db.session.commit()
+    return '', 204
+
+
+# ============ COBRADORES ============
+
+@catalogos_bp.route('/cobradores', methods=['GET'])
+@token_required
+def get_cobradores(current_user):
+    """GET /api/catalogos/cobradores - Lista todos los cobradores"""
+    cobradores = Cobrador.query.all()
+    return jsonify([c.to_dict() for c in cobradores]), 200
+
+@catalogos_bp.route('/cobradores', methods=['POST'])
+@supervisor_required
+def create_cobrador(current_user):
+    """POST /api/catalogos/cobradores - Crea nuevo cobrador"""
+    data = request.get_json()
+    # Validate unique cedula before inserting to return a field-level error
+    cedula = data.get('cedula')
+    if cedula:
+        existing = Cobrador.query.filter_by(cedula=cedula).first()
+        if existing:
+            return jsonify({'errors': {'cedula': 'Cédula ya registrada'}}), 400
+
+    # Create cobrador without codigo; codigo will be set to the generated id after commit
+    cobrador = Cobrador(
+        nombre=data.get('nombre'),
+        cedula=cedula,
+        direccion=data.get('direccion'),
+        telefono=data.get('telefono'),
+        iniciales=data.get('iniciales'),
+        activo=data.get('activo', True)
+    )
+
+    try:
+        db.session.add(cobrador)
+        db.session.commit()
+    except IntegrityError as ie:
+        db.session.rollback()
+        # Map common unique constraint failures to field-level errors
+        msg = str(ie.orig) if hasattr(ie, 'orig') else str(ie)
+        if 'cedula' in msg.lower():
+            return jsonify({'errors': {'cedula': 'Cédula ya registrada'}}), 400
+        return jsonify({'error': 'Error de integridad en la base de datos', 'detail': msg}), 400
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({'error': 'Error al crear cobrador', 'detail': str(e)}), 500
+
+    # Set codigo to generated id (string)
+    try:
+        cobrador.codigo = str(cobrador.id)
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        # unlikely but map to a friendly error
+        return jsonify({'error': 'Error al asignar código al cobrador'}), 500
+    except Exception:
+        db.session.rollback()
+
+    return jsonify(cobrador.to_dict()), 201
+
+
+@catalogos_bp.route('/cobradores/<int:id>', methods=['GET'])
+@token_required
+def get_cobrador(current_user, id):
+    """GET /api/catalogos/cobradores/<id> - Obtiene detalles de cobrador"""
+    cobrador = Cobrador.query.get_or_404(id)
+    return jsonify(cobrador.to_dict()), 200
+
+@catalogos_bp.route('/cobradores/<int:id>', methods=['PUT'])
+@supervisor_required
+def update_cobrador(current_user, id):
+    """PUT /api/catalogos/cobradores/<id> - Actualiza cobrador"""
+    cobrador = Cobrador.query.get_or_404(id)
+    data = request.get_json()
+
+    for key, value in data.items():
+        if hasattr(cobrador, key):
+            setattr(cobrador, key, value)
+
+    db.session.commit()
+    return jsonify(cobrador.to_dict()), 200
+
+
+@catalogos_bp.route('/cobradores/<int:id>', methods=['DELETE'])
+@supervisor_required
+def delete_cobrador(current_user, id):
+    """DELETE /api/catalogos/cobradores/<id> - Elimina cobrador"""
+    cobrador = Cobrador.query.get_or_404(id)
+    db.session.delete(cobrador)
     db.session.commit()
     return '', 204
 
@@ -908,6 +1048,44 @@ def update_usuario(current_user, id):
 def delete_usuario(current_user, id):
     """DELETE /api/catalogos/usuarios/<id> - Elimina usuario"""
     usuario = Usuario.query.get_or_404(id)
-    db.session.delete(usuario)
-    db.session.commit()
-    return '', 204
+    
+    # Verificar referencias antes de eliminar
+    referencias = []
+    
+    # Verificar CierreCaja (usuario_id es NOT NULL)
+    cierres = CierreCaja.query.filter_by(usuario_id=id).count()
+    if cierres > 0:
+        referencias.append(f"{cierres} cierre(s) de caja")
+    
+    # Verificar Cobranza (cobrador_id o usuario_anula_id)
+    cobranzas_cobrador = Cobranza.query.filter_by(cobrador_id=id).count()
+    cobranzas_anula = Cobranza.query.filter_by(usuario_anula_id=id).count()
+    if cobranzas_cobrador > 0:
+        referencias.append(f"{cobranzas_cobrador} cobranza(s) como cobrador")
+    if cobranzas_anula > 0:
+        referencias.append(f"{cobranzas_anula} cobranza(s) como usuario que anuló")
+    
+    # Verificar Venta (usuario_registra_id o usuario_cambio_id)
+    ventas_registra = Venta.query.filter_by(usuario_registra_id=id).count()
+    ventas_cambio = Venta.query.filter_by(usuario_cambio_id=id).count()
+    if ventas_registra > 0:
+        referencias.append(f"{ventas_registra} venta(s) registrada(s)")
+    if ventas_cambio > 0:
+        referencias.append(f"{ventas_cambio} venta(s) modificada(s)")
+    
+    # Si hay referencias, no se puede eliminar
+    if referencias:
+        mensaje = f"No se puede eliminar el usuario porque tiene referencias en: {', '.join(referencias)}"
+        return jsonify({'error': mensaje}), 400
+    
+    # Si no hay referencias, proceder con la eliminación
+    try:
+        db.session.delete(usuario)
+        db.session.commit()
+        return '', 204
+    except IntegrityError as e:
+        db.session.rollback()
+        return jsonify({'error': 'Error de integridad al eliminar usuario', 'detail': str(e)}), 400
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({'error': 'Error al eliminar usuario', 'detail': str(e)}), 500

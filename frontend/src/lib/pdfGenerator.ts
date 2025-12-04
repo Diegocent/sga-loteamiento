@@ -77,25 +77,28 @@ async function addHeader(doc: jsPDF, titulo: string) {
   return yPos + 35; // Retorna la posición Y donde continuar
 }
 
-// Función para agregar el footer con silueta cyan
+// Función para agregar el footer (deshabilitada - sin footer)
 function addFooter(doc: jsPDF) {
-  const pageHeight = doc.internal.pageSize.getHeight();
-  const pageWidth = doc.internal.pageSize.getWidth();
+  // Footer removido - no se agrega nada
+}
 
-  // Silueta ondulada cyan en la parte inferior
-  doc.setFillColor(COLORS.secondary);
+// Función helper para previsualizar el PDF (sin descarga automática)
+function previewAndSavePDF(doc: jsPDF, filename: string) {
+  // Solo abrir en nueva ventana para previsualizar
+  const pdfBlob = doc.output('blob');
+  const pdfUrl = URL.createObjectURL(pdfBlob);
+  window.open(pdfUrl, '_blank');
+  
+  // NO descargar automáticamente - el usuario puede descargar desde la previsualización
+}
 
-  // Crear efecto de olas
-  const waveHeight = 20;
-  const waveY = pageHeight - waveHeight;
-
-  doc.rect(0, waveY, pageWidth, waveHeight, "F");
-
-  // Agregar curvas para simular olas
-  doc.setFillColor(COLORS.primary);
-  for (let i = 0; i < pageWidth; i += 40) {
-    doc.ellipse(i, waveY + 5, 20, 8, "F");
-  }
+// Función helper para obtener estilos de totales en gamas de grises
+function getTotalStyles() {
+  return { 
+    fillColor: [220, 220, 220], // Gris claro
+    textColor: [0, 0, 0], // Negro
+    fontStyle: "bold"
+  };
 }
 
 // Generar Contrato de Venta
@@ -264,7 +267,7 @@ export async function generarContratoVenta(datosVenta: any) {
 
   addFooter(doc);
 
-  doc.save(`Contrato_${datosVenta.numeroVenta}.pdf`);
+  previewAndSavePDF(doc, `Contrato_${datosVenta.numeroVenta}.pdf`);
 }
 
 // Generar reporte: Saldo por Fracción
@@ -310,7 +313,7 @@ export async function generarReporteSaldoPorFraccion(datos: any) {
     ],
     body,
     theme: "grid",
-    headStyles: { fillColor: COLORS.primary, fontSize: 9 },
+    headStyles: { fillColor: [200, 200, 200], textColor: [0, 0, 0], fontStyle: "bold", fontSize: 9 },
     styles: { fontSize: 8 },
     columnStyles: {
       0: { cellWidth: 10 },
@@ -340,7 +343,7 @@ export async function generarReporteSaldoPorFraccion(datos: any) {
   );
 
   addFooter(doc);
-  doc.save(
+  previewAndSavePDF(doc,
     `Saldo_Fraccion_${(datos.fraccion || "fraccion")
       .toString()
       .replace(/\s+/g, "_")}_${format(
@@ -376,7 +379,7 @@ export async function generarComparativoCobranza(datos: any) {
     head: [["Mes", "Cobranza Ideal", "Cobranza Real", "Diferencia"]],
     body: rows,
     theme: "grid",
-    headStyles: { fillColor: COLORS.primary },
+    headStyles: { fillColor: [200, 200, 200], textColor: [0, 0, 0], fontStyle: "bold" },
     styles: { fontSize: 9 },
     columnStyles: {
       1: { halign: "right" },
@@ -405,7 +408,7 @@ export async function generarComparativoCobranza(datos: any) {
   doc.text(`Diferencia: ${formatCurrency(totalDiff)}`, 150, finalY2 + 10);
 
   addFooter(doc);
-  doc.save(`Comparativo_Cobranza_${format(new Date(), "ddMMyyyy")}.pdf`);
+  previewAndSavePDF(doc, `Comparativo_Cobranza_${format(new Date(), "ddMMyyyy")}.pdf`);
 }
 
 // Generar Estado de Cuenta
@@ -432,39 +435,62 @@ export async function generarEstadoCuenta(datos: any) {
         "Mes",
         "Importe",
         "Interés",
-        "Descuento",
+        "IVA a Pagar",
         "Total",
         "Fec. Pago",
+        "Estado",
         "Saldo",
       ],
     ],
-    body: datos.cuotas.map((c: any) => [
-      c.numero,
-      c.mes,
-      formatCurrency(c.importe),
-      formatCurrency(c.interes),
-      formatCurrency(c.descuento),
-      formatCurrency(c.total),
-      c.fechaPago || "-",
-      formatCurrency(c.saldo),
-    ]),
+    body: datos.cuotas.map((c: any) => {
+      const estado = c.estado || (c.fechaPago ? 'Pagada' : 'Pendiente');
+      return [
+        c.numero,
+        c.mes,
+        formatCurrency(c.importe),
+        formatCurrency(c.interes),
+        formatCurrency(c.iva || 0),
+        formatCurrency(c.total),
+        c.fechaPago || "-",
+        estado,
+        formatCurrency(c.saldo),
+      ];
+    }),
     theme: "grid",
-    headStyles: { fillColor: COLORS.primary },
+    headStyles: { fillColor: [200, 200, 200], textColor: [0, 0, 0], fontStyle: "bold" },
     styles: { fontSize: 8 },
+    columnStyles: {
+      7: { cellWidth: 30 }, // Estado column
+    },
   });
 
   // Agregar totales
   const finalY = (doc as any).lastAutoTable?.finalY || yPos + 20;
   let totalY = finalY + 10;
   
-  // Calcular totales
+  // Calcular totales usando el estado de cada cuota
+  const cuotasPagadas = datos.cuotas.filter((c: any) => {
+    const estado = c.estado || (c.fechaPago ? 'Pagada' : 'Pendiente');
+    return estado === 'Pagada';
+  });
+  
+  const cuotasPendientes = datos.cuotas.filter((c: any) => {
+    const estado = c.estado || (c.fechaPago ? 'Pagada' : 'Pendiente');
+    return estado !== 'Pagada';
+  });
+  
+  // Usar totales del backend si están disponibles, sino calcular
   const totales = {
     totalImporte: datos.cuotas.reduce((sum: number, c: any) => sum + (c.importe || 0), 0),
     totalInteres: datos.cuotas.reduce((sum: number, c: any) => sum + (c.interes || 0), 0),
-    totalDescuento: datos.cuotas.reduce((sum: number, c: any) => sum + (c.descuento || 0), 0),
+    totalIva: datos.cuotas.reduce((sum: number, c: any) => sum + (c.iva || 0), 0),
     totalCuotas: datos.cuotas.reduce((sum: number, c: any) => sum + (c.total || 0), 0),
-    totalPagado: datos.cuotas.filter((c: any) => c.fechaPago).reduce((sum: number, c: any) => sum + (c.total || 0), 0),
-    totalAdeudado: datos.cuotas.filter((c: any) => !c.fechaPago).reduce((sum: number, c: any) => sum + (c.saldo || c.total || 0), 0)
+    totalPagado: datos.total_pagado !== undefined 
+      ? datos.total_pagado 
+      : cuotasPagadas.reduce((sum: number, c: any) => sum + (c.total || 0), 0),
+    totalAdeudado: datos.total_adeudado !== undefined 
+      ? datos.total_adeudado 
+      : cuotasPendientes.reduce((sum: number, c: any) => sum + (c.saldo || c.total || 0), 0)
   };
 
   doc.setFontSize(9);
@@ -478,7 +504,7 @@ export async function generarEstadoCuenta(datos: any) {
   totalY += 5;
   doc.text(`Total Interés: ${formatCurrency(totales.totalInteres)}`, 25, totalY);
   totalY += 5;
-  doc.text(`Total Descuento: ${formatCurrency(totales.totalDescuento)}`, 25, totalY);
+  doc.text(`Total IVA: ${formatCurrency(totales.totalIva)}`, 25, totalY);
   totalY += 5;
   doc.setFont("helvetica", "bold");
   doc.text(`Total Cuotas: ${formatCurrency(totales.totalCuotas)}`, 25, totalY);
@@ -491,7 +517,7 @@ export async function generarEstadoCuenta(datos: any) {
   doc.setTextColor(COLORS.text);
 
   addFooter(doc);
-  doc.save(`Estado_Cuenta_${datos.cliente.nombre.replace(/\s+/g, '_')}.pdf`);
+  previewAndSavePDF(doc, `Estado_Cuenta_${datos.cliente.nombre.replace(/\s+/g, '_')}.pdf`);
 }
 
 // Generar Planilla de Caja
@@ -563,8 +589,8 @@ export async function generarPlanillaCaja(cierre: CierreCaja, cobranzas: Pago[])
       ],
     ],
     theme: "grid",
-    headStyles: { fillColor: COLORS.primary, fontSize: 8 },
-    footStyles: { fillColor: COLORS.lightGray, fontStyle: "bold", fontSize: 9 },
+    headStyles: { fillColor: [200, 200, 200], textColor: [0, 0, 0], fontStyle: "bold", fontSize: 8 },
+    footStyles: { fillColor: [220, 220, 220], textColor: [0, 0, 0], fontStyle: "bold", fontSize: 9 },
     styles: { fontSize: 7 },
     columnStyles: {
       0: { cellWidth: 10 },
@@ -599,7 +625,7 @@ export async function generarPlanillaCaja(cierre: CierreCaja, cobranzas: Pago[])
   window.open(pdfUrl, '_blank');
   
   // También ofrecer descarga
-  doc.save(
+  previewAndSavePDF(doc,
     `Planilla_Caja_${cierre.numeroPlanilla}_${format(
       new Date(cierre.fechaCierre),
       "ddMMyyyy"
@@ -614,9 +640,12 @@ export async function generarClientesAtrasados(datos: any) {
   let yPos = await addHeader(doc, "Informe de Clientes Atrasados");
 
   doc.setFontSize(10);
-  doc.text(`Fracción: ${datos.fraccion}`, 20, yPos);
-  doc.text(`Vencidos Hasta el: ${datos.fechaCorte}`, 240, yPos);
+  doc.text(`Fracción: ${datos.fraccion || datos.nombreFraccion || ""}`, 20, yPos);
+  doc.text(`Vencidos Hasta el: ${datos.fechaCorte || datos.fecha || ""}`, 240, yPos);
   yPos += 10;
+
+  // Asegurar que datos sea un array
+  const clientes = Array.isArray(datos) ? datos : (datos.clientes || []);
 
   autoTable(doc, {
     startY: yPos,
@@ -625,38 +654,67 @@ export async function generarClientesAtrasados(datos: any) {
         "Manzana, Lote y Titular",
         "Dirección",
         "Teléfono",
-        "Vto Ult Pago",
-        "Fec. Ult Pago",
-        "Ult Pagada",
-        "Ult Atras",
-        "Atraso",
-        "Importe Cuotas+Iva",
-        "Intereses +Iva",
-        "Total Deuda",
-        "Observación",
+        "Meses Vencidos",
+        "Última Cuota",
+        "Fec. Ult. Pago",
+        "Días Atrasados",
+        "Pto. Pagado",
+        "Precio",
+        "Saldo",
+        "% Pago",
+        "Total Intereses + Multa",
+        "Total a Reclamar",
       ],
     ],
-    body: datos.map((c: any) => [
-      `${c.manzana}, ${c.lote}\n${c.cliente}`,
-      c.direccion,
-      c.telefono,
-      c.vtoUltPago,
-      c.fecUltPago,
-      c.ultPagada,
-      c.ultAtras,
-      c.atraso,
-      formatCurrency(c.importeCuotas),
-      formatCurrency(c.intereses),
-      formatCurrency(c.totalDeuda),
-      c.observacion,
+    body: clientes.map((c: any) => [
+      `${c.manzana || ""}, ${c.lote || ""}\n${c.cliente || c.titular || ""}`,
+      c.direccion || c.direccionParticular || "-",
+      c.telefono || c.telefonoParticular || c.telefonoMovil || "-",
+      c.mesesVencidos || c.mesesAtrasados || "0",
+      c.ultimaCuota || c.ultPagada || "-",
+      c.fecUltPago || c.fechaUltimoPago || "-",
+      c.diasAtrasados || c.atraso || "0",
+      formatCurrency(c.ptoPagado || c.totalPagado || 0),
+      formatCurrency(c.precio || c.precioVenta || 0),
+      formatCurrency(c.saldo || 0),
+      `${((c.ptoPagado || 0) / (c.precio || 1) * 100).toFixed(1)}%`,
+      formatCurrency(c.totalIntereses || c.intereses || 0),
+      formatCurrency(c.totalReclamar || c.totalDeuda || 0),
     ]),
     theme: "grid",
-    headStyles: { fillColor: COLORS.primary },
+    headStyles: { fillColor: [200, 200, 200], textColor: [0, 0, 0], fontStyle: "bold" },
     styles: { fontSize: 6 },
   });
 
+  // Agregar totales
+  const finalY = (doc as any).lastAutoTable?.finalY || yPos + 50;
+  doc.setFont("helvetica", "bold");
+  doc.text("RESUMEN:", 20, finalY + 10);
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(8);
+  
+  const totales = {
+    totalPrecio: clientes.reduce((sum: number, c: any) => sum + (c.precio || c.precioVenta || 0), 0),
+    totalPagado: clientes.reduce((sum: number, c: any) => sum + (c.ptoPagado || c.totalPagado || 0), 0),
+    totalSaldo: clientes.reduce((sum: number, c: any) => sum + (c.saldo || 0), 0),
+    totalIntereses: clientes.reduce((sum: number, c: any) => sum + (c.totalIntereses || c.intereses || 0), 0),
+    totalReclamar: clientes.reduce((sum: number, c: any) => sum + (c.totalReclamar || c.totalDeuda || 0), 0),
+  };
+
+  let totalY = finalY + 18;
+  doc.text(`Total Precio: ${formatCurrency(totales.totalPrecio)}`, 25, totalY);
+  totalY += 5;
+  doc.text(`Total Pagado: ${formatCurrency(totales.totalPagado)}`, 25, totalY);
+  totalY += 5;
+  doc.text(`Total Saldo: ${formatCurrency(totales.totalSaldo)}`, 25, totalY);
+  totalY += 5;
+  doc.text(`Total Intereses + Multa: ${formatCurrency(totales.totalIntereses)}`, 25, totalY);
+  totalY += 5;
+  doc.setFont("helvetica", "bold");
+  doc.text(`Total a Reclamar: ${formatCurrency(totales.totalReclamar)}`, 25, totalY);
+
   addFooter(doc);
-  doc.save(`Clientes_Atrasados_${datos.fecha}.pdf`);
+  previewAndSavePDF(doc, `Clientes_Atrasados_${datos.fecha || datos.fechaCorte || format(new Date(), "ddMMyyyy")}.pdf`);
 }
 
 // Generar Liquidación de Comisión por Vendedor
@@ -716,7 +774,7 @@ export async function generarLiquidacionComision(datos: any) {
   });
 
   addFooter(doc);
-  doc.save(`Liquidacion_Comision_${datos.fechaDesde}_${datos.fechaHasta}.pdf`);
+  previewAndSavePDF(doc, `Liquidacion_Comision_${datos.fechaDesde}_${datos.fechaHasta}.pdf`);
 }
 
 // Generar Registro de Lotes por Cliente
@@ -736,24 +794,53 @@ export async function generarRegistroLotes(datos: any) {
   autoTable(doc, {
     startY: yPos,
     head: [
-      ["Fecha", "Cobrador", "Cuota", "Importe", "Interés", "Total", "Saldo"],
+      ["Fecha", "Cobrador", "Cuota", "Importe", "Interés", "Descuento", "Total", "Fec. Pago", "Saldo"],
     ],
     body: datos.pagos.map((p: any) => [
       p.fecha,
-      p.cobrador,
+      p.cobrador || "Oficina",
       p.cuota,
       formatCurrency(p.importe),
       formatCurrency(p.interes),
+      formatCurrency(p.descuento || 0),
       formatCurrency(p.total),
+      p.fechaPago || "-",
       formatCurrency(p.saldo),
     ]),
     theme: "grid",
-    headStyles: { fillColor: COLORS.primary },
+    headStyles: { fillColor: [200, 200, 200], textColor: [0, 0, 0], fontStyle: "bold" },
     styles: { fontSize: 9 },
   });
 
+  // Agregar totales
+  const finalY = (doc as any).lastAutoTable?.finalY || yPos + 20;
+  let totalY = finalY + 10;
+  
+  const totales = {
+    totalImporte: datos.pagos.reduce((sum: number, p: any) => sum + (p.importe || 0), 0),
+    totalInteres: datos.pagos.reduce((sum: number, p: any) => sum + (p.interes || 0), 0),
+    totalDescuento: datos.pagos.reduce((sum: number, p: any) => sum + (p.descuento || 0), 0),
+    totalPagado: datos.pagos.reduce((sum: number, p: any) => sum + (p.total || 0), 0),
+  };
+
+  doc.setFontSize(9);
+  doc.setFont("helvetica", "bold");
+  doc.text("RESUMEN:", 20, totalY);
+  totalY += 6;
+  
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(8);
+  doc.text(`Total Importe: ${formatCurrency(totales.totalImporte)}`, 25, totalY);
+  totalY += 5;
+  doc.text(`Total Interés: ${formatCurrency(totales.totalInteres)}`, 25, totalY);
+  totalY += 5;
+  doc.text(`Total Descuento: ${formatCurrency(totales.totalDescuento)}`, 25, totalY);
+  totalY += 5;
+  doc.setFont("helvetica", "bold");
+  doc.text(`Total Pagado: ${formatCurrency(totales.totalPagado)}`, 25, totalY);
+
   addFooter(doc);
-  doc.save(`Registro_Lotes_${datos.cliente}.pdf`);
+  previewAndSavePDF(doc, `Registro_Lotes_${datos.cliente}.pdf`);
 }
 
 // Generar Listado de Clientes para Reclamo
@@ -801,12 +888,12 @@ export async function generarListadoReclamo(datos: any) {
       c.observacion,
     ]),
     theme: "grid",
-    headStyles: { fillColor: COLORS.primary },
+    headStyles: { fillColor: [200, 200, 200], textColor: [0, 0, 0], fontStyle: "bold" },
     styles: { fontSize: 6 },
   });
 
   addFooter(doc);
-  doc.save(`Listado_Reclamo_${datos.fecha}.pdf`);
+  previewAndSavePDF(doc, `Listado_Reclamo_${datos.fecha}.pdf`);
 }
 
 // Generar reporte: Ventas por Período
@@ -853,7 +940,7 @@ export async function generarVentasPeriodo(datos: any) {
     ],
     body: tableData,
     theme: "grid",
-    headStyles: { fillColor: COLORS.primary },
+    headStyles: { fillColor: [200, 200, 200], textColor: [0, 0, 0], fontStyle: "bold" },
     styles: { fontSize: 8 },
   });
 
@@ -875,7 +962,7 @@ export async function generarVentasPeriodo(datos: any) {
   );
 
   addFooter(doc);
-  doc.save(`Ventas_Periodo_${datos.fechaDesde}_${datos.fechaHasta}.pdf`);
+  previewAndSavePDF(doc, `Ventas_Periodo_${datos.fechaDesde}_${datos.fechaHasta}.pdf`);
 }
 
 // Generar reporte: Cobranzas por Período
@@ -920,7 +1007,7 @@ export async function generarCobranzasPeriodo(datos: any) {
     ],
     body: tableData,
     theme: "grid",
-    headStyles: { fillColor: COLORS.primary },
+    headStyles: { fillColor: [200, 200, 200], textColor: [0, 0, 0], fontStyle: "bold" },
     styles: { fontSize: 8 },
   });
 
@@ -956,68 +1043,72 @@ export async function generarCobranzasPeriodo(datos: any) {
   );
 
   addFooter(doc);
-  doc.save(
+  previewAndSavePDF(doc,
     `Cobranzas_Periodo_${datos.fechaDesde}_${datos.fechaHasta}.pdf`
   );
 }
 
-// Generar reporte: Lotes Disponibles
+// Generar reporte: Consulta de Lotes (Inventario)
 export async function generarLotesDisponibles(datos: any) {
   const doc = new jsPDF("landscape");
-  let yPos = await addHeader(doc, "Reporte de Lotes Disponibles");
+  let yPos = await addHeader(doc, "Consulta de Lotes");
 
   doc.setFontSize(10);
   doc.text(
-    `Fecha: ${format(new Date(), "dd/MM/yyyy")}`,
+    `Fracción: ${datos.fraccion || datos.nombreFraccion || "Todas"}`,
     20,
     yPos
   );
   yPos += 10;
 
   const tableData = (datos.lotes || []).map((l: any) => [
-    l.fraccion,
-    l.manzana,
-    l.lote,
-    `${l.superficie} m²`,
-    formatCurrency(l.precio),
-    l.estado,
-    l.observaciones || "",
+    l.fraccion || l.nombreFraccion || "-",
+    l.manzana || "-",
+    l.lote || l.numero || "-",
+    l.cuenta || l.cuentaCatastral || "-",
+    l.frente ? `${l.frente} m` : "-",
+    l.fondo ? `${l.fondo} m` : "-",
+    l.ladoA ? `${l.ladoA} m` : "-",
+    l.ladoB ? `${l.ladoB} m` : "-",
+    l.superficie ? `${l.superficie} m²` : "-",
+    formatCurrency(l.precio || 0),
+    l.estado || "-",
   ]);
 
   autoTable(doc, {
     startY: yPos,
     head: [
-      ["Fracción", "Manzana", "Lote", "Superficie", "Precio", "Estado", "Observaciones"],
+      ["Fracción", "Manzana", "Lote", "Cuenta", "Frente", "Fondo", "Lado A", "Lado B", "Superficie", "Precio", "Estado"],
     ],
     body: tableData,
     theme: "grid",
-    headStyles: { fillColor: COLORS.primary },
-    styles: { fontSize: 8 },
+    headStyles: { fillColor: [200, 200, 200], textColor: [0, 0, 0], fontStyle: "bold" },
+    styles: { fontSize: 7 },
   });
 
   // Totales
   const finalY = (doc as any).lastAutoTable.finalY || yPos + 50;
   doc.setFont("helvetica", "bold");
-  doc.text("Resumen:", 20, finalY + 10);
+  doc.text("RESUMEN:", 20, finalY + 10);
   doc.setFont("helvetica", "normal");
-  doc.text(
-    `Total Lotes: ${datos.resumen?.totalLotes || 0}`,
-    20,
-    finalY + 18
-  );
-  doc.text(
-    `Superficie Total: ${datos.resumen?.totalSuperficie || 0} m²`,
-    20,
-    finalY + 26
-  );
-  doc.text(
-    `Valor Total: ${formatCurrency(datos.resumen?.valorTotal || 0)}`,
-    20,
-    finalY + 34
-  );
+  doc.setFontSize(8);
+  
+  const totales = {
+    totalLotes: datos.lotes?.length || 0,
+    totalSuperficie: (datos.lotes || []).reduce((sum: number, l: any) => sum + (Number(l.superficie) || 0), 0),
+    valorTotal: (datos.lotes || []).reduce((sum: number, l: any) => sum + (Number(l.precio) || 0), 0),
+  };
+
+  let totalY = finalY + 18;
+  doc.text(`Total Lotes: ${totales.totalLotes}`, 25, totalY);
+  totalY += 5;
+  doc.text(`Superficie Total: ${totales.totalSuperficie.toFixed(2)} m²`, 25, totalY);
+  totalY += 5;
+  doc.setFont("helvetica", "bold");
+  doc.text(`Valor Total: ${formatCurrency(totales.valorTotal)}`, 25, totalY);
 
   addFooter(doc);
-  doc.save(`Lotes_Disponibles_${format(new Date(), "ddMMyyyy")}.pdf`);
+  previewAndSavePDF(doc, `Consulta_Lotes_${format(new Date(), "ddMMyyyy")}.pdf`);
 }
 
 // Actualizar Consulta Transferencias para usar formato del backend
@@ -1062,7 +1153,7 @@ export async function generarConsultaTransferencias(datos: any) {
     ],
     body: tableData,
     theme: "grid",
-    headStyles: { fillColor: COLORS.primary },
+    headStyles: { fillColor: [200, 200, 200], textColor: [0, 0, 0], fontStyle: "bold" },
     styles: { fontSize: 8 },
   });
 
@@ -1078,7 +1169,7 @@ export async function generarConsultaTransferencias(datos: any) {
   );
 
   addFooter(doc);
-  doc.save(
+  previewAndSavePDF(doc,
     `Consulta_Transferencias_${format(new Date(), "ddMMyyyy")}.pdf`
   );
 }
@@ -1113,7 +1204,7 @@ export async function generarPlanillaCajaReporte(datos: any) {
     head: [["Venta N°", "F M L", "Hora", "Cliente", "Concepto", "Cuota", "Mes", "Importe", "Interés", "Total"]],
     body: tableData,
     theme: "grid",
-    headStyles: { fillColor: COLORS.primary },
+    headStyles: { fillColor: [200, 200, 200], textColor: [0, 0, 0], fontStyle: "bold" },
     styles: { fontSize: 8 },
   });
 
@@ -1126,7 +1217,7 @@ export async function generarPlanillaCajaReporte(datos: any) {
   doc.text(`Total General: ${formatCurrency((datos.resumen?.total_cobrado || 0) + (datos.resumen?.total_interes || 0))}`, 20, finalY + 34);
 
   addFooter(doc);
-  doc.save(`Planilla_Caja_${datos.fecha || format(new Date(), "ddMMyyyy")}.pdf`);
+  previewAndSavePDF(doc, `Planilla_Caja_${datos.fecha || format(new Date(), "ddMMyyyy")}.pdf`);
 }
 
 // Generar reporte: Cobranzas Realizadas
@@ -1162,12 +1253,12 @@ export async function generarCobranzasRealizadas(datos: any) {
     head: [["Fecha", "Fracción", "M-L", "Cliente", "N° Recibo", "Cuota", "Total"]],
     body: tableData,
     theme: "grid",
-    headStyles: { fillColor: COLORS.primary },
+    headStyles: { fillColor: [200, 200, 200], textColor: [0, 0, 0], fontStyle: "bold" },
     styles: { fontSize: 8 },
   });
 
   addFooter(doc);
-  doc.save(`Cobranzas_Realizadas_${format(new Date(), "ddMMyyyy")}.pdf`);
+  previewAndSavePDF(doc, `Cobranzas_Realizadas_${format(new Date(), "ddMMyyyy")}.pdf`);
 }
 
 // Generar reporte: Consulta de Vencimientos
@@ -1194,7 +1285,7 @@ export async function generarConsultaVencimientos(datos: any) {
     head: [["Vencimiento", "Cuota", "Mora", "Importe", "IVA", "Intereses", "Total"]],
     body: tableData,
     theme: "grid",
-    headStyles: { fillColor: COLORS.primary },
+    headStyles: { fillColor: [200, 200, 200], textColor: [0, 0, 0], fontStyle: "bold" },
     styles: { fontSize: 8 },
   });
 
@@ -1210,7 +1301,7 @@ export async function generarConsultaVencimientos(datos: any) {
   doc.text(`Total a pagar: ${formatCurrency(resumen.totalGeneral || 0)}`, 20, finalY + 50);
 
   addFooter(doc);
-  doc.save(`Consulta_Vencimientos_${format(new Date(), "ddMMyyyy")}.pdf`);
+  previewAndSavePDF(doc, `Consulta_Vencimientos_${format(new Date(), "ddMMyyyy")}.pdf`);
 }
 
 // Generar reporte: Planilla General de Rendición al Propietario
@@ -1265,7 +1356,7 @@ export async function generarRendicionPropietario(datos: any) {
       head: [["Fecha", "M-L", "Cliente", "Cuota", "Mes", "Importe", "Interés", "Desc. Cap.", "Desc. Int.", "Total", "IVA Int.", "Comisión", "Neto"]],
       body: tableData,
       theme: "grid",
-      headStyles: { fillColor: COLORS.primary },
+      headStyles: { fillColor: [200, 200, 200], textColor: [0, 0, 0], fontStyle: "bold" },
       styles: { fontSize: 7 },
     });
 
@@ -1291,7 +1382,7 @@ export async function generarRendicionPropietario(datos: any) {
   // Usar fechas formateadas para el nombre del archivo
   const fechaDesdeFile = datos.fechaDesde?.replace(/-/g, '') || format(new Date(), "yyyyMMdd");
   const fechaHastaFile = datos.fechaHasta?.replace(/-/g, '') || format(new Date(), "yyyyMMdd");
-  doc.save(`Rendicion_Propietario_${fechaDesdeFile}_${fechaHastaFile}.pdf`);
+  previewAndSavePDF(doc, `Rendicion_Propietario_${fechaDesdeFile}_${fechaHastaFile}.pdf`);
 }
 
 // Generar reporte: Presupuesto de Cobranza
@@ -1327,7 +1418,7 @@ export async function generarPresupuestoCobranza(datos: any) {
     head: [["Fracción", "M-L", "Cliente", "Cuota", "Vencimiento", "Importe", "IVA", "Interés", "Total"]],
     body: tableData,
     theme: "grid",
-    headStyles: { fillColor: COLORS.primary },
+    headStyles: { fillColor: [200, 200, 200], textColor: [0, 0, 0], fontStyle: "bold" },
     styles: { fontSize: 8 },
   });
 
@@ -1343,7 +1434,7 @@ export async function generarPresupuestoCobranza(datos: any) {
   doc.text(`Total a pagar: ${formatCurrency(resumen.totalGeneral || 0)}`, 20, finalY + 50);
 
   addFooter(doc);
-  doc.save(`Presupuesto_Cobranza_${datos.mes || format(new Date(), "yyyy-MM")}.pdf`);
+  previewAndSavePDF(doc, `Presupuesto_Cobranza_${datos.mes || format(new Date(), "yyyy-MM")}.pdf`);
 }
 
 // Generar reporte: Clientes por Fracción
@@ -1373,7 +1464,7 @@ export async function generarClientesPorFraccion(datos: any) {
       head: [["Cliente", "M-L", "Venta N°", "Precio"]],
       body: tableData,
       theme: "grid",
-      headStyles: { fillColor: COLORS.primary },
+      headStyles: { fillColor: [200, 200, 200], textColor: [0, 0, 0], fontStyle: "bold" },
       styles: { fontSize: 9 },
     });
 
@@ -1381,7 +1472,7 @@ export async function generarClientesPorFraccion(datos: any) {
   }
 
   addFooter(doc);
-  doc.save(`Clientes_Por_Fraccion_${format(new Date(), "ddMMyyyy")}.pdf`);
+  previewAndSavePDF(doc, `Clientes_Por_Fraccion_${format(new Date(), "ddMMyyyy")}.pdf`);
 }
 
 // Generar reporte: Consulta de Fracciones
@@ -1405,12 +1496,12 @@ export async function generarConsultaFracciones(datos: any) {
     head: [["Nombre", "Número", "Finca", "Padrón", "Dpto.", "Distrito", "Sup. Lotes", "Sup. C"]],
     body: tableData,
     theme: "grid",
-    headStyles: { fillColor: COLORS.primary },
+    headStyles: { fillColor: [200, 200, 200], textColor: [0, 0, 0], fontStyle: "bold" },
     styles: { fontSize: 8 },
   });
 
   addFooter(doc);
-  doc.save(`Consulta_Fracciones_${format(new Date(), "ddMMyyyy")}.pdf`);
+  previewAndSavePDF(doc, `Consulta_Fracciones_${format(new Date(), "ddMMyyyy")}.pdf`);
 }
 
 // Generar reporte: Cuadro Anual de Ingresos
@@ -1433,7 +1524,7 @@ export async function generarCuadroAnualIngresos(datos: any) {
     head: [["Mes", "Cantidad Cobranzas", "Total Ingresos"]],
     body: tableData,
     theme: "grid",
-    headStyles: { fillColor: COLORS.primary },
+    headStyles: { fillColor: [200, 200, 200], textColor: [0, 0, 0], fontStyle: "bold" },
     styles: { fontSize: 10 },
   });
 
@@ -1442,7 +1533,7 @@ export async function generarCuadroAnualIngresos(datos: any) {
   doc.text(`Total Anual: ${formatCurrency(datos.totalAnual || 0)}`, 20, finalY + 10);
 
   addFooter(doc);
-  doc.save(`Cuadro_Anual_Ingresos_${datos.anio || new Date().getFullYear()}.pdf`);
+  previewAndSavePDF(doc, `Cuadro_Anual_Ingresos_${datos.anio || new Date().getFullYear()}.pdf`);
 }
 
 // Generar reporte: Documentos a cobrar
@@ -1469,10 +1560,10 @@ export async function generarDocumentosCobrar(datos: any) {
     head: [["Fecha", "Cliente", "Venta", "Fracción", "Manzana", "Lote", "Importe"]],
     body: tableData,
     theme: "grid",
-    headStyles: { fillColor: COLORS.primary },
+    headStyles: { fillColor: [200, 200, 200], textColor: [0, 0, 0], fontStyle: "bold" },
     styles: { fontSize: 8 },
   });
 
   addFooter(doc);
-  doc.save(`Documentos_Cobrar_${format(new Date(), "ddMMyyyy")}.pdf`);
+  previewAndSavePDF(doc, `Documentos_Cobrar_${format(new Date(), "ddMMyyyy")}.pdf`);
 }

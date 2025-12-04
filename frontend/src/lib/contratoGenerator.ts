@@ -466,7 +466,11 @@ export async function generarContratoPersonalizado(
     }
 
     // Guardar PDF
-    pdf.save(`Contrato_${datosVenta.numeroVenta || "N/A"}.pdf`);
+    // Solo previsualizar (sin descarga automática)
+    const pdfBlob = pdf.output('blob');
+    const pdfUrl = URL.createObjectURL(pdfBlob);
+    window.open(pdfUrl, '_blank');
+    // NO descargar automáticamente - el usuario puede descargar desde la previsualización
     
     // Limpiar: remover el contenedor del DOM
     if (container.parentNode) {
