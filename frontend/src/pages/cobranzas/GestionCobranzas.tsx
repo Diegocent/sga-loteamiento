@@ -2,15 +2,65 @@
 
 import { useState, useEffect } from "react"
 import { Button } from "@/components/ui/button"
-import { Plus } from "lucide-react"
+import { Plus, Check, X } from "lucide-react"
 import { apiService } from "@/services/api"
 import { ListaCobranzas } from "./components/ListaCobranzas"
 import { FormularioCobranza } from "./components/FormularioCobranza"
+import { usePermisos } from "@/hooks/usePermisos"
+import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert"
 
 export function GestionCobranzas() {
+  const { tienePermiso } = usePermisos()
   const [showForm, setShowForm] = useState(false)
   const [cobranzas, setCobranzas] = useState<any[]>([])
   const [loading, setLoading] = useState(false)
+  
+  // Notification state
+  const [notification, setNotification] = useState<{
+    type: "success" | "error" | null;
+    title?: string;
+    message: string;
+  }>({ type: null, message: "" });
+
+  const showNotification = (
+    type: "success" | "error",
+    message?: string,
+    title?: string
+  ) => {
+    if (type === "success") {
+      setNotification({
+        type,
+        title: title ?? "Proceso Completado",
+        message: message ?? "",
+      });
+    } else {
+      setNotification({
+        type,
+        title: title ?? "Error",
+        message: message ?? "",
+      });
+    }
+    // Auto-hide after 5 seconds
+    setTimeout(() => {
+      setNotification({ type: null, message: "" });
+    }, 5000);
+  };
+
+  // Verificar permisos
+  const puedeListar = tienePermiso("cobranzas", "listar")
+  const puedeAgregar = tienePermiso("cobranzas", "agregar")
+
+  // Si no tiene permiso para listar, mostrar mensaje
+  if (!puedeListar) {
+    return (
+      <div className="space-y-6">
+        <div>
+          <h1 className="text-3xl font-bold tracking-tight">Gestión de Cobranzas</h1>
+          <p className="text-muted-foreground">No tiene permiso para acceder a esta sección</p>
+        </div>
+      </div>
+    )
+  }
 
   // Cargar cobranzas al montar el componente
   useEffect(() => {
@@ -54,12 +104,46 @@ export function GestionCobranzas() {
 
   return (
     <div className="space-y-6">
+      {notification.type && (
+        <div className="fixed top-4 right-4 z-50 w-full max-w-sm px-4">
+          <Alert
+            className={
+              notification.type === "success"
+                ? "border border-green-600 bg-green-50"
+                : "border border-red-600 bg-red-50"
+            }
+            variant="default"
+          >
+            {notification.type === "success" ? (
+              <Check className="size-4 text-green-700" />
+            ) : (
+              <X className="size-4 text-red-700" />
+            )}
+            <AlertTitle
+              className={
+                notification.type === "success" ? "text-green-700" : "text-red-700"
+              }
+            >
+              {notification.title ??
+                (notification.type === "success" ? "Proceso Completado" : "Error")}
+            </AlertTitle>
+            <AlertDescription
+              className={
+                notification.type === "success" ? "text-green-700" : "text-red-700"
+              }
+            >
+              {notification.message}
+            </AlertDescription>
+          </Alert>
+        </div>
+      )}
+
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-3xl font-bold tracking-tight">Gestión de Cobranzas</h1>
           <p className="text-muted-foreground">Registro y consulta de pagos de cuotas</p>
         </div>
-        {!showForm && (
+        {!showForm && puedeAgregar && (
           <Button onClick={() => setShowForm(true)}>
             <Plus className="mr-2 h-4 w-4" />
             Generar Nuevo Cobro
@@ -72,9 +156,14 @@ export function GestionCobranzas() {
           cobranzas={cobranzas} 
           loading={loading} 
           onCobranzaAnulada={handleCobranzaGuardada}
+          showNotification={showNotification}
         />
       ) : (
-        <FormularioCobranza onCancel={() => setShowForm(false)} onSuccess={handleCobranzaGuardada} />
+        <FormularioCobranza 
+          onCancel={() => setShowForm(false)} 
+          onSuccess={handleCobranzaGuardada}
+          showNotification={showNotification}
+        />
       )}
     </div>
   )

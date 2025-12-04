@@ -8,6 +8,7 @@ import { esGridLocale } from "@/lib/gridLocale"
 import { apiService } from "@/services/api"
 import { formatCurrency } from "@/lib/utils"
 import { Plus, Eye, Edit } from "lucide-react"
+import { usePermisos } from "@/hooks/usePermisos"
 
 interface VentasTableProps {
   onNewVenta: () => void
@@ -68,24 +69,56 @@ const ventasColumns: GridColDef[] = [
     field: "actions",
     headerName: "Acciones",
     width: 120,
-    renderCell: (params: any) => (
-      <div className="flex gap-2">
-        <Button size="sm" variant="ghost" onClick={() => params.row.onView?.(params.row)} title="Ver detalles">
-          <Eye className="h-4 w-4" />
-        </Button>
-        {params.row.onEdit && (
-          <Button size="sm" variant="ghost" onClick={() => params.row.onEdit?.(params.row)} title="Editar">
-            <Edit className="h-4 w-4" />
-          </Button>
-        )}
-      </div>
-    ),
+    renderCell: (params: any) => {
+      const puedeVerAccion = params.row.puedeVer !== false
+      const puedeEditarAccion = params.row.puedeEditar !== false && params.row.onEdit
+      
+      if (!puedeVerAccion && !puedeEditarAccion) {
+        return null
+      }
+      
+      return (
+        <div className="flex gap-2">
+          {puedeVerAccion && (
+            <Button size="sm" variant="ghost" onClick={() => params.row.onView?.(params.row)} title="Ver detalles">
+              <Eye className="h-4 w-4" />
+            </Button>
+          )}
+          {puedeEditarAccion && (
+            <Button size="sm" variant="ghost" onClick={() => params.row.onEdit?.(params.row)} title="Editar">
+              <Edit className="h-4 w-4" />
+            </Button>
+          )}
+        </div>
+      )
+    },
   },
 ]
 
 export function VentasTable({ onNewVenta, onViewVenta, onEditVenta }: VentasTableProps) {
+  const { tienePermiso } = usePermisos()
   const [ventas, setVentas] = useState<any[]>([])
   const [loading, setLoading] = useState(false)
+
+  // Verificar permisos
+  const puedeListar = tienePermiso("ventas", "listar")
+  const puedeAgregar = tienePermiso("ventas", "agregar")
+  const puedeVer = tienePermiso("ventas", "ver")
+  const puedeEditar = tienePermiso("ventas", "editar")
+
+  // Si no tiene permiso para listar, mostrar mensaje
+  if (!puedeListar) {
+    return (
+      <Card>
+        <CardHeader>
+          <CardTitle>Registro de Ventas</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <p className="text-muted-foreground">No tiene permiso para acceder a esta sección</p>
+        </CardContent>
+      </Card>
+    )
+  }
 
   const normalizeVentas = async (ventasRaw: any[]) => {
     const ventasArr = (ventasRaw as any[]) || []
@@ -159,8 +192,10 @@ export function VentasTable({ onNewVenta, onViewVenta, onEditVenta }: VentasTabl
         precio: venta.precio != null ? Number(venta.precio) : 0,
         precio_neto: venta.precio_neto != null ? Number(venta.precio_neto) : 0,
         cantidad_cuotas: venta.cantidad_cuotas || 0,
-        onView: onViewVenta,
-        onEdit: onEditVenta,
+        onView: puedeVer ? onViewVenta : undefined,
+        onEdit: puedeEditar ? onEditVenta : undefined,
+        puedeVer,
+        puedeEditar,
       }
     })
   }
@@ -186,10 +221,12 @@ export function VentasTable({ onNewVenta, onViewVenta, onEditVenta }: VentasTabl
     <Card>
       <CardHeader className="flex flex-row items-center justify-between">
         <CardTitle>Registro de Ventas</CardTitle>
-        <Button onClick={onNewVenta}>
-          <Plus className="mr-2 h-4 w-4" />
-          Nueva Venta
-        </Button>
+        {puedeAgregar && (
+          <Button onClick={onNewVenta}>
+            <Plus className="mr-2 h-4 w-4" />
+            Nueva Venta
+          </Button>
+        )}
       </CardHeader>
       <CardContent>
         <div style={{ height: 600, width: "100%" }}>

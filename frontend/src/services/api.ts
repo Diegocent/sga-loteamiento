@@ -171,6 +171,32 @@ class ApiService {
     return this.request(`/catalogos/vendedores/${id}`, { method: "DELETE" })
   }
 
+  async getCobradores() {
+    return this.request("/catalogos/cobradores")
+  }
+
+  async getCobrador(id: number) {
+    return this.request(`/catalogos/cobradores/${id}`)
+  }
+
+  async createCobrador(payload: any) {
+    return this.request(`/catalogos/cobradores`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    })
+  }
+
+  async updateCobrador(id: number, payload: any) {
+    return this.request(`/catalogos/cobradores/${id}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    })
+  }
+
+  async deleteCobrador(id: number) {
+    return this.request(`/catalogos/cobradores/${id}`, { method: "DELETE" })
+  }
+
   async getTiposComision() {
     return this.request("/catalogos/tipos-comision")
   }
@@ -266,6 +292,22 @@ class ApiService {
 
   async deletePais(id: number) {
     return this.request(`/catalogos/paises/${id}`, { method: "DELETE" })
+  }
+
+  // INTERESES
+  async getIntereses() {
+    return this.request("/catalogos/intereses")
+  }
+
+  async createInteres(payload: any) {
+    return this.request(`/catalogos/intereses`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    })
+  }
+
+  async deleteInteres(id: number) {
+    return this.request(`/catalogos/intereses/${id}`, { method: "DELETE" })
   }
 
   // VENTAS
@@ -522,9 +564,10 @@ class ApiService {
     })
   }
 
-  async ejecutarBackup() {
+  async ejecutarBackup(backupEnNube: boolean = false) {
     return this.request("/configuracion/backup", {
       method: "POST",
+      body: JSON.stringify({ backup_en_nube: backupEnNube }),
     })
   }
 

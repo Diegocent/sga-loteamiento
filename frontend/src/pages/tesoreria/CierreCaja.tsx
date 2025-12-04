@@ -11,7 +11,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { useAuthStore } from "@/store/authStore";
 import { useCierreCajaStore } from "@/store/cierreCajaStore";
 import { generarPlanillaCaja } from "@/lib/pdfGenerator";
@@ -25,24 +25,43 @@ import {
   Lock,
   CheckCircle2,
   Plus,
+  AlertCircle,
 } from "lucide-react";
 import { format } from "date-fns";
 import { es } from "date-fns/locale";
 import { DataGrid, type GridColDef } from "@mui/x-data-grid";
 import { esGridLocale } from "@/lib/gridLocale";
 import { formatCurrency } from "@/lib/utils";
+import { usePermisos } from "@/hooks/usePermisos";
 
 export function CierreCaja() {
   const { user } = useAuthStore();
+  const { tienePermiso } = usePermisos();
   const { cierres, ultimoCierre, agregarCierre, marcarComoImpreso } =
     useCierreCajaStore();
   const [observaciones, setObservaciones] = useState("");
   const [mostrarExito, setMostrarExito] = useState(false);
   const [showForm, setShowForm] = useState(false);
   const [cierresData, setCierresData] = useState<any[]>([]);
+  const [alertMessage, setAlertMessage] = useState<{ type: 'error' | 'success', message: string } | null>(null);
+
+  // Verificar permisos
+  const puedeListar = tienePermiso("cierre-caja", "listar")
+  const puedeAgregar = tienePermiso("cierre-caja", "agregar")
+
+  // Si no tiene permiso para listar, mostrar mensaje
+  if (!puedeListar) {
+    return (
+      <div className="space-y-6">
+        <div>
+          <h1 className="text-3xl font-bold tracking-tight">Cierre de Caja</h1>
+          <p className="text-muted-foreground">No tiene permiso para acceder a esta sección</p>
+        </div>
+      </div>
+    )
+  }
 
   // Usuario cargado
-
   const esAdministrador = user?.nivel_acceso === 1;
 
   const cierresColumns: GridColDef[] = [
@@ -112,7 +131,7 @@ export function CierreCaja() {
           size="sm"
           variant="ghost"
           onClick={() => imprimirPlanilla(params.row)}
-          disabled={!esAdministrador}
+          disabled={!esAdministrador && !puedeAgregar}
         >
           <Printer className="h-4 w-4" />
         </Button>
@@ -161,8 +180,9 @@ export function CierreCaja() {
   }, [mostrarExito]);
 
   const ejecutarCierre = async () => {
-    if (!esAdministrador) {
-      alert("Solo los administradores pueden realizar el cierre de caja");
+    if (!esAdministrador && !puedeAgregar) {
+      setAlertMessage({ type: 'error', message: "No tiene permiso para realizar el cierre de caja" });
+      setTimeout(() => setAlertMessage(null), 5000);
       return;
     }
 
@@ -218,15 +238,17 @@ export function CierreCaja() {
     } catch (error: any) {
       console.error("Error al ejecutar el cierre de caja:", error);
       const errorMessage = error?.message || error?.response?.data?.error || "Error al ejecutar el cierre de caja";
-      alert(errorMessage);
+      setAlertMessage({ type: 'error', message: errorMessage });
+      setTimeout(() => setAlertMessage(null), 5000);
     } finally {
       setLoading(false);
     }
   };
 
   const imprimirPlanilla = async (cierre: CierreCajaType) => {
-    if (!esAdministrador) {
-      alert("Solo los administradores pueden imprimir la planilla de caja");
+    if (!esAdministrador && !puedeAgregar) {
+      setAlertMessage({ type: 'error', message: "No tiene permiso para imprimir la planilla de caja" });
+      setTimeout(() => setAlertMessage(null), 5000);
       return;
     }
 
@@ -265,12 +287,24 @@ export function CierreCaja() {
       marcarComoImpreso(cierre.id);
     } catch (error: any) {
       console.error("Error al obtener la planilla:", error);
-      alert(`Error al obtener la planilla: ${error?.message || "Error desconocido"}`);
+      setAlertMessage({ type: 'error', message: `Error al obtener la planilla: ${error?.message || "Error desconocido"}` });
+      setTimeout(() => setAlertMessage(null), 5000);
     }
   };
 
   return (
     <div className="space-y-6">
+      {alertMessage && (
+        <Alert variant={alertMessage.type === 'error' ? 'destructive' : 'default'}>
+          {alertMessage.type === 'error' ? (
+            <AlertCircle className="h-4 w-4" />
+          ) : (
+            <CheckCircle2 className="h-4 w-4" />
+          )}
+          <AlertTitle>{alertMessage.type === 'error' ? 'Error' : 'Éxito'}</AlertTitle>
+          <AlertDescription>{alertMessage.message}</AlertDescription>
+        </Alert>
+      )}
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-3xl font-bold">Cierre de Caja</h1>
@@ -280,12 +314,11 @@ export function CierreCaja() {
         </div>
       </div>
 
-      {!esAdministrador && (
+      {!esAdministrador && !puedeAgregar && (
         <Alert>
           <Lock className="h-4 w-4" />
           <AlertDescription>
-            Solo los usuarios con nivel de Administrador pueden realizar cierres
-            de caja e imprimir planillas.
+            No tiene permiso para realizar cierres de caja. Contacte al administrador para solicitar acceso.
           </AlertDescription>
         </Alert>
       )}
@@ -306,7 +339,7 @@ export function CierreCaja() {
             <CardTitle>Lista de Cierres de Caja</CardTitle>
             <Button 
               onClick={() => setShowForm(true)} 
-              disabled={!esAdministrador}
+              disabled={!esAdministrador && !puedeAgregar}
             >
               <Plus className="mr-2 h-4 w-4" />
               Nuevo Cierre
@@ -443,13 +476,13 @@ export function CierreCaja() {
                 value={observaciones}
                 onChange={(e) => setObservaciones(e.target.value)}
                 rows={3}
-                disabled={!esAdministrador}
+                disabled={!esAdministrador && !puedeAgregar}
               />
             </div>
 
             <Button
               onClick={ejecutarCierre}
-              disabled={!esAdministrador || totales.cantidad === 0}
+              disabled={(!esAdministrador && !puedeAgregar) || totales.cantidad === 0}
               className="w-full"
               size="lg"
             >

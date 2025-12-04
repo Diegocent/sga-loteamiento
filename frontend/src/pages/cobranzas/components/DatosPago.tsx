@@ -1,5 +1,6 @@
 "use client"
 
+import { useState, useEffect } from "react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { NumberInput } from "@/components/ui/number-input"
@@ -9,6 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { DialogCuotas } from "./DialogCuotas"
 import { formatCurrency, formatNumber } from "@/lib/utils"
 import type { CuotaSeleccionada, DatosPagoForm } from "@/types/cobranza"
+import { apiService } from "@/services/api"
 
 interface DatosPagoProps {
   clienteData: any
@@ -31,6 +33,44 @@ export function DatosPago({
   totales,
   nuevoSaldo = 0,
 }: DatosPagoProps) {
+  const [cobradores, setCobradores] = useState<any[]>([])
+  const [loadingCobradores, setLoadingCobradores] = useState(false)
+
+  // Cargar cobradores al montar el componente
+  useEffect(() => {
+    const cargarCobradores = async () => {
+      try {
+        setLoadingCobradores(true)
+        const data = await apiService.getCobradores()
+        const normalize = (r: any) => (r && r.data ? r.data : r || [])
+        const raw = normalize(data) || []
+        // Filtrar solo los activos (excluir "Oficina" de la BD si existe)
+        const otros = raw.filter((c: any) => c.activo !== false && c.nombre !== "Oficina" && c.codigo !== "0")
+        
+        // "Oficina" es una opción hardcodeada, no viene de la BD
+        const oficinaOption = { id: "oficina", nombre: "Oficina", codigo: "0" }
+        const ordenados = [oficinaOption, ...otros]
+        setCobradores(ordenados)
+        
+        // Si no hay cobrador seleccionado, seleccionar "Oficina" por defecto
+        if (!datosPago.cobrador_id) {
+          onDatosPagoChange({ ...datosPago, cobrador_id: "oficina" })
+        }
+      } catch (error) {
+        console.error("Error al cargar cobradores:", error)
+        // Si hay error, al menos mostrar "Oficina"
+        const oficinaOption = { id: "oficina", nombre: "Oficina", codigo: "0" }
+        setCobradores([oficinaOption])
+        if (!datosPago.cobrador_id) {
+          onDatosPagoChange({ ...datosPago, cobrador_id: "oficina" })
+        }
+      } finally {
+        setLoadingCobradores(false)
+      }
+    }
+    cargarCobradores()
+  }, [])
+
   const handleChange = (field: keyof DatosPagoForm, value: any) => {
     onDatosPagoChange({ ...datosPago, [field]: value })
   }
@@ -151,14 +191,20 @@ export function DatosPago({
           </div>
           <div className="space-y-2">
             <Label htmlFor="cobrador">Cobrador</Label>
-            <Select value={datosPago.cobrador_id} onValueChange={(value) => handleChange("cobrador_id", value)}>
+            <Select 
+              value={datosPago.cobrador_id} 
+              onValueChange={(value) => handleChange("cobrador_id", value)}
+              disabled={loadingCobradores}
+            >
               <SelectTrigger id="cobrador">
-                <SelectValue placeholder="Seleccionar" />
+                <SelectValue placeholder={loadingCobradores ? "Cargando..." : "Seleccionar"} />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="1">Cobrador 1</SelectItem>
-                <SelectItem value="2">Cobrador 2</SelectItem>
-                <SelectItem value="3">Oficina</SelectItem>
+                {cobradores.map((cobrador) => (
+                  <SelectItem key={cobrador.id} value={String(cobrador.id)}>
+                    {cobrador.nombre}
+                  </SelectItem>
+                ))}
               </SelectContent>
             </Select>
           </div>

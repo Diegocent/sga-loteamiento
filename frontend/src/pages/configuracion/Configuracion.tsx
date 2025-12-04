@@ -7,7 +7,7 @@ import { Save } from "lucide-react";
 import { apiService } from "@/services/api";
 import { useAuthStore } from "@/store/authStore";
 import { DeduccionesTab } from "./tabs/DeduccionesTab";
-import { IVAInteresesTab } from "./tabs/IVAInteresesTab";
+import { InteresesTab } from "./tabs/InteresesTab";
 import { NumeradoresTab } from "./tabs/NumeradoresTab";
 import { BackupTab } from "./tabs/BackupTab";
 import { PermisosTab } from "./tabs/PermisosTab";
@@ -22,6 +22,8 @@ export function Configuracion() {
 
   const [countries, setCountries] = useState<Array<{ id: number; nombre: string }>>([]);
   const [newCountry, setNewCountry] = useState("");
+  const [intereses, setIntereses] = useState<Array<{ id: number; porcentaje: number; descripcion?: string }>>([]);
+  const [newInteres, setNewInteres] = useState<number | string>("");
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -36,27 +38,28 @@ export function Configuracion() {
     fecha_vigencia_deduccion: "",
     vigente_deduccion: true,
 
-    // IVA e Intereses
-    iva_cuotas: 10,
-    iva_intereses: 10,
-    aplicar_desde: "",
-    mantener_config_antigua: false,
 
-    // Numeradores
+    // Numeradores - Facturas
     numero_factura_actual: "001-001-0000001",
     formato_numeracion: "001-001-0000000",
     reiniciar_anual: false,
     proximo_numero: "001-001-0000002",
+    // Numeradores - Contratos
+    numero_contrato_actual: "0000001",
+    formato_numeracion_contrato: "0000000",
+    reiniciar_anual_contrato: false,
+    proximo_numero_contrato: "0000002",
 
     // Backup
     backup_automatico: "diario",
     hora_backup: "02:00",
     ubicacion_backup: "",
     comprimir_backup: true,
+    backup_en_nube: false,
     ultimo_backup: "",
 
-    // Permisos
-    permisos_pantallas: {} as Record<string, number[]>,
+    // Permisos - Estructura: pantalla -> nivel -> accion -> boolean
+    permisos_pantallas: {} as Record<string, Record<string, Record<string, boolean>>>,
   });
 
   // Pantallas disponibles para permisos
@@ -84,20 +87,62 @@ export function Configuracion() {
   async function loadData() {
     setLoading(true);
     try {
-      const [configResp, paisesResp] = await Promise.all([
+      const [configResp, paisesResp, interesesResp] = await Promise.all([
         apiService.getConfiguracionSistema(),
         apiService.getPaises(),
+        apiService.getIntereses(),
       ]);
 
       const configData = ((configResp as { data?: Record<string, unknown> })?.data || configResp || {}) as Record<string, unknown>;
+      
+      // Calcular próximo número de factura y contrato
+      const [facturaResp, contratoResp] = await Promise.all([
+        apiService.getSiguienteNumeroFactura(),
+        apiService.getSiguienteNumeroContrato(),
+      ]);
+      
+      const proximoFactura = (facturaResp as { siguiente_numero?: string })?.siguiente_numero || (configData.proximo_numero as string) || '';
+      const proximoContrato = (contratoResp as { siguiente_numero?: string })?.siguiente_numero || (configData.proximo_numero_contrato as string) || '';
+      
+      // Normalizar permisos_pantallas a la nueva estructura
+      const permisosRaw = configData.permisos_pantallas || {};
+      const permisosNormalizados: Record<string, Record<string, Record<string, boolean>>> = {};
+      
+      // Si viene en formato antiguo (pantalla -> number[]), convertir
+      if (permisosRaw && typeof permisosRaw === 'object') {
+        for (const [pantalla, valor] of Object.entries(permisosRaw)) {
+          if (Array.isArray(valor)) {
+            // Formato antiguo: convertir a nuevo formato
+            permisosNormalizados[pantalla] = {};
+            (valor as number[]).forEach((nivel) => {
+              permisosNormalizados[pantalla][nivel.toString()] = {
+                listar: true,
+                agregar: true,
+                ver: true,
+                editar: true,
+                eliminar: true,
+              };
+            });
+          } else if (typeof valor === 'object') {
+            // Formato nuevo: usar directamente
+            permisosNormalizados[pantalla] = valor as Record<string, Record<string, boolean>>;
+          }
+        }
+      }
+      
       setConfig((prev) => ({
         ...prev,
         ...configData,
-        permisos_pantallas: ((configData.permisos_pantallas as Record<string, number[]>) || {}) as Record<string, number[]>,
+        proximo_numero: proximoFactura,
+        proximo_numero_contrato: proximoContrato,
+        permisos_pantallas: permisosNormalizados,
       }));
 
       const list = (paisesResp && ((paisesResp as { data?: Array<{ id: number; nombre: string }> }).data || paisesResp)) || [];
       setCountries(list as Array<{ id: number; nombre: string }>);
+      
+      const interesesList = (interesesResp && ((interesesResp as { data?: Array<{ id: number; porcentaje: number; descripcion?: string }> }).data || interesesResp)) || [];
+      setIntereses(interesesList as Array<{ id: number; porcentaje: number; descripcion?: string }>);
     } catch (err: unknown) {
       setError(String(err));
     } finally {
@@ -123,7 +168,7 @@ export function Configuracion() {
     }
   }
 
-  async function ejecutarBackup() {
+  async function ejecutarBackup(backupEnNube: boolean) {
     if (!isAdmin) {
       alert("Solo los administradores pueden ejecutar backups");
       return;
@@ -131,7 +176,7 @@ export function Configuracion() {
 
     setSaving(true);
     try {
-      await apiService.ejecutarBackup();
+      await apiService.ejecutarBackup(backupEnNube);
       alert("Backup ejecutado correctamente");
       await loadData(); // Recargar para actualizar último backup
     } catch (err: unknown) {
@@ -173,21 +218,60 @@ export function Configuracion() {
     }
   }
 
-  function togglePermiso(pantallaId: string, nivelId: number) {
+  async function addInteres() {
+    const val = Number(newInteres);
+    if (!val || val <= 0) return;
+    if (intereses.find((i) => i.porcentaje === val)) return;
+    try {
+      setLoading(true);
+      const created = await apiService.createInteres({ porcentaje: val });
+      const item = (created && ((created as { data?: { id: number; porcentaje: number; descripcion?: string } }).data || created)) || created;
+      setIntereses((s) => [item as { id: number; porcentaje: number; descripcion?: string }, ...s].sort((a, b) => a.porcentaje - b.porcentaje));
+      setNewInteres("");
+    } catch (err: unknown) {
+      setError(String(err));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function removeInteres(idx: number) {
+    const i = intereses[idx];
+    if (!i) return;
+    try {
+      setLoading(true);
+      await apiService.deleteInteres(i.id);
+      setIntereses((s) => s.filter((x) => x.id !== i.id));
+    } catch (err: unknown) {
+      setError(String(err));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function togglePermiso(pantallaId: string, nivelId: number, accion: string, checked: boolean) {
     if (!isAdmin) return;
 
     setConfig((prev) => {
       const permisos = { ...prev.permisos_pantallas };
-      const pantallaPermisos = permisos[pantallaId] || [];
-      const index = pantallaPermisos.indexOf(nivelId);
-
-      if (index >= 0) {
-        pantallaPermisos.splice(index, 1);
-      } else {
-        pantallaPermisos.push(nivelId);
+      
+      // Inicializar estructura si no existe
+      if (!permisos[pantallaId]) {
+        permisos[pantallaId] = {};
       }
-
-      permisos[pantallaId] = pantallaPermisos;
+      if (!permisos[pantallaId][nivelId.toString()]) {
+        permisos[pantallaId][nivelId.toString()] = {
+          listar: false,
+          agregar: false,
+          ver: false,
+          editar: false,
+          eliminar: false,
+        };
+      }
+      
+      // Actualizar el permiso específico
+      permisos[pantallaId][nivelId.toString()][accion] = checked;
+      
       return { ...prev, permisos_pantallas: permisos };
     });
   }
@@ -215,7 +299,7 @@ export function Configuracion() {
       <Tabs value={activeTab} onValueChange={setActiveTab}>
         <TabsList className="grid w-full grid-cols-7">
           <TabsTrigger value="deducciones">Deducciones</TabsTrigger>
-          <TabsTrigger value="iva">IVA e Intereses</TabsTrigger>
+          <TabsTrigger value="intereses">Intereses</TabsTrigger>
           <TabsTrigger value="numeradores">Numeradores</TabsTrigger>
           <TabsTrigger value="backup">Backup</TabsTrigger>
           <TabsTrigger value="permisos" disabled={!isAdmin}>
@@ -239,16 +323,15 @@ export function Configuracion() {
           />
         </TabsContent>
 
-        {/* IVA e Intereses */}
-        <TabsContent value="iva">
-          <IVAInteresesTab
-            config={{
-              iva_cuotas: config.iva_cuotas,
-              iva_intereses: config.iva_intereses,
-              aplicar_desde: config.aplicar_desde,
-              mantener_config_antigua: config.mantener_config_antigua,
-            }}
-            onConfigChange={handleConfigChange}
+        {/* Intereses */}
+        <TabsContent value="intereses">
+          <InteresesTab
+            intereses={intereses}
+            newInteres={newInteres}
+            loading={loading}
+            onNewInteresChange={setNewInteres}
+            onAddInteres={addInteres}
+            onRemoveInteres={removeInteres}
           />
         </TabsContent>
 
@@ -260,6 +343,10 @@ export function Configuracion() {
               formato_numeracion: config.formato_numeracion,
               reiniciar_anual: config.reiniciar_anual,
               proximo_numero: config.proximo_numero,
+              numero_contrato_actual: config.numero_contrato_actual,
+              formato_numeracion_contrato: config.formato_numeracion_contrato,
+              reiniciar_anual_contrato: config.reiniciar_anual_contrato,
+              proximo_numero_contrato: config.proximo_numero_contrato,
             }}
             onConfigChange={handleConfigChange}
           />
@@ -273,6 +360,7 @@ export function Configuracion() {
               hora_backup: config.hora_backup,
               ubicacion_backup: config.ubicacion_backup,
               comprimir_backup: config.comprimir_backup,
+              backup_en_nube: config.backup_en_nube,
               ultimo_backup: config.ultimo_backup,
             }}
             onConfigChange={handleConfigChange}

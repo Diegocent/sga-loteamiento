@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { usePermisos } from "@/hooks/usePermisos";
 import {
   Card,
   CardContent,
@@ -20,7 +21,7 @@ import {
 } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { FileText, Printer, Download } from "lucide-react";
+import { FileText } from "lucide-react";
 import {
   generarEstadoCuenta,
   generarClientesAtrasados,
@@ -46,10 +47,24 @@ import {
 import { apiService } from "@/services/api"
 
 export function Reportes() {
+  const { tienePermiso } = usePermisos();
   const [tipoReporte, setTipoReporte] = useState("");
   const [loading, setLoading] = useState(false);
-  const [previewData, setPreviewData] = useState<any>(null);
-  const [showPreview, setShowPreview] = useState(false);
+
+  // Verificar permisos
+  const puedeListar = tienePermiso("reportes", "listar");
+
+  // Si no tiene permiso para listar, mostrar mensaje
+  if (!puedeListar) {
+    return (
+      <div className="space-y-6">
+        <div>
+          <h1 className="text-3xl font-bold tracking-tight">Reportes</h1>
+          <p className="text-muted-foreground">No tiene permiso para acceder a esta sección</p>
+        </div>
+      </div>
+    );
+  }
   
   // Estado del formulario general (filtros comunes)
   const [filtrosGenerales, setFiltrosGenerales] = useState({
@@ -139,11 +154,14 @@ export function Reportes() {
               mes: c.mes,
               importe: c.importe,
               interes: c.interes,
-              descuento: c.descuento || 0,
+              iva: c.iva || 0,
               total: c.total,
               fechaPago: c.fechaPago,
-              saldo: c.saldo
-            }))
+              saldo: c.saldo,
+              estado: c.estado || (c.fechaPago ? 'Pagada' : 'Pendiente')
+            })),
+            total_pagado: data.total_pagado || 0,
+            total_adeudado: data.total_adeudado || 0
           };
           break;
         case "clientes-atrasados":
@@ -339,12 +357,11 @@ export function Reportes() {
   };
 
   const generarReporte = async () => {
-    // Generar reporte abre previsualización
+    // Generar reporte directamente muestra el PDF
     const data = await cargarDatosReporte();
     if (!data) return;
     
-    setPreviewData(data);
-    setShowPreview(true);
+    await generarReporteConDatos(data, false);
   };
 
   const generarReporteConDatos = async (data: any, imprimir: boolean = false) => {
@@ -418,26 +435,6 @@ export function Reportes() {
     }
   };
 
-  const handleImprimir = async () => {
-    // Imprimir envía directo a la impresora
-    const data = await cargarDatosReporte();
-    if (!data) return;
-    
-    // Generar PDF en memoria
-    await generarReporteConDatos(data, true);
-    
-    // Abrir diálogo de impresión
-    setTimeout(() => {
-      window.print();
-    }, 1000);
-  };
-
-  const handleExportarPDF = async () => {
-    // Exportar PDF descarga directamente
-    const data = await cargarDatosReporte();
-    if (!data) return;
-    await generarReporteConDatos(data, false);
-  };
 
   return (
     <div className="space-y-6">
@@ -801,59 +798,12 @@ export function Reportes() {
             <Button 
               className="flex-1" 
               onClick={generarReporte}
-              disabled={loading}
+              disabled={loading || !tipoReporte}
             >
               <FileText className="mr-2 h-4 w-4" />
               {loading ? "Cargando..." : "Generar Reporte"}
             </Button>
-            <Button 
-              variant="outline" 
-              onClick={handleImprimir}
-              disabled={loading || !tipoReporte}
-            >
-              <Printer className="mr-2 h-4 w-4" />
-              Imprimir
-            </Button>
-            <Button 
-              variant="outline" 
-              onClick={handleExportarPDF}
-              disabled={loading || !tipoReporte}
-            >
-              <Download className="mr-2 h-4 w-4" />
-              Exportar PDF
-            </Button>
           </div>
-          
-          {showPreview && previewData && (
-            <Card className="mt-4">
-              <CardHeader>
-                <CardTitle>Vista Previa</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <pre className="text-xs overflow-auto max-h-96">
-                  {JSON.stringify(previewData, null, 2)}
-                </pre>
-                <div className="flex gap-2 mt-4">
-                  <Button onClick={async () => {
-                    await generarReporteConDatos(previewData, false);
-                    setShowPreview(false);
-                  }}>
-                    Generar PDF
-                  </Button>
-                  <Button variant="outline" onClick={async () => {
-                    await generarReporteConDatos(previewData, true);
-                    setTimeout(() => window.print(), 500);
-                    setShowPreview(false);
-                  }}>
-                    Imprimir
-                  </Button>
-                  <Button variant="outline" onClick={() => setShowPreview(false)}>
-                    Cerrar
-                  </Button>
-                </div>
-              </CardContent>
-            </Card>
-          )}
         </CardContent>
       </Card>
     </div>

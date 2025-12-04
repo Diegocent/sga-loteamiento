@@ -35,6 +35,7 @@ export function DatosGeneralesTab({
   const [lotes, setLotes] = useState<any[]>([])
   const [vendedores, setVendedores] = useState<any[]>([])
   const [planesComision, setPlanesComision] = useState<any[]>([])
+  const [intereses, setIntereses] = useState<Array<{ id: number; porcentaje: number; descripcion?: string }>>([])
   const [loteData, setLoteData] = useState<any>(null)
   const [historialLote, setHistorialLote] = useState<any>(null)
 
@@ -79,14 +80,17 @@ export function DatosGeneralesTab({
   useEffect(() => {
     const cargarDatos = async () => {
       try {
-        const [fraccionesData, vendedoresData, planesData] = await Promise.all([
+        const [fraccionesData, vendedoresData, planesData, interesesData] = await Promise.all([
           apiService.getFracciones(),
           apiService.getVendedores(),
           apiService.getTiposComision(),
+          apiService.getIntereses(),
         ])
         setFracciones(fraccionesData as any[])
         setVendedores(vendedoresData as any[])
         setPlanesComision(planesData as any[])
+        const interesesList = (interesesData && ((interesesData as { data?: Array<{ id: number; porcentaje: number; descripcion?: string }> }).data || interesesData)) || [];
+        setIntereses(interesesList as Array<{ id: number; porcentaje: number; descripcion?: string }>)
       } catch (error) {
         // Error handling
       }
@@ -548,8 +552,16 @@ export function DatosGeneralesTab({
                 onCheckedChange={(checked) => {
                   setCobrarInteres(checked as boolean)
                   onChange({ ...data, cobrar_interes: checked as boolean })
-                  if (!checked) setValue("porcentajeInteres", 0)
-                  else setValue("porcentajeInteres", 3)
+                  if (!checked) {
+                    setValue("porcentajeInteres", 0)
+                  } else {
+                    // Si hay intereses configurados, seleccionar el primero por defecto
+                    if (intereses.length > 0) {
+                      setValue("porcentajeInteres", intereses[0].porcentaje)
+                    } else {
+                      setValue("porcentajeInteres", 0)
+                    }
+                  }
                 }}
                 disabled={readOnly}
               />
@@ -560,19 +572,27 @@ export function DatosGeneralesTab({
                     <Input
                       id="porcentajeInteres"
                       value={formatNumber(watch("porcentajeInteres") || 0)}
-                      className="w-20"
+                      className="w-32"
                       disabled={readOnly}
                     />
                   ) : (
-                    <NumberInput
-                      id="porcentajeInteres"
-                      value={watch("porcentajeInteres") || 0}
-                      onChange={(value) => setValue("porcentajeInteres", value)}
-                      className="w-20"
+                    <Select
+                      value={String(watch("porcentajeInteres") || 0)}
+                      onValueChange={(value) => setValue("porcentajeInteres", Number(value))}
                       disabled={readOnly}
-                    />
+                    >
+                      <SelectTrigger className="w-32">
+                        <SelectValue placeholder="Seleccionar interés" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {intereses.map((interes) => (
+                          <SelectItem key={interes.id} value={String(interes.porcentaje)}>
+                            {interes.porcentaje}% {interes.descripcion ? `- ${interes.descripcion}` : ''}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                   )}
-                  <span className="text-sm text-muted-foreground">%</span>
                 </div>
               )}
             </div>

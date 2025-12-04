@@ -167,7 +167,6 @@ const cobranzasColumns: GridColDef[] = [
       return <span>{formatCurrency(numValor)}</span>
     },
   },
-  { field: "cobrador_nombre", headerName: "Cobrador", width: 150, flex: 1 },
   {
     field: "nuevo_saldo",
     headerName: "Nuevo Saldo",
@@ -232,9 +231,10 @@ interface ListaCobranzasProps {
   cobranzas: any[]
   loading: boolean
   onCobranzaAnulada?: () => void
+  showNotification: (type: "success" | "error", message?: string, title?: string) => void
 }
 
-export function ListaCobranzas({ cobranzas, loading, onCobranzaAnulada }: ListaCobranzasProps) {
+export function ListaCobranzas({ cobranzas, loading, onCobranzaAnulada, showNotification }: ListaCobranzasProps) {
   const [selectedCobranza, setSelectedCobranza] = useState<any | null>(null)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [anulando, setAnulando] = useState(false)
@@ -249,7 +249,7 @@ export function ListaCobranzas({ cobranzas, loading, onCobranzaAnulada }: ListaC
     onAnularClick: async (row: any) => {
       // No permitir anular si ya está anulada
       if (row.estado_cobranza === 'Anulada') {
-        alert("Esta cobranza ya está anulada")
+        showNotification("error", "Esta cobranza ya está anulada")
         return
       }
       
@@ -260,12 +260,12 @@ export function ListaCobranzas({ cobranzas, loading, onCobranzaAnulada }: ListaC
       try {
         setAnulando(true)
         await apiService.anularCobranza(row.id)
-        alert("Cobranza anulada exitosamente")
+        showNotification("success", "Cobranza anulada exitosamente")
         if (onCobranzaAnulada) {
           onCobranzaAnulada()
         }
       } catch (error: any) {
-        alert(`Error al anular la cobranza: ${error.message || "Error desconocido"}`)
+        showNotification("error", `Error al anular la cobranza: ${error.message || "Error desconocido"}`)
       } finally {
         setAnulando(false)
       }
@@ -278,8 +278,8 @@ export function ListaCobranzas({ cobranzas, loading, onCobranzaAnulada }: ListaC
   }
 
   return (
-    <>
-    <Card>
+    <div className="space-y-4">
+      <Card>
       <CardHeader>
         <CardTitle>Lista de Cobranzas</CardTitle>
       </CardHeader>
@@ -297,7 +297,7 @@ export function ListaCobranzas({ cobranzas, loading, onCobranzaAnulada }: ListaC
       </CardContent>
     </Card>
 
-      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+    <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
         <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Detalle de Cobranza</DialogTitle>
@@ -485,6 +485,6 @@ export function ListaCobranzas({ cobranzas, loading, onCobranzaAnulada }: ListaC
           )}
         </DialogContent>
       </Dialog>
-    </>
+    </div>
   )
 }

@@ -14,9 +14,10 @@ import { apiService } from "@/services/api"
 
 interface BusquedaRapidaProps {
   onBusquedaExitosa: (cuotas: any[], cliente: any, venta: any) => void
+  showNotification: (type: "success" | "error", message?: string, title?: string) => void
 }
 
-export function BusquedaRapida({ onBusquedaExitosa }: BusquedaRapidaProps) {
+export function BusquedaRapida({ onBusquedaExitosa, showNotification }: BusquedaRapidaProps) {
   const [fraccion, setFraccion] = useState("")
   const [manzana, setManzana] = useState("")
   const [lote, setLote] = useState("")
@@ -78,7 +79,7 @@ export function BusquedaRapida({ onBusquedaExitosa }: BusquedaRapidaProps) {
 
   const buscarCuotas = async () => {
     if (!fraccion || !lote) {
-      alert("Debe seleccionar fracción y lote")
+      showNotification("error", "Debe seleccionar fracción y lote")
       return
     }
 
@@ -88,7 +89,7 @@ export function BusquedaRapida({ onBusquedaExitosa }: BusquedaRapidaProps) {
       const loteObj = lotes.find((l: any) => l.id.toString() === lote)
 
       if (!loteObj) {
-        alert("Lote no encontrado")
+        showNotification("error", "Lote no encontrado")
         return
       }
 
@@ -106,7 +107,7 @@ export function BusquedaRapida({ onBusquedaExitosa }: BusquedaRapidaProps) {
 
       // Si no hay venta activa, informar al usuario
       if (!ventaData) {
-        alert("No hay venta activa para este lote")
+        showNotification("error", "No hay venta activa para este lote")
         return
       }
 
@@ -135,7 +136,7 @@ export function BusquedaRapida({ onBusquedaExitosa }: BusquedaRapidaProps) {
       // Pasar las cuotas únicas y la venta con cuotas incluidas
       onBusquedaExitosa(cuotasUnicas, clienteData, ventaData)
     } catch (error: any) {
-      alert(`Error al cargar las cuotas: ${error.message || "Verifique los datos ingresados"}`)
+      showNotification("error", `Error al cargar las cuotas: ${error.message || "Verifique los datos ingresados"}`)
     } finally {
       setLoading(false)
     }

@@ -8,15 +8,17 @@ import { Button } from "@/components/ui/button"
 import { Save, Printer, FileText } from "lucide-react"
 import { apiService } from "@/services/api"
 import { generarEstadoCuenta, generarPlanillaCaja } from "@/lib/pdfGenerator"
+import { generarFacturaPreimpresa } from "@/lib/facturaGenerator"
 import { formatCurrency } from "@/lib/utils"
 import type { CuotaSeleccionada, DatosPagoForm } from "@/types/cobranza"
 
 interface FormularioCobranzaProps {
   onCancel: () => void
   onSuccess: () => void
+  showNotification: (type: "success" | "error", message?: string, title?: string) => void
 }
 
-export function FormularioCobranza({ onCancel, onSuccess }: FormularioCobranzaProps) {
+export function FormularioCobranza({ onCancel, onSuccess, showNotification }: FormularioCobranzaProps) {
   const [clienteCargado, setClienteCargado] = useState(false)
   const [cuotasSeleccionadas, setCuotasSeleccionadas] = useState<CuotaSeleccionada[]>([])
   const [datosPago, setDatosPago] = useState<DatosPagoForm>({
@@ -26,6 +28,8 @@ export function FormularioCobranza({ onCancel, onSuccess }: FormularioCobranzaPr
     tipo_pago: "normal",
     monto_adelantado: 0,
   })
+  const [facturaData, setFacturaData] = useState<any>(null)
+  const [cobranzaGuardada, setCobranzaGuardada] = useState(false)
   const [descuentos, setDescuentos] = useState({
     descuento_capital: 0,
     descuento_interes: 0,
@@ -146,25 +150,29 @@ export function FormularioCobranza({ onCancel, onSuccess }: FormularioCobranzaPr
 
   const handleGuardar = async () => {
     if (cuotasSeleccionadas.length === 0) {
-      alert("Debe seleccionar al menos una cuota")
+      showNotification("error", "Debe seleccionar al menos una cuota")
       return
     }
 
     if (!datosPago.cobrador_id) {
-      alert("Debe seleccionar un cobrador")
+      showNotification("error", "Debe seleccionar un cobrador")
       return
     }
 
-    const cobradorId = Number.parseInt(datosPago.cobrador_id)
-    if (Number.isNaN(cobradorId)) {
-      alert("El cobrador seleccionado no es válido")
-      return
+    // Si es "oficina", enviar null (el backend lo manejará)
+    let cobradorId = null
+    if (datosPago.cobrador_id !== "oficina") {
+      cobradorId = Number.parseInt(datosPago.cobrador_id)
+      if (Number.isNaN(cobradorId)) {
+        showNotification("error", "El cobrador seleccionado no es válido")
+        return
+      }
     }
 
     if (datosPago.tipo_pago === "adelantado") {
       if (!datosPago.monto_adelantado || datosPago.monto_adelantado <= 0) {
-      alert("Debe ingresar un monto adelantado válido")
-      return
+        showNotification("error", "Debe ingresar un monto adelantado válido")
+        return
       }
       
       // Obtener la próxima cuota pendiente para validaciones
@@ -173,7 +181,7 @@ export function FormularioCobranza({ onCancel, onSuccess }: FormularioCobranzaPr
       ) || cuotasSeleccionadas[0]
       
       if (!proximaCuota) {
-        alert("No hay cuotas pendientes para aplicar el pago adelantado")
+        showNotification("error", "No hay cuotas pendientes para aplicar el pago adelantado")
         return
       }
       
@@ -187,7 +195,7 @@ export function FormularioCobranza({ onCancel, onSuccess }: FormularioCobranzaPr
       const montoMaximo = Math.min(montoMaximoCuota, nuevoSaldoBase)
       
       if (datosPago.monto_adelantado > montoMaximo) {
-        alert(`El monto adelantado no puede ser mayor a ${formatCurrency(montoMaximo)} (nuevo saldo disponible)`)
+        showNotification("error", `El monto adelantado no puede ser mayor a ${formatCurrency(montoMaximo)} (nuevo saldo disponible)`)
         return
       }
     }
@@ -226,23 +234,90 @@ export function FormularioCobranza({ onCancel, onSuccess }: FormularioCobranzaPr
         payload.monto_adelantado = datosPago.monto_adelantado
       }
       
-      await apiService.registrarCobranzasMultiples(payload)
+      const response = await apiService.registrarCobranzasMultiples(payload)
 
-      alert("Cobranza registrada exitosamente")
-      onSuccess()
+      // Preparar datos para la factura (NO generar todavía, solo guardar los datos)
+      if (response.recibos && response.recibos.length > 0) {
+        const cobranza = response.recibos[0] // Tomar la primera cobranza (puede haber solo una)
+        
+        // Preparar datos para la factura
+        const items = cuotasSeleccionadas.map((cuota) => {
+          const capital = Number(cuota.capital) || 0
+          const interes = Number(cuota.interes) || 0
+          const iva = Number(cuota.iva) || 0
+          
+          // Calcular IVA 5% y 10% (asumiendo que el IVA es 10% por defecto)
+          // Si necesitas diferenciar, puedes ajustar esta lógica
+          const iva10 = iva
+          const iva5 = 0
+          const exentas = 0
+          
+          return {
+            descripcion: `Cuota ${cuota.numero_cuota} - ${datosPago.concepto || ''}`,
+            cantidad: 1,
+            precioUnitario: capital + interes + iva,
+            exentas: exentas,
+            iva5: iva5,
+            iva10: iva10
+          }
+        })
+
+        // Si hay monto adelantado, agregarlo como un item adicional
+        if (datosPago.tipo_pago === "adelantado" && datosPago.monto_adelantado > 0) {
+          items.push({
+            descripcion: "Pago adelantado",
+            cantidad: 1,
+            precioUnitario: Number(datosPago.monto_adelantado),
+            exentas: 0,
+            iva5: 0,
+            iva10: 0
+          })
+        }
+
+        const subtotal = cobranza.subtotal || 0
+        const iva5 = 0 // Ajustar según tu lógica
+        const iva10 = cobranza.iva_cobrado || 0
+        const totalIva = iva5 + iva10
+        const total = cobranza.total_cobrado || 0
+
+        // Guardar los datos de la factura para imprimir después
+        setFacturaData({
+          numeroFactura: cobranza.numero_factura || cobranza.numero_recibo || '',
+          fechaEmision: datosPago.fecha_cobro,
+          cliente: {
+            nombre: clienteData?.nombre || '',
+            apellido: clienteData?.apellido || '',
+            cedula: clienteData?.ci || '',
+            direccion: clienteData?.direccion || '',
+            telefono: clienteData?.telefono || ''
+          },
+          items: items,
+          subtotal: subtotal,
+          iva5: iva5,
+          iva10: iva10,
+          totalIva: totalIva,
+          total: total
+        })
+        
+        // Marcar que la cobranza fue guardada (NO cerrar el formulario)
+        setCobranzaGuardada(true)
+      }
+
+      showNotification("success", "Cobranza registrada exitosamente. Puede imprimir la factura ahora.")
     } catch (error: any) {
-      alert(`Error al guardar: ${error.message || "Error desconocido"}`)
+      showNotification("error", `Error al guardar: ${error.message || "Error desconocido"}`)
     } finally {
       setSaving(false)
     }
   }
 
-  const imprimirFactura = () => {
-    generarPlanillaCaja({
-      numeroPlanilla: 1,
-      fecha: new Date().toISOString(),
-      cobranzas: cuotasSeleccionadas,
-    })
+  const imprimirFactura = async () => {
+    if (!facturaData) {
+      showNotification("error", "No hay datos de factura para imprimir")
+      return
+    }
+    
+    await generarFacturaPreimpresa(facturaData)
   }
 
   const imprimirEstadoCuenta = () => {
@@ -295,7 +370,7 @@ export function FormularioCobranza({ onCancel, onSuccess }: FormularioCobranzaPr
 
   return (
     <div className="space-y-6">
-      <BusquedaRapida onBusquedaExitosa={handleBusquedaExitosa} />
+      <BusquedaRapida onBusquedaExitosa={handleBusquedaExitosa} showNotification={showNotification} />
 
       {clienteCargado && (
         <>
@@ -320,18 +395,19 @@ export function FormularioCobranza({ onCancel, onSuccess }: FormularioCobranzaPr
           />
 
           <div className="flex gap-2">
-            <Button variant="outline" className="flex-1 bg-transparent" onClick={onCancel} disabled={saving}>
-              Cancelar
+            <Button variant="outline" className="flex-1 bg-transparent" onClick={cobranzaGuardada ? onSuccess : onCancel} disabled={saving}>
+              {cobranzaGuardada ? "Volver a Lista" : "Cancelar"}
             </Button>
-            <Button
-              variant="outline"
-              className="flex-1 bg-transparent"
-              onClick={imprimirFactura}
-              disabled={cuotasSeleccionadas.length === 0}
-            >
-              <Printer className="mr-2 h-4 w-4" />
-              Imprimir Factura
-            </Button>
+            {cobranzaGuardada && facturaData && (
+              <Button
+                variant="default"
+                className="flex-1"
+                onClick={imprimirFactura}
+              >
+                <Printer className="mr-2 h-4 w-4" />
+                Imprimir Factura
+              </Button>
+            )}
             <Button
               variant="outline"
               className="flex-1 bg-transparent"
@@ -341,10 +417,12 @@ export function FormularioCobranza({ onCancel, onSuccess }: FormularioCobranzaPr
               <FileText className="mr-2 h-4 w-4" />
               Estado de Cuenta
             </Button>
-            <Button className="flex-1" onClick={handleGuardar} disabled={saving || cuotasSeleccionadas.length === 0}>
-              <Save className="mr-2 h-4 w-4" />
-              {saving ? "Guardando..." : "Guardar"}
-            </Button>
+            {!cobranzaGuardada && (
+              <Button className="flex-1" onClick={handleGuardar} disabled={saving || cuotasSeleccionadas.length === 0}>
+                <Save className="mr-2 h-4 w-4" />
+                {saving ? "Guardando..." : "Guardar"}
+              </Button>
+            )}
           </div>
         </>
       )}

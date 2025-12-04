@@ -20,14 +20,17 @@ interface BackupTabProps {
     hora_backup: string;
     ubicacion_backup: string;
     comprimir_backup: boolean;
+    backup_en_nube: boolean;
     ultimo_backup: string;
   };
   onConfigChange: (updates: Partial<BackupTabProps["config"]>) => void;
-  onEjecutarBackup: () => void;
+  onEjecutarBackup: (backupEnNube: boolean) => void;
   saving: boolean;
 }
 
 export function BackupTab({ config, onConfigChange, onEjecutarBackup, saving }: BackupTabProps) {
+  const [backupEnNube, setBackupEnNube] = useState(config.backup_en_nube || false);
+
   return (
     <Card>
       <CardHeader>
@@ -69,8 +72,11 @@ export function BackupTab({ config, onConfigChange, onEjecutarBackup, saving }: 
             id="ubicacionBackup"
             value={config.ubicacion_backup}
             onChange={(e) => onConfigChange({ ubicacion_backup: e.target.value })}
-            placeholder="/ruta/backup"
+            placeholder="Dejar vacío para usar carpeta de instalación"
           />
+          <p className="text-xs text-muted-foreground">
+            Si se deja vacío, se usará la carpeta de instalación de la aplicación
+          </p>
         </div>
         <div className="flex items-center space-x-2">
           <Checkbox
@@ -79,7 +85,20 @@ export function BackupTab({ config, onConfigChange, onEjecutarBackup, saving }: 
             onCheckedChange={(checked) => onConfigChange({ comprimir_backup: checked === true })}
           />
           <Label htmlFor="comprimirBackup" className="cursor-pointer">
-            Comprimir backup
+            Comprimir backup (siempre en formato ZIP)
+          </Label>
+        </div>
+        <div className="flex items-center space-x-2">
+          <Checkbox
+            id="backupEnNube"
+            checked={backupEnNube}
+            onCheckedChange={(checked) => {
+              setBackupEnNube(checked === true);
+              onConfigChange({ backup_en_nube: checked === true });
+            }}
+          />
+          <Label htmlFor="backupEnNube" className="cursor-pointer">
+            Backup en nube (NEON)
           </Label>
         </div>
         {config.ultimo_backup && (
@@ -88,9 +107,9 @@ export function BackupTab({ config, onConfigChange, onEjecutarBackup, saving }: 
           </div>
         )}
         <div>
-          <Button onClick={onEjecutarBackup} disabled={saving}>
+          <Button onClick={() => onEjecutarBackup(backupEnNube)} disabled={saving}>
             <Database className="mr-2 h-4 w-4" />
-            Ejecutar Backup Manual
+            {saving ? 'Ejecutando Backup...' : 'Ejecutar Backup Manual'}
           </Button>
         </div>
       </CardContent>

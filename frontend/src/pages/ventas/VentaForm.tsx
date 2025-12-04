@@ -7,10 +7,19 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Button } from "@/components/ui/button"
 import { Save, X, FileText, Edit } from "lucide-react"
 import { apiService } from "@/services/api"
-import { showNotification } from "@/lib/notification"
 import { DatosGeneralesTab } from "./tabs/DatosGeneralesTab"
 import { DatosClienteTab } from "./tabs/DatosClienteTab"
 import { PlanPagosTab } from "./tabs/PlanPagosTab"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
+import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert"
+import { AlertCircle, CheckCircle2 } from "lucide-react"
 
 interface VentaFormProps {
   mode: "create" | "view" | "edit"
@@ -30,6 +39,8 @@ export function VentaForm({ mode, ventaData, onClose, onSave }: VentaFormProps) 
   const [datosGenerales, setDatosGenerales] = useState<any>({})
   const [datosCliente, setDatosCliente] = useState<any>({})
   const [datosPlanPagos, setDatosPlanPagos] = useState<any>({})
+  const [updateConfirmOpen, setUpdateConfirmOpen] = useState(false)
+  const [alertMessage, setAlertMessage] = useState<{ type: 'error' | 'success', message: string } | null>(null)
 
   const { register, watch, setValue, getValues } = useForm({
     defaultValues: {
@@ -149,27 +160,41 @@ export function VentaForm({ mode, ventaData, onClose, onSave }: VentaFormProps) 
     }
   }
 
+  const handleGuardarClick = () => {
+    // Validar campos requeridos
+    if (!datosGenerales.lote_id) {
+      setAlertMessage({ type: 'error', message: "Debe seleccionar un lote" })
+      setTimeout(() => setAlertMessage(null), 5000)
+      return
+    }
+    if (!datosCliente.id) {
+      setAlertMessage({ type: 'error', message: "Debe seleccionar un cliente" })
+      setTimeout(() => setAlertMessage(null), 5000)
+      return
+    }
+    if (!datosGenerales.vendedor_id) {
+      setAlertMessage({ type: 'error', message: "Debe seleccionar un vendedor" })
+      setTimeout(() => setAlertMessage(null), 5000)
+      return
+    }
+    if (!datosGenerales.plan_comision_id) {
+      setAlertMessage({ type: 'error', message: "Debe seleccionar un plan de comisión" })
+      setTimeout(() => setAlertMessage(null), 5000)
+      return
+    }
+
+    // Si es modo edición, mostrar confirmación
+    if (isEditMode && ventaData?.id) {
+      setUpdateConfirmOpen(true)
+    } else {
+      // Si es creación, guardar directamente
+      guardarVenta()
+    }
+  }
+
   const guardarVenta = async () => {
     try {
       setLoading(true)
-
-      // Validar campos requeridos
-      if (!datosGenerales.lote_id) {
-        showNotification("error", "Debe seleccionar un lote", "Validación")
-        return
-      }
-      if (!datosCliente.id) {
-        showNotification("error", "Debe seleccionar un cliente", "Validación")
-        return
-      }
-      if (!datosGenerales.vendedor_id) {
-        showNotification("error", "Debe seleccionar un vendedor", "Validación")
-        return
-      }
-      if (!datosGenerales.plan_comision_id) {
-        showNotification("error", "Debe seleccionar un plan de comisión", "Validación")
-        return
-      }
 
       const payload = {
         fecha: new Date().toISOString().split("T")[0],
@@ -218,17 +243,30 @@ export function VentaForm({ mode, ventaData, onClose, onSave }: VentaFormProps) 
       // Llamar al API
       if (isEditMode && ventaData?.id) {
         await apiService.updateVenta(ventaData.id, payload)
-        showNotification("success", "Venta actualizada correctamente", "Proceso Completado")
+        setAlertMessage({ type: 'success', message: "Venta actualizada correctamente" })
+        setTimeout(() => {
+          setAlertMessage(null)
+          onSave()
+        }, 2000)
       } else {
         await apiService.createVenta(payload)
-        showNotification("success", "Venta registrada correctamente", "Proceso Completado")
+        setAlertMessage({ type: 'success', message: "Venta registrada correctamente" })
+        setTimeout(() => {
+          setAlertMessage(null)
+          onSave()
+        }, 2000)
       }
-      onSave()
-    } catch (error) {
-      showNotification("error", "Error al guardar la venta", "Error")
+    } catch (error: any) {
+      setAlertMessage({ type: 'error', message: `Error al guardar la venta: ${error.message || "Error desconocido"}` })
+      setTimeout(() => setAlertMessage(null), 5000)
     } finally {
       setLoading(false)
     }
+  }
+
+  const confirmUpdate = async () => {
+    setUpdateConfirmOpen(false)
+    await guardarVenta()
   }
 
   const imprimirContrato = async () => {
@@ -301,14 +339,56 @@ export function VentaForm({ mode, ventaData, onClose, onSave }: VentaFormProps) 
       datosVenta.numeroContrato = ventaData?.numero_contrato || datosVenta.numeroVenta;
       
       // Generar contrato (no genera nuevo número, usa el existente)
-      await generarContratoPersonalizado(datosVenta, tipoContrato);
+      const { generarContratoPersonalizadoReactPDF } = await import("@/lib/contratoGeneratorReactPDF");
+      await generarContratoPersonalizadoReactPDF(datosVenta, tipoContrato);
     } catch (error: any) {
-      alert(`Error al generar contrato: ${error.message || "Error desconocido"}`);
+      setAlertMessage({ type: 'error', message: `Error al generar contrato: ${error.message || "Error desconocido"}` })
+      setTimeout(() => setAlertMessage(null), 5000)
     }
   }
 
   return (
     <div className="space-y-4">
+      {alertMessage && (
+        <Alert variant={alertMessage.type === 'error' ? 'destructive' : 'default'}>
+          {alertMessage.type === 'error' ? (
+            <AlertCircle className="h-4 w-4" />
+          ) : (
+            <CheckCircle2 className="h-4 w-4" />
+          )}
+          <AlertTitle>{alertMessage.type === 'error' ? 'Error' : 'Éxito'}</AlertTitle>
+          <AlertDescription>{alertMessage.message}</AlertDescription>
+        </Alert>
+      )}
+      
+      {/* Update confirmation modal */}
+      <Dialog
+        open={updateConfirmOpen}
+        onOpenChange={(v) => (v ? setUpdateConfirmOpen(true) : setUpdateConfirmOpen(false))}
+      >
+        {updateConfirmOpen && (
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Confirmar actualización</DialogTitle>
+              <DialogDescription>
+                ¿Está seguro que desea actualizar el registro?
+              </DialogDescription>
+            </DialogHeader>
+
+            <DialogFooter>
+              <div className="flex gap-2">
+                <Button variant="outline" onClick={() => setUpdateConfirmOpen(false)}>
+                  No
+                </Button>
+                <Button onClick={confirmUpdate}>
+                  Sí, actualizar
+                </Button>
+              </div>
+            </DialogFooter>
+          </DialogContent>
+        )}
+      </Dialog>
+
       <Card>
         <CardHeader>
           <div className="flex items-center justify-between">
@@ -336,7 +416,7 @@ export function VentaForm({ mode, ventaData, onClose, onSave }: VentaFormProps) 
                 </>
               )}
               {(isEditMode || mode === "create") && (
-                <Button size="sm" onClick={guardarVenta} disabled={loading}>
+                <Button size="sm" onClick={handleGuardarClick} disabled={loading}>
                   <Save className="mr-2 h-4 w-4" />
                   Guardar
                 </Button>
