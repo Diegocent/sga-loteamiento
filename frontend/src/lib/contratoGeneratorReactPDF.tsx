@@ -162,15 +162,12 @@ function reemplazarVariables(texto: string, datosVenta: any, numeroContrato: str
     .replace(/\{la_compradora\}/g, compradorMin)
     .replace(/\{EL\/LA COMPRADOR\(A\)\}/g, comprador)
     .replace(/\{el\/la comprador\(a\)\}/g, compradorMin)
-    // Reemplazar textos literales que aparecen en los contratos
+    // Reemplazar textos literales que aparecen en los contratos (solo EL COMPRADOR / LA COMPRADORA)
+    // No reemplazar AL COMPRADOR / A LA COMPRADORA - esos deben venir del formulario personalizado
     .replace(/\bEL COMPRADOR\b/g, comprador)
     .replace(/\bLA COMPRADORA\b/g, comprador)
-    .replace(/\bAL COMPRADOR\b/g, esFemenino ? "A LA COMPRADORA" : "AL COMPRADOR")
-    .replace(/\bA LA COMPRADORA\b/g, esFemenino ? "A LA COMPRADORA" : "AL COMPRADOR")
     .replace(/\bel comprador\b/g, compradorMin)
     .replace(/\bla compradora\b/g, compradorMin)
-    .replace(/\bal comprador\b/g, esFemenino ? "a la compradora" : "al comprador")
-    .replace(/\ba la compradora\b/g, esFemenino ? "a la compradora" : "al comprador")
     .replace(/\{lote_numero\}/g, String(lote.numero || ""))
     .replace(/\{manzana_numero\}/g, String(manzana.numero || ""))
     .replace(/\{fraccion_nombre\}/g, fraccion.nombre || String(fraccion.numero || ""))
@@ -217,16 +214,23 @@ interface ProcesadoLinea {
   esTitulo?: boolean;
 }
 
-function procesarHTML(html: string): ProcesadoLinea[] {
+function procesarHTML(html: string, datosVenta?: any): ProcesadoLinea[] {
   if (!html) return [];
+  
+  // Determinar si es femenino para aplicar reemplazos
+  let esFemenino = false;
+  if (datosVenta?.cliente) {
+    const sexoCliente = String(datosVenta.cliente.sexo || "M").toUpperCase().trim();
+    esFemenino = sexoCliente === "F" || sexoCliente === "FEMENINO" || sexoCliente === "FEMALE" || sexoCliente === "FEM";
+  }
   
   // Si estamos en el navegador, usar DOM parsing
   if (typeof document !== 'undefined') {
-    return procesarHTMLConDOM(html);
+    return procesarHTMLConDOM(html, esFemenino, datosVenta);
   }
   
   // Si no estamos en el navegador (por ejemplo, en SSR o React-PDF), usar regex
-  return procesarHTMLConRegex(html);
+  return procesarHTMLConRegex(html, esFemenino);
 }
 
 function procesarHTMLConDOM(html: string): ProcesadoLinea[] {
@@ -269,15 +273,29 @@ function procesarHTMLConDOM(html: string): ProcesadoLinea[] {
     return 'justify';
   };
   
+  // Función para aplicar reemplazos de comprador/compradora al texto
+  const aplicarReemplazosComprador = (texto: string, esFemenino: boolean): string => {
+    const comprador = esFemenino ? "LA COMPRADORA" : "EL COMPRADOR";
+    const compradorMin = esFemenino ? "la compradora" : "el comprador";
+    
+    return texto
+      .replace(/\bEL COMPRADOR\b/g, comprador)
+      .replace(/\bLA COMPRADORA\b/g, comprador)
+      .replace(/\bel comprador\b/g, compradorMin)
+      .replace(/\bla compradora\b/g, compradorMin);
+  };
+  
   // Función para extraer texto de un elemento preservando formatos inline por segmentos
-  const extraerTextoConFormatos = (element: HTMLElement, alineacion: 'left' | 'right' | 'center' | 'justify', formatoPadre: { esNegrita: boolean; esItalica: boolean; esTitulo: boolean }): ProcesadoLinea => {
+  const extraerTextoConFormatos = (element: HTMLElement, alineacion: 'left' | 'right' | 'center' | 'justify', formatoPadre: { esNegrita: boolean; esItalica: boolean; esTitulo: boolean }, esFemenino: boolean): ProcesadoLinea => {
     const segmentos: SegmentoTexto[] = [];
     let esTitulo = formatoPadre.esTitulo;
     
     // Recorrer todos los nodos y extraer texto con formatos por segmentos
     const procesarNodo = (node: Node, formatoActual: { esNegrita: boolean; esItalica: boolean }) => {
       if (node.nodeType === Node.TEXT_NODE) {
-        const texto = node.textContent || '';
+        let texto = node.textContent || '';
+        // Aplicar reemplazos de comprador/compradora al texto
+        texto = aplicarReemplazosComprador(texto, esFemenino);
         if (texto.trim()) {
           segmentos.push({
             texto: texto,
