@@ -47,9 +47,16 @@ export function FormularioCobranza({ onCancel, onSuccess }: FormularioCobranzaPr
   }
 
   const handleSeleccionCuotas = (cuotas: CuotaSeleccionada[]) => {
-    setCuotasSeleccionadas(cuotas)
+    // Eliminar duplicados por ID antes de establecer
+    const cuotasUnicas = cuotas.reduce((acc: CuotaSeleccionada[], cuota: CuotaSeleccionada) => {
+      if (!acc.find((c: CuotaSeleccionada) => c.id === cuota.id)) {
+        acc.push(cuota)
+      }
+      return acc
+    }, [])
+    setCuotasSeleccionadas(cuotasUnicas)
 
-    // Generar concepto automáticamente
+    // Generar concepto automáticamente usando las cuotas únicas
     const monthNames = [
       "enero",
       "febrero",
@@ -65,7 +72,7 @@ export function FormularioCobranza({ onCancel, onSuccess }: FormularioCobranzaPr
       "diciembre",
     ]
 
-    const conceptoParts = cuotas.map((c) => {
+    const conceptoParts = cuotasUnicas.map((c) => {
       let monthName = ""
       if (c.fecha_vencimiento) {
         const date = new Date(c.fecha_vencimiento)
@@ -156,8 +163,8 @@ export function FormularioCobranza({ onCancel, onSuccess }: FormularioCobranzaPr
 
     if (datosPago.tipo_pago === "adelantado") {
       if (!datosPago.monto_adelantado || datosPago.monto_adelantado <= 0) {
-        alert("Debe ingresar un monto adelantado válido")
-        return
+      alert("Debe ingresar un monto adelantado válido")
+      return
       }
       
       // Obtener la próxima cuota pendiente para validaciones
@@ -188,18 +195,6 @@ export function FormularioCobranza({ onCancel, onSuccess }: FormularioCobranzaPr
     try {
       setSaving(true)
 
-      // Si es pago adelantado, enviar como tal
-      if (datosPago.tipo_pago === "adelantado") {
-        const payload = {
-          cliente_id: clienteData.id,
-          monto_adelantado: datosPago.monto_adelantado,
-          fecha_cobro: datosPago.fecha_cobro,
-          cobrador_id: cobradorId,
-          concepto: datosPago.concepto || "Pago adelantado",
-        }
-
-        await apiService.registrarPagoAdelantado(payload)
-      } else {
         const distribucionCapital = distribuirMonto(descuentos.descuento_capital, cuotasSeleccionadas, "capital")
         const distribucionInteres = distribuirMonto(descuentos.descuento_interes, cuotasSeleccionadas, "interes")
 
@@ -213,15 +208,25 @@ export function FormularioCobranza({ onCancel, onSuccess }: FormularioCobranzaPr
           descuento_interes: distribucionInteres[index] || 0,
         }))
 
-        await apiService.registrarCobranzasMultiples({
+      const totalesCalculados = calcularTotales()
+      
+      // Preparar payload unificado (puede incluir pago adelantado)
+      const payload: any = {
           cuotas: cuotasPayload,
           fecha_cobro: datosPago.fecha_cobro,
           cobrador_id: cobradorId,
           concepto: datosPago.concepto,
           cliente_id: clienteData.id,
           venta_id: ventaData?.id,
-        })
+        total_cobrar: totalesCalculados.totalCobrar,  // Siempre enviar el total de las cuotas seleccionadas
       }
+      
+      // Si es pago adelantado, agregar el monto adelantado (se sumará al total en el backend)
+      if (datosPago.tipo_pago === "adelantado" && datosPago.monto_adelantado > 0) {
+        payload.monto_adelantado = datosPago.monto_adelantado
+      }
+      
+      await apiService.registrarCobranzasMultiples(payload)
 
       alert("Cobranza registrada exitosamente")
       onSuccess()
@@ -249,9 +254,26 @@ export function FormularioCobranza({ onCancel, onSuccess }: FormularioCobranzaPr
 
   const totales = calcularTotales()
   
-  // Calcular nuevo saldo base (sin incluir adelanto) para la validación
-  // Nuevo saldo base = precio_neto - totalCobrar_sin_adelanto - descuentos
-  const precioNeto = Number(ventaData?.precio_neto) || 0
+  // Calcular saldo total actual sumando los saldos de todas las cuotas pendientes
+  // Si una cuota tiene saldo === null, usar el total de esa cuota
+  const calcularSaldoTotalActual = () => {
+    if (!ventaData?.cuotas || ventaData.cuotas.length === 0) {
+      return 0
+    }
+    return ventaData.cuotas.reduce((suma: number, cuota: any) => {
+      // Solo considerar cuotas pendientes o vencidas
+      if (cuota.estado !== 'Pendiente' && cuota.estado !== 'Vencida') {
+        return suma
+      }
+      // Si el saldo es null o undefined, usar el total de la cuota
+      const saldoCuota = cuota.saldo !== null && cuota.saldo !== undefined 
+        ? cuota.saldo 
+        : (cuota.total || 0)
+      return suma + (saldoCuota || 0)
+    }, 0)
+  }
+  
+  const saldoTotalActual = calcularSaldoTotalActual()
   const totalDescuentos = descuentos.descuento_capital + descuentos.descuento_interes
   
   // Calcular totalCobrar sin adelanto para el nuevo saldo base
@@ -264,10 +286,12 @@ export function FormularioCobranza({ onCancel, onSuccess }: FormularioCobranzaPr
   const totalCobrarSinAdelanto = subtotalSinAdelanto + totales.iva
   
   // Nuevo saldo base (sin adelanto) para validación
-  const nuevoSaldoBase = Math.max(0, precioNeto - totalCobrarSinAdelanto - totalDescuentos)
+  // Nuevo saldo = saldo total actual - total a cobrar (sin adelanto) - descuentos
+  const nuevoSaldoBase = Math.max(0, saldoTotalActual - totalCobrarSinAdelanto - totalDescuentos)
   
   // Nuevo saldo final (con adelanto incluido en totalCobrar)
-  const nuevoSaldo = Math.max(0, precioNeto - totales.totalCobrar - totalDescuentos)
+  // Nuevo saldo = saldo total actual - total a cobrar (con adelanto) - descuentos
+  const nuevoSaldo = Math.max(0, saldoTotalActual - totales.totalCobrar - totalDescuentos)
 
   return (
     <div className="space-y-6">

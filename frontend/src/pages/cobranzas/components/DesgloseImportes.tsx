@@ -2,9 +2,10 @@
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
+import { NumberInput } from "@/components/ui/number-input"
 import { Label } from "@/components/ui/label"
 import { Separator } from "@/components/ui/separator"
-import { formatCurrency } from "@/lib/utils"
+import { formatCurrency, formatNumber } from "@/lib/utils"
 
 interface DesgloseImportesProps {
   totales: any
@@ -20,18 +21,34 @@ interface DesgloseImportesProps {
 }
 
 export function DesgloseImportes({ totales, descuentos, onDescuentosChange, ventaData, cuotasSeleccionadas = [], montoAdelantado = 0 }: DesgloseImportesProps) {
-  const handleDescuentoChange = (field: string, value: string) => {
-    const numValue = Number.parseFloat(value) || 0
-    onDescuentosChange({ ...descuentos, [field]: numValue })
+  const handleDescuentoChange = (field: string, value: number) => {
+    onDescuentosChange({ ...descuentos, [field]: value })
   }
 
-  // Calcular nuevo saldo: precio_neto de la venta - total a cobrar (que incluye adelanto) - descuentos
-  // Los descuentos también deben restar al nuevo saldo porque es dinero que no se cobrará después
-  const precioNeto = Number(ventaData?.precio_neto) || 0
+  // Calcular saldo total actual sumando los saldos de todas las cuotas pendientes
+  // Si una cuota tiene saldo === null, usar el total de esa cuota
+  const calcularSaldoTotalActual = () => {
+    if (!ventaData?.cuotas || ventaData.cuotas.length === 0) {
+      return 0
+    }
+    return ventaData.cuotas.reduce((suma: number, cuota: any) => {
+      // Solo considerar cuotas pendientes o vencidas
+      if (cuota.estado !== 'Pendiente' && cuota.estado !== 'Vencida') {
+        return suma
+      }
+      // Si el saldo es null o undefined, usar el total de la cuota
+      const saldoCuota = cuota.saldo !== null && cuota.saldo !== undefined 
+        ? cuota.saldo 
+        : (cuota.total || 0)
+      return suma + (saldoCuota || 0)
+    }, 0)
+  }
+  
+  const saldoTotalActual = calcularSaldoTotalActual()
   const totalDescuentos = descuentos.descuento_capital + descuentos.descuento_interes
   
-  // Nuevo saldo = precio_neto - totalCobrar (con adelanto incluido) - descuentos (asegurar que no sea negativo)
-  const nuevoSaldo = Math.max(0, precioNeto - totales.totalCobrar - totalDescuentos)
+  // Nuevo saldo = saldo total actual - totalCobrar (con adelanto incluido) - descuentos (asegurar que no sea negativo)
+  const nuevoSaldo = Math.max(0, saldoTotalActual - totales.totalCobrar - totalDescuentos)
 
   return (
     <Card>
@@ -42,27 +59,26 @@ export function DesgloseImportes({ totales, descuentos, onDescuentosChange, vent
         <div className="grid grid-cols-2 gap-4">
           <div className="space-y-2">
             <Label htmlFor="importeCuota">Importe cuota</Label>
-            <Input id="importeCuota" type="number" value={totales.capital} readOnly />
+            <Input id="importeCuota" value={formatNumber(totales.capital)} readOnly />
           </div>
           <div className="space-y-2">
             <Label htmlFor="iva">IVA</Label>
-            <Input id="iva" type="number" value={totales.iva} readOnly />
+            <Input id="iva" value={formatNumber(totales.iva)} readOnly />
           </div>
         </div>
 
         <div className="grid grid-cols-2 gap-4">
           <div className="space-y-2">
             <Label htmlFor="interes">Interés</Label>
-            <Input id="interes" type="number" value={totales.interes} readOnly />
+            <Input id="interes" value={formatNumber(totales.interes)} readOnly />
           </div>
           <div className="space-y-2">
             <Label htmlFor="otros">Otros</Label>
-            <Input
+            <NumberInput
               id="otros"
-              type="number"
               placeholder="0"
-              value={descuentos.otros_cargos || ""}
-              onChange={(e) => handleDescuentoChange("otros_cargos", e.target.value)}
+              value={descuentos.otros_cargos || 0}
+              onChange={(value) => handleDescuentoChange("otros_cargos", value)}
             />
           </div>
         </div>
@@ -72,22 +88,20 @@ export function DesgloseImportes({ totales, descuentos, onDescuentosChange, vent
         <div className="grid grid-cols-2 gap-4">
           <div className="space-y-2">
             <Label htmlFor="descuentoCapital">Descuento capital</Label>
-            <Input
+            <NumberInput
               id="descuentoCapital"
-              type="number"
               placeholder="0"
-              value={descuentos.descuento_capital || ""}
-              onChange={(e) => handleDescuentoChange("descuento_capital", e.target.value)}
+              value={descuentos.descuento_capital || 0}
+              onChange={(value) => handleDescuentoChange("descuento_capital", value)}
             />
           </div>
           <div className="space-y-2">
             <Label htmlFor="descuentoIntereses">Descuento intereses</Label>
-            <Input
+            <NumberInput
               id="descuentoIntereses"
-              type="number"
               placeholder="0"
-              value={descuentos.descuento_interes || ""}
-              onChange={(e) => handleDescuentoChange("descuento_interes", e.target.value)}
+              value={descuentos.descuento_interes || 0}
+              onChange={(value) => handleDescuentoChange("descuento_interes", value)}
             />
           </div>
         </div>

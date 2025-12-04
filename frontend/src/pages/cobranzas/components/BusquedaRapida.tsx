@@ -38,7 +38,7 @@ export function BusquedaRapida({ onBusquedaExitosa }: BusquedaRapidaProps) {
     }
     obtenerFracciones()
   }, [])
-
+  
   // Cargar lotes cuando se selecciona fracción
   useEffect(() => {
     async function cargarLotes() {
@@ -86,7 +86,7 @@ export function BusquedaRapida({ onBusquedaExitosa }: BusquedaRapidaProps) {
       setLoading(true)
       const fraccionId = Number.parseInt(fraccion)
       const loteObj = lotes.find((l: any) => l.id.toString() === lote)
-      
+
       if (!loteObj) {
         alert("Lote no encontrado")
         return
@@ -96,11 +96,11 @@ export function BusquedaRapida({ onBusquedaExitosa }: BusquedaRapidaProps) {
       // El backend espera el ID del lote, no el número
       const loteId = loteObj.id
 
-      // Obtener cuotas pendientes y venta activa
+      // Obtener cuotas pendientes y venta activa usando el endpoint único por fracción-manzana-lote
       const respuesta = await apiService.getCuotasVencidas(fraccionId, manzanaNum, loteId)
-      
-      // El backend ahora devuelve un objeto con cuotas, venta y cliente
-      const cuotasData = respuesta.cuotas || respuesta || []
+
+      // El backend devuelve un objeto con cuotas, venta y cliente
+      const cuotasData = respuesta.cuotas || []
       const ventaData = respuesta.venta || null
       const clienteData = respuesta.cliente || null
 
@@ -110,15 +110,30 @@ export function BusquedaRapida({ onBusquedaExitosa }: BusquedaRapidaProps) {
         return
       }
 
-      // Si no hay cuotas pero hay venta, cargar todas las cuotas de la venta para permitir pago adelantado
-      if (cuotasData.length === 0 && ventaData && ventaData.cuotas) {
-        const todasLasCuotas = ventaData.cuotas.filter((c: any) => 
-          c.estado === 'Pendiente' || c.estado === 'Vencida'
-        )
-        onBusquedaExitosa(todasLasCuotas, clienteData, ventaData)
-      } else {
-        onBusquedaExitosa(cuotasData, clienteData, ventaData)
+      // Eliminar duplicados de cuotasData por ID
+      const cuotasUnicas = cuotasData.reduce((acc: any[], cuota: any) => {
+        if (!acc.find((c: any) => c.id === cuota.id)) {
+          acc.push(cuota)
+        }
+        return acc
+      }, [])
+      
+      // Asegurar que ventaData tenga las cuotas para el diálogo
+      if (ventaData && !ventaData.cuotas) {
+        ventaData.cuotas = cuotasUnicas
+      } else if (ventaData && ventaData.cuotas) {
+        // Si ya tiene cuotas, eliminar duplicados también
+        const ventaCuotasUnicas = ventaData.cuotas.reduce((acc: any[], cuota: any) => {
+          if (!acc.find((c: any) => c.id === cuota.id)) {
+            acc.push(cuota)
+          }
+          return acc
+        }, [])
+        ventaData.cuotas = ventaCuotasUnicas
       }
+      
+      // Pasar las cuotas únicas y la venta con cuotas incluidas
+      onBusquedaExitosa(cuotasUnicas, clienteData, ventaData)
     } catch (error: any) {
       alert(`Error al cargar las cuotas: ${error.message || "Verifique los datos ingresados"}`)
     } finally {
@@ -143,7 +158,7 @@ export function BusquedaRapida({ onBusquedaExitosa }: BusquedaRapidaProps) {
                 {fracciones.map((f: any) => (
                   <SelectItem key={f.id} value={f.id.toString()}>
                     {f.numero} - {f.nombre}
-                  </SelectItem>
+                    </SelectItem>
                 ))}
               </SelectContent>
             </Select>
@@ -188,8 +203,8 @@ export function BusquedaRapida({ onBusquedaExitosa }: BusquedaRapidaProps) {
               onClick={buscarCuotas}
               disabled={!fraccion || !lote || loading}
             >
-              <Search className="h-4 w-4" />
-            </Button>
+                  <Search className="h-4 w-4" />
+                </Button>
           </div>
         </div>
         <p className="text-sm text-muted-foreground">

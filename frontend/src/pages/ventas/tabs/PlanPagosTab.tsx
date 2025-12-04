@@ -2,10 +2,11 @@
 import { useState, useEffect, useRef } from "react"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
+import { NumberInput } from "@/components/ui/number-input"
 import { Label } from "@/components/ui/label"
 import { Button } from "@/components/ui/button"
 import { Printer } from "lucide-react"
-import { formatCurrency } from "@/lib/utils"
+import { formatCurrency, formatNumber } from "@/lib/utils"
 
 interface PlanPagosTabProps {
   data: any
@@ -275,14 +276,19 @@ export function PlanPagosTab({ data, onChange, datosFinancieros, readOnly = fals
           <div className="grid grid-cols-3 gap-4">
             <div className="space-y-2">
               <Label htmlFor="cantidadCuotas">Cantidad de cuotas *</Label>
-              <Input
-                id="cantidadCuotas"
-                type="number"
-                min="1"
-                value={data.cantidad_cuotas || ""}
-                onChange={(e) => onChange({ ...data, cantidad_cuotas: Number.parseInt(e.target.value) || 0 })}
-                readOnly={readOnly}
-              />
+              {readOnly ? (
+                <Input
+                  id="cantidadCuotas"
+                  value={formatNumber(data.cantidad_cuotas || 0)}
+                  readOnly
+                />
+              ) : (
+                <NumberInput
+                  id="cantidadCuotas"
+                  value={data.cantidad_cuotas || 0}
+                  onChange={(value) => onChange({ ...data, cantidad_cuotas: Math.max(1, Math.floor(value)) })}
+                />
+              )}
             </div>
             <div className="space-y-2">
               <Label htmlFor="fechaInicio">Fecha inicio *</Label>
@@ -296,15 +302,19 @@ export function PlanPagosTab({ data, onChange, datosFinancieros, readOnly = fals
             </div>
             <div className="space-y-2">
               <Label htmlFor="diaVencimiento">Día de vencimiento *</Label>
-              <Input
-                id="diaVencimiento"
-                type="number"
-                min="1"
-                max="31"
-                value={data.dia_vencimiento || ""}
-                onChange={(e) => onChange({ ...data, dia_vencimiento: Number.parseInt(e.target.value) || 0 })}
-                readOnly={readOnly}
-              />
+              {readOnly ? (
+                <Input
+                  id="diaVencimiento"
+                  value={formatNumber(data.dia_vencimiento || 0)}
+                  readOnly
+                />
+              ) : (
+                <NumberInput
+                  id="diaVencimiento"
+                  value={data.dia_vencimiento || 0}
+                  onChange={(value) => onChange({ ...data, dia_vencimiento: Math.max(1, Math.min(31, Math.floor(value))) })}
+                />
+              )}
             </div>
           </div>
 

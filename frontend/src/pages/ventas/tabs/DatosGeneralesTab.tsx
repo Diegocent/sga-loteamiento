@@ -3,12 +3,13 @@
 import { useState, useEffect } from "react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
+import { NumberInput } from "@/components/ui/number-input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Checkbox } from "@/components/ui/checkbox"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Separator } from "@/components/ui/separator"
-import { formatCurrency } from "@/lib/utils"
+import { formatCurrency, formatNumber } from "@/lib/utils"
 import { apiService } from "@/services/api"
 import { showNotification } from "@/lib/notification"
 
@@ -351,7 +352,16 @@ export function DatosGeneralesTab({
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-2">
               <Label htmlFor="precio">Precio *</Label>
-              <Input id="precio" type="number" placeholder="0" {...register("precio")} readOnly={readOnly} />
+              {readOnly ? (
+                <Input id="precio" value={formatNumber(watch("precio") || 0)} readOnly />
+              ) : (
+                <NumberInput
+                  id="precio"
+                  placeholder="0"
+                  value={watch("precio") || 0}
+                  onChange={(value) => setValue("precio", value)}
+                />
+              )}
             </div>
 
             <div className="space-y-2">
@@ -366,13 +376,21 @@ export function DatosGeneralesTab({
                   }}
                   disabled={readOnly}
                 />
-                <Input
-                  id="descuento"
-                  type="number"
-                  placeholder="0"
-                  disabled={!aplicarDescuento || readOnly}
-                  {...register("descuento")}
-                />
+                {readOnly ? (
+                  <Input
+                    id="descuento"
+                    value={formatNumber(watch("descuento") || 0)}
+                    disabled={!aplicarDescuento || readOnly}
+                  />
+                ) : (
+                  <NumberInput
+                    id="descuento"
+                    placeholder="0"
+                    value={watch("descuento") || 0}
+                    onChange={(value) => setValue("descuento", value)}
+                    disabled={!aplicarDescuento || readOnly}
+                  />
+                )}
               </div>
             </div>
           </div>
@@ -485,7 +503,7 @@ export function DatosGeneralesTab({
           <div className="grid grid-cols-3 gap-4">
             <div className="space-y-2">
               <Label htmlFor="porcentajeComision">% Comisión</Label>
-              <Input id="porcentajeComision" type="number" {...register("porcentajeComision")} readOnly />
+              <Input id="porcentajeComision" value={formatNumber(watch("porcentajeComision") || 0)} readOnly />
             </div>
             <div className="space-y-2">
               <Label htmlFor="importeComision">Importe Comisión</Label>
@@ -538,16 +556,22 @@ export function DatosGeneralesTab({
               <Label htmlFor="cobrarInteres">Cobrar interés</Label>
               {cobrarInteres && (
                 <div className="flex items-center gap-2 ml-4">
-                  <Input
-                    id="porcentajeInteres"
-                    type="number"
-                    min="0"
-                    max="100"
-                    step="0.5"
-                    className="w-20"
-                    {...register("porcentajeInteres")}
-                    disabled={readOnly}
-                  />
+                  {readOnly ? (
+                    <Input
+                      id="porcentajeInteres"
+                      value={formatNumber(watch("porcentajeInteres") || 0)}
+                      className="w-20"
+                      disabled={readOnly}
+                    />
+                  ) : (
+                    <NumberInput
+                      id="porcentajeInteres"
+                      value={watch("porcentajeInteres") || 0}
+                      onChange={(value) => setValue("porcentajeInteres", value)}
+                      className="w-20"
+                      disabled={readOnly}
+                    />
+                  )}
                   <span className="text-sm text-muted-foreground">%</span>
                 </div>
               )}

@@ -51,40 +51,21 @@ function getLogoBase64(): Promise<string> {
   });
 }
 
-// Función para agregar el logo y header
+// Función para agregar header (sin logo para ahorrar tinta en reportes)
 async function addHeader(doc: jsPDF, titulo: string) {
-  let yPos = 10;
+  let yPos = 20;
   
-  // Intentar agregar logo si está disponible
-  try {
-    const logoBase64 = await getLogoBase64();
-    if (logoBase64) {
-      doc.addImage(logoBase64, 'PNG', 20, yPos, 30, 30);
-      yPos = 45;
-    } else {
-      throw new Error("No logo available");
-    }
-  } catch (error) {
-    // Fallback: usar placeholder con inicial
-    doc.setFillColor(COLORS.primary);
-    doc.rect(20, yPos, 30, 30, "F");
-    doc.setTextColor(255, 255, 255);
-    doc.setFontSize(16);
-    doc.text("S", 28, yPos + 20);
-    yPos = 45;
-  }
-
-  // Información de la empresa
-  doc.setTextColor(COLORS.text);
+  // Información de la empresa (sin logo para ahorrar tinta)
+  doc.setTextColor(0, 0, 0); // Negro para ahorrar tinta
   doc.setFontSize(16);
   doc.setFont("helvetica", "bold");
-  doc.text(EMPRESA.nombre, 55, yPos);
+  doc.text(EMPRESA.nombre, 20, yPos);
 
   doc.setFontSize(9);
   doc.setFont("helvetica", "normal");
-  doc.text(EMPRESA.direccion, 55, yPos + 7);
-  doc.text(`${EMPRESA.telefono}     ${EMPRESA.fax}`, 55, yPos + 12);
-  doc.text(EMPRESA.ciudad, 55, yPos + 17);
+  doc.text(EMPRESA.direccion, 20, yPos + 7);
+  doc.text(`${EMPRESA.telefono}     ${EMPRESA.fax}`, 20, yPos + 12);
+  doc.text(EMPRESA.ciudad, 20, yPos + 17);
 
   // Título del documento
   doc.setFontSize(14);
@@ -540,10 +521,10 @@ export async function generarPlanillaCaja(cierre: CierreCaja, cobranzas: Pago[])
   const tableData = cobranzas.map((pago, index) => [
     (index + 1).toString(),
     format(new Date(pago.fecha), "dd/MM/yyyy"),
-    `Cliente ${pago.clienteId}`,
-    `Venta ${pago.ventaId}`,
-    pago.concepto,
-    `Cuota ${pago.cuotaId}`,
+    pago.clienteNombre || `Cliente ${pago.clienteId || ""}`,
+    pago.numeroVenta || `Venta ${pago.ventaId || ""}`,
+    pago.concepto || "",
+    pago.cuotaNumero ? `Cuota ${pago.cuotaNumero}` : `Cuota ${pago.cuotaId || ""}`,
     formatCurrency(pago.importeCuota),
     formatCurrency(pago.iva),
     formatCurrency(pago.interes),
@@ -611,6 +592,13 @@ export async function generarPlanillaCaja(cierre: CierreCaja, cobranzas: Pago[])
   }
 
   addFooter(doc);
+  
+  // Abrir PDF en nueva ventana en lugar de solo descargarlo
+  const pdfBlob = doc.output('blob');
+  const pdfUrl = URL.createObjectURL(pdfBlob);
+  window.open(pdfUrl, '_blank');
+  
+  // También ofrecer descarga
   doc.save(
     `Planilla_Caja_${cierre.numeroPlanilla}_${format(
       new Date(cierre.fechaCierre),
@@ -1093,4 +1081,398 @@ export async function generarConsultaTransferencias(datos: any) {
   doc.save(
     `Consulta_Transferencias_${format(new Date(), "ddMMyyyy")}.pdf`
   );
+}
+
+// Generar reporte: Planilla de Caja
+export async function generarPlanillaCajaReporte(datos: any) {
+  const doc = new jsPDF("landscape");
+  let yPos = await addHeader(doc, "Planilla de Caja");
+
+  doc.setFontSize(10);
+  doc.text(`Fecha: ${datos.fecha || format(new Date(), "dd/MM/yyyy")}`, 20, yPos);
+  yPos += 10;
+
+  const tableData = (datos.cobranzas || []).map((c: any) => {
+    const cuota = c.cuota || {};
+    return [
+      c.numero_recibo || '',
+      `${c.fraccion || ''} ${c.manzana || ''}-${c.lote || ''}`,
+      c.hora || '0:00',
+      c.cliente || '',
+      c.concepto || '',
+      cuota.numero_cuota ? `${cuota.numero_cuota}/${cuota.total_cuotas || ''}` : '',
+      cuota.mes || '',
+      formatCurrency(c.importe_cuota || 0),
+      formatCurrency(c.interes_cobrado || 0),
+      formatCurrency(c.total_cobrado || 0)
+    ];
+  });
+
+  autoTable(doc, {
+    startY: yPos,
+    head: [["Venta N°", "F M L", "Hora", "Cliente", "Concepto", "Cuota", "Mes", "Importe", "Interés", "Total"]],
+    body: tableData,
+    theme: "grid",
+    headStyles: { fillColor: COLORS.primary },
+    styles: { fontSize: 8 },
+  });
+
+  const finalY = (doc as any).lastAutoTable.finalY || yPos + 50;
+  doc.setFont("helvetica", "bold");
+  doc.text("Resumen:", 20, finalY + 10);
+  doc.setFont("helvetica", "normal");
+  doc.text(`Total Importe: ${formatCurrency(datos.resumen?.total_cobrado || 0)}`, 20, finalY + 18);
+  doc.text(`Total Interés: ${formatCurrency(datos.resumen?.total_interes || 0)}`, 20, finalY + 26);
+  doc.text(`Total General: ${formatCurrency((datos.resumen?.total_cobrado || 0) + (datos.resumen?.total_interes || 0))}`, 20, finalY + 34);
+
+  addFooter(doc);
+  doc.save(`Planilla_Caja_${datos.fecha || format(new Date(), "ddMMyyyy")}.pdf`);
+}
+
+// Generar reporte: Cobranzas Realizadas
+export async function generarCobranzasRealizadas(datos: any) {
+  const doc = new jsPDF("landscape");
+  let yPos = await addHeader(doc, "Cobranzas Realizadas");
+
+  doc.setFontSize(10);
+  if (datos.fechaDesde && datos.fechaHasta) {
+    // Formatear fechas si vienen en formato ISO
+    const fechaDesde = datos.fechaDesde.includes('T') 
+      ? format(new Date(datos.fechaDesde), 'dd/MM/yyyy')
+      : datos.fechaDesde;
+    const fechaHasta = datos.fechaHasta.includes('T')
+      ? format(new Date(datos.fechaHasta), 'dd/MM/yyyy')
+      : datos.fechaHasta;
+    doc.text(`Período: ${fechaDesde} al ${fechaHasta}`, 20, yPos);
+  }
+  yPos += 10;
+
+  const tableData = (datos.cobranzas || []).map((c: any) => [
+    c.fecha,
+    c.fraccion,
+    `${c.manzana}-${c.lote}`,
+    c.cliente,
+    c.numeroRecibo,
+    c.cuota?.toString() || '',
+    formatCurrency(c.total)
+  ]);
+
+  autoTable(doc, {
+    startY: yPos,
+    head: [["Fecha", "Fracción", "M-L", "Cliente", "N° Recibo", "Cuota", "Total"]],
+    body: tableData,
+    theme: "grid",
+    headStyles: { fillColor: COLORS.primary },
+    styles: { fontSize: 8 },
+  });
+
+  addFooter(doc);
+  doc.save(`Cobranzas_Realizadas_${format(new Date(), "ddMMyyyy")}.pdf`);
+}
+
+// Generar reporte: Consulta de Vencimientos
+export async function generarConsultaVencimientos(datos: any) {
+  const doc = new jsPDF("landscape");
+  let yPos = await addHeader(doc, "Consulta de Vencimientos");
+
+  doc.setFontSize(10);
+  doc.text(`Vencidos hasta: ${datos.vencidosHasta || format(new Date(), "dd/MM/yyyy")}`, 20, yPos);
+  yPos += 10;
+
+  const tableData = (datos.vencimientos || []).map((v: any) => [
+    v.vencimiento,
+    v.cuota?.toString() || '',
+    v.mora?.toString() || '0',
+    formatCurrency(v.importe),
+    formatCurrency(v.iva),
+    formatCurrency(v.interes),
+    formatCurrency(v.total)
+  ]);
+
+  autoTable(doc, {
+    startY: yPos,
+    head: [["Vencimiento", "Cuota", "Mora", "Importe", "IVA", "Intereses", "Total"]],
+    body: tableData,
+    theme: "grid",
+    headStyles: { fillColor: COLORS.primary },
+    styles: { fontSize: 8 },
+  });
+
+  const finalY = (doc as any).lastAutoTable.finalY || yPos + 50;
+  doc.setFont("helvetica", "bold");
+  doc.text("Resumen:", 20, finalY + 10);
+  doc.setFont("helvetica", "normal");
+  const resumen = datos.resumen || {};
+  doc.text(`Cantidad de cuotas: ${resumen.cantidadCuotas || 0}`, 20, finalY + 18);
+  doc.text(`Importe de cuotas: ${formatCurrency(resumen.totalImporte || 0)}`, 20, finalY + 26);
+  doc.text(`Importe de IVA: ${formatCurrency(resumen.totalIva || 0)}`, 20, finalY + 34);
+  doc.text(`Intereses: ${formatCurrency(resumen.totalInteres || 0)}`, 20, finalY + 42);
+  doc.text(`Total a pagar: ${formatCurrency(resumen.totalGeneral || 0)}`, 20, finalY + 50);
+
+  addFooter(doc);
+  doc.save(`Consulta_Vencimientos_${format(new Date(), "ddMMyyyy")}.pdf`);
+}
+
+// Generar reporte: Planilla General de Rendición al Propietario
+export async function generarRendicionPropietario(datos: any) {
+  const doc = new jsPDF("portrait");
+  let yPos = await addHeader(doc, "Planilla General de Rendición al Propietario");
+
+  doc.setFontSize(10);
+  // Formatear fechas si vienen en formato ISO
+  const fechaDesde = datos.fechaDesde?.includes('T') 
+    ? format(new Date(datos.fechaDesde), 'dd/MM/yyyy')
+    : datos.fechaDesde || '';
+  const fechaHasta = datos.fechaHasta?.includes('T')
+    ? format(new Date(datos.fechaHasta), 'dd/MM/yyyy')
+    : datos.fechaHasta || '';
+  doc.text(`Período: ${fechaDesde} al ${fechaHasta}`, 20, yPos);
+  yPos += 10;
+
+  for (const rendicion of datos.rendiciones || []) {
+    if (yPos > 250) {
+      doc.addPage();
+      yPos = 20;
+    }
+
+    doc.setFont("helvetica", "bold");
+    doc.text(`Fracción: ${rendicion.fraccionNumero} ${rendicion.fraccion}`, 20, yPos);
+    yPos += 7;
+    doc.text(`Comisión por Administración: ${rendicion.comisionPorcentaje}%`, 20, yPos);
+    yPos += 7;
+    doc.text(`Propietario: ${rendicion.propietario}`, 20, yPos);
+    yPos += 7;
+    doc.setFont("helvetica", "normal");
+
+    const tableData = (rendicion.pagos || []).map((p: any) => [
+      p.fechaPago,
+      `${p.manzana}/${p.lote}`,
+      p.cliente,
+      p.cuota?.toString() || '',
+      p.mes,
+      formatCurrency(p.importe),
+      formatCurrency(p.interes),
+      formatCurrency(p.descuentoCapital),
+      formatCurrency(p.descuentoInteres),
+      formatCurrency(p.total),
+      formatCurrency(p.ivaInteres),
+      formatCurrency(p.comision),
+      formatCurrency(p.neto)
+    ]);
+
+    autoTable(doc, {
+      startY: yPos,
+      head: [["Fecha", "M-L", "Cliente", "Cuota", "Mes", "Importe", "Interés", "Desc. Cap.", "Desc. Int.", "Total", "IVA Int.", "Comisión", "Neto"]],
+      body: tableData,
+      theme: "grid",
+      headStyles: { fillColor: COLORS.primary },
+      styles: { fontSize: 7 },
+    });
+
+    const finalY = (doc as any).lastAutoTable.finalY || yPos + 50;
+    doc.setFont("helvetica", "bold");
+    doc.text("Resumen:", 20, finalY + 10);
+    doc.setFont("helvetica", "normal");
+    doc.text(`Neto a rendir: ${formatCurrency(rendicion.totalNeto || 0)}`, 20, finalY + 18);
+    
+    const deducciones = rendicion.deducciones || {};
+    doc.text(`Deducciones legales:`, 20, finalY + 26);
+    doc.text(`  IVA s/Comisión: ${formatCurrency(deducciones.ivaComision || 0)}`, 30, finalY + 34);
+    doc.text(`  Res. Nº 5Ley 6380 2.4%: ${formatCurrency(deducciones.resolucion6380 || 0)}`, 30, finalY + 42);
+    doc.text(`Total Deducciones: ${formatCurrency(deducciones.totalDeducciones || 0)}`, 20, finalY + 50);
+    doc.setFont("helvetica", "bold");
+    doc.text(`Total a rendir: ${formatCurrency(deducciones.netoRendir || 0)}`, 20, finalY + 58);
+    doc.setFont("helvetica", "normal");
+    
+    yPos = finalY + 70;
+  }
+
+  addFooter(doc);
+  // Usar fechas formateadas para el nombre del archivo
+  const fechaDesdeFile = datos.fechaDesde?.replace(/-/g, '') || format(new Date(), "yyyyMMdd");
+  const fechaHastaFile = datos.fechaHasta?.replace(/-/g, '') || format(new Date(), "yyyyMMdd");
+  doc.save(`Rendicion_Propietario_${fechaDesdeFile}_${fechaHastaFile}.pdf`);
+}
+
+// Generar reporte: Presupuesto de Cobranza
+export async function generarPresupuestoCobranza(datos: any) {
+  const doc = new jsPDF("landscape");
+  let yPos = await addHeader(doc, "Presupuesto de Cobranza");
+
+  doc.setFontSize(10);
+  // Formatear mes si viene en formato YYYY-MM
+  let mesFormateado = datos.mes || format(new Date(), "yyyy-MM");
+  if (mesFormateado.match(/^\d{4}-\d{2}$/)) {
+    const [año, mes] = mesFormateado.split('-');
+    const meses = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+    mesFormateado = `${meses[parseInt(mes) - 1]} ${año}`;
+  }
+  doc.text(`Mes: ${mesFormateado}`, 20, yPos);
+  yPos += 10;
+
+  const tableData = (datos.cuotas || []).map((c: any) => [
+    c.fraccion,
+    `${c.manzana}-${c.lote}`,
+    c.cliente,
+    c.cuota?.toString() || '',
+    c.fechaVencimiento,
+    formatCurrency(c.importe),
+    formatCurrency(c.iva),
+    formatCurrency(c.interes),
+    formatCurrency(c.total)
+  ]);
+
+  autoTable(doc, {
+    startY: yPos,
+    head: [["Fracción", "M-L", "Cliente", "Cuota", "Vencimiento", "Importe", "IVA", "Interés", "Total"]],
+    body: tableData,
+    theme: "grid",
+    headStyles: { fillColor: COLORS.primary },
+    styles: { fontSize: 8 },
+  });
+
+  const finalY = (doc as any).lastAutoTable.finalY || yPos + 50;
+  const resumen = datos.resumen || {};
+  doc.setFont("helvetica", "bold");
+  doc.text("Resumen:", 20, finalY + 10);
+  doc.setFont("helvetica", "normal");
+  doc.text(`Cantidad de cuotas: ${resumen.cantidadCuotas || 0}`, 20, finalY + 18);
+  doc.text(`Importe de cuotas: ${formatCurrency(resumen.totalImporte || 0)}`, 20, finalY + 26);
+  doc.text(`Importe de IVA: ${formatCurrency(resumen.totalIva || 0)}`, 20, finalY + 34);
+  doc.text(`Intereses: ${formatCurrency(resumen.totalInteres || 0)}`, 20, finalY + 42);
+  doc.text(`Total a pagar: ${formatCurrency(resumen.totalGeneral || 0)}`, 20, finalY + 50);
+
+  addFooter(doc);
+  doc.save(`Presupuesto_Cobranza_${datos.mes || format(new Date(), "yyyy-MM")}.pdf`);
+}
+
+// Generar reporte: Clientes por Fracción
+export async function generarClientesPorFraccion(datos: any) {
+  const doc = new jsPDF("portrait");
+  let yPos = await addHeader(doc, "Clientes por Fracción");
+
+  for (const fraccion of datos.fracciones || []) {
+    if (yPos > 250) {
+      doc.addPage();
+      yPos = 20;
+    }
+
+    doc.setFont("helvetica", "bold");
+    doc.text(`Fracción: ${fraccion.fraccionNumero} ${fraccion.fraccion}`, 20, yPos);
+    yPos += 10;
+
+    const tableData = (fraccion.clientes || []).map((c: any) => [
+      c.cliente,
+      `${c.manzana}-${c.lote}`,
+      c.numeroVenta,
+      formatCurrency(c.precio)
+    ]);
+
+    autoTable(doc, {
+      startY: yPos,
+      head: [["Cliente", "M-L", "Venta N°", "Precio"]],
+      body: tableData,
+      theme: "grid",
+      headStyles: { fillColor: COLORS.primary },
+      styles: { fontSize: 9 },
+    });
+
+    yPos = ((doc as any).lastAutoTable?.finalY || yPos) + 20;
+  }
+
+  addFooter(doc);
+  doc.save(`Clientes_Por_Fraccion_${format(new Date(), "ddMMyyyy")}.pdf`);
+}
+
+// Generar reporte: Consulta de Fracciones
+export async function generarConsultaFracciones(datos: any) {
+  const doc = new jsPDF("landscape");
+  let yPos = await addHeader(doc, "Consulta de Fracciones");
+
+  const tableData = (datos.fracciones || []).map((f: any) => [
+    f.nombre || '',
+    f.numero?.toString() || '',
+    f.numeroFinca || '',
+    f.numeroPadron || '',
+    f.departamento || '',
+    f.distrito || '',
+    f.superficieLotes?.toLocaleString('es-PY') || '0',
+    f.cantidadManzanas?.toString() || '0'
+  ]);
+
+  autoTable(doc, {
+    startY: yPos,
+    head: [["Nombre", "Número", "Finca", "Padrón", "Dpto.", "Distrito", "Sup. Lotes", "Sup. C"]],
+    body: tableData,
+    theme: "grid",
+    headStyles: { fillColor: COLORS.primary },
+    styles: { fontSize: 8 },
+  });
+
+  addFooter(doc);
+  doc.save(`Consulta_Fracciones_${format(new Date(), "ddMMyyyy")}.pdf`);
+}
+
+// Generar reporte: Cuadro Anual de Ingresos
+export async function generarCuadroAnualIngresos(datos: any) {
+  const doc = new jsPDF("portrait");
+  let yPos = await addHeader(doc, "Cuadro Anual de Ingresos");
+
+  doc.setFontSize(10);
+  doc.text(`Año: ${datos.anio || new Date().getFullYear()}`, 20, yPos);
+  yPos += 10;
+
+  const tableData = (datos.ingresos || []).map((i: any) => [
+    i.mesNombre,
+    i.cantidadCobranzas?.toString() || '0',
+    formatCurrency(i.totalIngresos)
+  ]);
+
+  autoTable(doc, {
+    startY: yPos,
+    head: [["Mes", "Cantidad Cobranzas", "Total Ingresos"]],
+    body: tableData,
+    theme: "grid",
+    headStyles: { fillColor: COLORS.primary },
+    styles: { fontSize: 10 },
+  });
+
+  const finalY = (doc as any).lastAutoTable.finalY || yPos + 50;
+  doc.setFont("helvetica", "bold");
+  doc.text(`Total Anual: ${formatCurrency(datos.totalAnual || 0)}`, 20, finalY + 10);
+
+  addFooter(doc);
+  doc.save(`Cuadro_Anual_Ingresos_${datos.anio || new Date().getFullYear()}.pdf`);
+}
+
+// Generar reporte: Documentos a cobrar
+export async function generarDocumentosCobrar(datos: any) {
+  const doc = new jsPDF("landscape");
+  let yPos = await addHeader(doc, "Documentos a cobrar");
+
+  doc.setFontSize(10);
+  doc.text(`Vencidos hasta: ${datos.vencidosHasta || format(new Date(), "dd/MM/yyyy")}`, 20, yPos);
+  yPos += 10;
+
+  const tableData = (datos.documentos || []).map((d: any) => [
+    d.fecha,
+    d.cliente,
+    d.venta,
+    d.fraccion,
+    d.manzana,
+    d.lote,
+    formatCurrency(d.importe)
+  ]);
+
+  autoTable(doc, {
+    startY: yPos,
+    head: [["Fecha", "Cliente", "Venta", "Fracción", "Manzana", "Lote", "Importe"]],
+    body: tableData,
+    theme: "grid",
+    headStyles: { fillColor: COLORS.primary },
+    styles: { fontSize: 8 },
+  });
+
+  addFooter(doc);
+  doc.save(`Documentos_Cobrar_${format(new Date(), "ddMMyyyy")}.pdf`);
 }

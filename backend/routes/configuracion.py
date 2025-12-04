@@ -11,7 +11,19 @@ def _get_config(clave, default=None):
     """Obtiene un valor de configuración"""
     config = ConfiguracionSistema.query.filter_by(clave=clave).first()
     if config:
-        return config.valor if config.tipo != 'json' else json.loads(config.valor)
+        if config.tipo == 'json':
+            # Si el valor ya es un diccionario (caso edge), devolverlo directamente
+            if isinstance(config.valor, dict):
+                return config.valor
+            # Si es string, parsearlo
+            if isinstance(config.valor, str):
+                try:
+                    return json.loads(config.valor)
+                except (json.JSONDecodeError, TypeError):
+                    return default
+            # Si es None, devolver default
+            return default if config.valor is None else config.valor
+        return config.valor
     return default
 
 def _set_config(clave, valor, tipo='string', descripcion=''):
@@ -68,13 +80,13 @@ def get_configuracion_sistema(current_user):
         'comprimir_backup': _get_config('comprimir_backup', 'true').lower() == 'true',
         'ultimo_backup': _get_config('ultimo_backup', ''),
         
-        # Permisos (JSON)
-        'permisos_pantallas': json.loads(_get_config('permisos_pantallas', '{}')),
+        # Permisos (JSON) - _get_config ya devuelve el diccionario parseado
+        'permisos_pantallas': _get_config('permisos_pantallas', {}) or {},
         
         # Personalización de contratos
         'plantilla_contrato': _get_config('plantilla_contrato', ''),
-        'imagenes_contrato': json.loads(_get_config('imagenes_contrato', '{}')),
-        'contratos': json.loads(_get_config('contratos', '{}'))
+        'imagenes_contrato': _get_config('imagenes_contrato', {}),
+        'contratos': _get_config('contratos', {})
     }
     
     return jsonify(config), 200
@@ -229,6 +241,52 @@ def get_siguiente_numero_factura(current_user):
             pass
     
     return jsonify({'error': 'Error al generar siguiente número'}), 500
+
+@configuracion_bp.route('/numerador-contrato/siguiente', methods=['GET'])
+@token_required
+def get_siguiente_numero_contrato(current_user):
+    """GET /api/configuracion/numerador-contrato/siguiente - Obtiene el siguiente número de contrato"""
+    from models import db, Venta
+    
+    numero_actual_config = _get_config('numero_contrato_actual', '0000001')
+    formato = _get_config('formato_numeracion_contrato', '0000000')
+    reiniciar_anual = _get_config('reiniciar_anual_contrato', 'false').lower() == 'true'
+    
+    try:
+        # Extraer el número secuencial
+        numero_secuencial = int(numero_actual_config)
+        
+        # Verificar si hay que reiniciar (cambio de año)
+        if reiniciar_anual:
+            ultimo_uso = _get_config('ultimo_uso_contrato', '')
+            año_actual = datetime.now().year
+            if ultimo_uso and ultimo_uso != str(año_actual):
+                # Reiniciar a 1
+                numero_secuencial = 1
+            else:
+                numero_secuencial += 1
+        else:
+            numero_secuencial += 1
+        
+        # Formatear con ceros a la izquierda (basado en el formato)
+        if formato and len(formato) > 0:
+            num_ceros = len(formato) - len(str(numero_secuencial))
+            siguiente_numero = '0' * max(0, num_ceros) + str(numero_secuencial)
+        else:
+            siguiente_numero = str(numero_secuencial).zfill(7)
+        
+        # Actualizar configuración
+        _set_config('numero_contrato_actual', siguiente_numero, 'string', 'Número de contrato actual')
+        if reiniciar_anual:
+            _set_config('ultimo_uso_contrato', str(año_actual), 'string', 'Año del último uso de contrato')
+        
+        return jsonify({
+            'numero_actual': numero_actual_config,
+            'siguiente_numero': siguiente_numero,
+            'formato': formato
+        }), 200
+    except Exception as e:
+        return jsonify({'error': f'Error al generar siguiente número de contrato: {str(e)}'}), 500
 
 @configuracion_bp.route('/numerador-factura/actualizar', methods=['POST'])
 @admin_required

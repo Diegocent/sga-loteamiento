@@ -20,6 +20,7 @@ import { esGridLocale } from "@/lib/gridLocale"
 import { formatCurrency } from "@/lib/utils"
 import { apiService } from "@/services/api"
 import type { CuotaSeleccionada } from "@/types/cobranza"
+import { format } from "date-fns"
 
 const cuotasColumns: GridColDef[] = [
   {
@@ -33,10 +34,38 @@ const cuotasColumns: GridColDef[] = [
     headerName: "Vencimiento",
     width: 120,
     flex: 1,
-    valueFormatter: (params: any) => {
-      if (!params.value) return ""
-      const date = new Date(params.value)
-      return date.toLocaleDateString("es-PY")
+    renderCell: (params: any) => {
+      if (!params.value) return <span>-</span>
+      try {
+        // Si ya viene como string formateado (dd/MM/yyyy), usarlo directamente
+        if (typeof params.value === "string" && params.value.match(/^\d{2}\/\d{2}\/\d{4}$/)) {
+          return <span>{params.value}</span>
+        }
+        // Si viene en formato ISO (YYYY-MM-DD o YYYY-MM-DDTHH:mm:ss)
+        let dateStr = String(params.value)
+        // Si tiene T, tomar solo la parte de la fecha
+        if (dateStr.includes('T')) {
+          dateStr = dateStr.split('T')[0]
+        }
+        const date = new Date(dateStr)
+        if (isNaN(date.getTime())) {
+          // Intentar parsear como YYYY-MM-DD directamente
+          const parts = dateStr.split('-')
+          if (parts.length === 3) {
+            const year = parseInt(parts[0])
+            const month = parseInt(parts[1]) - 1
+            const day = parseInt(parts[2])
+            const date2 = new Date(year, month, day)
+            if (!isNaN(date2.getTime())) {
+              return <span>{format(date2, "dd/MM/yyyy")}</span>
+            }
+          }
+          return <span>{String(params.value)}</span>
+        }
+        return <span>{format(date, "dd/MM/yyyy")}</span>
+      } catch (error) {
+        return <span>{String(params.value)}</span>
+      }
     },
   },
   {
@@ -128,16 +157,31 @@ export function DialogCuotas({ ventaData, clienteData, cuotasSeleccionadas, onSe
     try {
       setLoading(true)
       // Las cuotas ya vienen en ventaData.cuotas si se obtuvieron correctamente
+      // NO usar getClienteCuotas, solo usar las cuotas que vienen en ventaData
       if (ventaData && ventaData.cuotas && ventaData.cuotas.length > 0) {
-        // Mostrar todas las cuotas, no solo las pendientes/vencidas
-        setCuotas(ventaData.cuotas)
-      } else if (clienteData) {
-        // Alternativamente, cargar cuotas por cliente
-        const cuotasData = await apiService.getClienteCuotas(clienteData.id)
-        setCuotas(cuotasData)
+        // Eliminar duplicados por ID antes de mostrar
+        const cuotasUnicas = ventaData.cuotas.reduce((acc: any[], cuota: any) => {
+          // Verificar si ya existe una cuota con el mismo ID
+          if (!acc.find((c: any) => c.id === cuota.id)) {
+            acc.push(cuota)
+          }
+          return acc
+        }, [])
+        
+        // Filtrar solo pendientes/vencidas y ordenar por numero_cuota
+        const cuotasFiltradas = cuotasUnicas
+          .filter((c: any) => c.estado === 'Pendiente' || c.estado === 'Vencida')
+          .sort((a: any, b: any) => (a.numero_cuota || 0) - (b.numero_cuota || 0))
+        
+        setCuotas(cuotasFiltradas)
+      } else {
+        // Si no hay cuotas en ventaData, mostrar array vacío
+        // Las cuotas deben venir siempre desde la búsqueda por fracción-manzana-lote
+        setCuotas([])
       }
     } catch (error) {
       console.error("Error al cargar cuotas:", error)
+      setCuotas([])
     } finally {
       setLoading(false)
     }
@@ -150,6 +194,8 @@ export function DialogCuotas({ ventaData, clienteData, cuotasSeleccionadas, onSe
   }
 
   const calcularTotales = () => {
+    // Calcular totales basándose en las cuotas seleccionadas actualmente en el diálogo
+    // Esto permite que los totales se actualicen en tiempo real cuando se selecciona/deselecciona
     const cuotasActuales = cuotas.filter((cuota) => selectedIds.includes(cuota.id))
     return cuotasActuales.reduce(
       (acc, cuota) => {

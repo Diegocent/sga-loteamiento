@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import {
   Card,
   CardContent,
@@ -18,7 +18,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Save, Eye, Plus, Trash2, FileText } from "lucide-react";
+import { Save, Eye, Plus, Trash2 } from "lucide-react";
 import { apiService } from "@/services/api";
 import { useAuthStore } from "@/store/authStore";
 import ReactQuill from "react-quill";
@@ -41,7 +41,9 @@ interface Contrato {
 
 export function EditorContratos() {
   const { user } = useAuthStore();
-  const isAdmin = user?.nivelAcceso === 1;
+  // El backend devuelve nivel_acceso (snake_case), normalizar a nivelAcceso
+  const nivelAcceso = user?.nivelAcceso || (user as any)?.nivel_acceso || 4;
+  const isAdmin = nivelAcceso === 1;
   const [tipoContrato, setTipoContrato] = useState<"contado" | "credito">("credito");
   const [contratos, setContratos] = useState<{
     contado: Contrato;
@@ -63,35 +65,117 @@ export function EditorContratos() {
   const [mostrarPreview, setMostrarPreview] = useState(false);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [hasChanges, setHasChanges] = useState(false);
+  const [initialContratos, setInitialContratos] = useState<{
+    contado: Contrato;
+    credito: Contrato;
+  } | null>(null);
+  const previewRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     loadContratos();
   }, []);
 
+  // Detectar cambios comparando contratos actuales con iniciales
+  useEffect(() => {
+    if (initialContratos && !loading) {
+      try {
+        // Normalizar los objetos antes de comparar (eliminar propiedades undefined)
+        const normalizar = (obj: unknown) => {
+          return JSON.parse(JSON.stringify(obj, (key, value) => {
+            return value === undefined ? null : value;
+          }));
+        };
+        
+        const contratosNormalizados = normalizar(contratos);
+        const inicialesNormalizados = normalizar(initialContratos);
+        
+        const contratosStr = JSON.stringify(contratosNormalizados, null, 2);
+        const inicialesStr = JSON.stringify(inicialesNormalizados, null, 2);
+        const hayCambios = contratosStr !== inicialesStr;
+        
+        // Debug: solo en desarrollo
+        if (process.env.NODE_ENV === 'development' && hayCambios) {
+          console.log("Cambios detectados en contratos");
+        }
+        
+        setHasChanges(hayCambios);
+      } catch (error) {
+        // Si hay error en la comparación, mantener el estado actual
+        console.error("Error al comparar contratos:", error);
+      }
+    } else if (!initialContratos && !loading) {
+      // Si no hay estado inicial pero ya terminó de cargar, no hay cambios
+      setHasChanges(false);
+    }
+  }, [contratos, initialContratos, loading]);
+
+  // Efecto para aplicar estilos de alineación después de renderizar el preview
+  useEffect(() => {
+    if (mostrarPreview && previewRef.current) {
+      // Buscar todos los elementos con clases de alineación de Quill
+      const elementsWithAlign = previewRef.current.querySelectorAll('[class*="ql-align"]');
+      elementsWithAlign.forEach((el) => {
+        const htmlEl = el as HTMLElement;
+        if (htmlEl.classList.contains('ql-align-justify')) {
+          htmlEl.style.setProperty('text-align', 'justify', 'important');
+        } else if (htmlEl.classList.contains('ql-align-left')) {
+          htmlEl.style.setProperty('text-align', 'left', 'important');
+        } else if (htmlEl.classList.contains('ql-align-right')) {
+          htmlEl.style.setProperty('text-align', 'right', 'important');
+        } else if (htmlEl.classList.contains('ql-align-center')) {
+          htmlEl.style.setProperty('text-align', 'center', 'important');
+        }
+      });
+
+      // Asegurar que los elementos con estilos inline de text-align se mantengan
+      const elementsWithStyle = previewRef.current.querySelectorAll('[style*="text-align"]');
+      elementsWithStyle.forEach((el) => {
+        const htmlEl = el as HTMLElement;
+        const style = htmlEl.getAttribute('style') || '';
+        if (style.includes('text-align')) {
+          const match = style.match(/text-align\s*:\s*([^;]+)/i);
+          if (match && match[1]) {
+            const alignValue = match[1].trim();
+            htmlEl.style.setProperty('text-align', alignValue, 'important');
+          }
+        }
+      });
+    }
+  }, [mostrarPreview, contratos]);
+
   async function loadContratos() {
     setLoading(true);
     try {
       const config = await apiService.getConfiguracionSistema();
-      const configData = (config as any)?.data || config || {};
+      const configData = (config as { data?: Record<string, unknown> })?.data || config || {};
       
       // Cargar contratos desde configuración
-      const contratosConfig = configData.contratos || {};
+      const contratosConfig = (configData.contratos as { contado?: Contrato; credito?: Contrato }) || {};
       
-      if (contratosConfig.contado) {
-        setContratos((prev) => ({
-          ...prev,
-          contado: contratosConfig.contado,
-        }));
-      }
+      // Importar contratos por defecto
+      const { CONTRATO_DEFAULT_CREDITO, CONTRATO_DEFAULT_CONTADO } = await import("@/lib/contratoDefault");
       
-      if (contratosConfig.credito) {
-        setContratos((prev) => ({
-          ...prev,
-          credito: contratosConfig.credito,
-        }));
-      }
+      // Construir contratos finales: primero intentar desde BD, si no hay usar por defecto
+      const contratosFinales = {
+        contado: contratosConfig.contado || CONTRATO_DEFAULT_CONTADO,
+        credito: contratosConfig.credito || CONTRATO_DEFAULT_CREDITO,
+      };
+      
+      // Establecer contratos y estado inicial
+      setContratos(contratosFinales);
+      setInitialContratos(JSON.parse(JSON.stringify(contratosFinales))); // Deep copy
+      setHasChanges(false);
     } catch (error) {
-      // Error handling
+      // Error handling - usar contratos por defecto
+      const { CONTRATO_DEFAULT_CREDITO, CONTRATO_DEFAULT_CONTADO } = await import("@/lib/contratoDefault");
+      const contratosDefault = {
+        contado: CONTRATO_DEFAULT_CONTADO,
+        credito: CONTRATO_DEFAULT_CREDITO,
+      };
+      setContratos(contratosDefault);
+      setInitialContratos(JSON.parse(JSON.stringify(contratosDefault))); // Deep copy
+      setHasChanges(false);
     } finally {
       setLoading(false);
     }
@@ -108,6 +192,9 @@ export function EditorContratos() {
       await apiService.updateConfiguracionSistema({
         contratos: contratos,
       });
+      // Actualizar estado inicial después de guardar
+      setInitialContratos(JSON.parse(JSON.stringify(contratos))); // Deep copy
+      setHasChanges(false);
       alert("Contratos guardados correctamente");
     } catch (error: any) {
       alert(`Error al guardar: ${error.message || "Error desconocido"}`);
@@ -121,23 +208,41 @@ export function EditorContratos() {
   }
 
   function updateParteGeneral(contenido: string) {
-    setContratos((prev) => ({
-      ...prev,
-      [tipoContrato]: {
-        ...prev[tipoContrato],
-        parteGeneral: contenido,
-      },
-    }));
+    setContratos((prev) => {
+      const nuevos = {
+        ...prev,
+        [tipoContrato]: {
+          ...prev[tipoContrato],
+          parteGeneral: contenido,
+        },
+      };
+      // Marcar cambios inmediatamente
+      if (initialContratos) {
+        const nuevosStr = JSON.stringify(nuevos);
+        const inicialesStr = JSON.stringify(initialContratos);
+        setHasChanges(nuevosStr !== inicialesStr);
+      }
+      return nuevos;
+    });
   }
 
   function updateParteFinal(contenido: string) {
-    setContratos((prev) => ({
-      ...prev,
-      [tipoContrato]: {
-        ...prev[tipoContrato],
-        parteFinal: contenido,
-      },
-    }));
+    setContratos((prev) => {
+      const nuevos = {
+        ...prev,
+        [tipoContrato]: {
+          ...prev[tipoContrato],
+          parteFinal: contenido,
+        },
+      };
+      // Marcar cambios inmediatamente
+      if (initialContratos) {
+        const nuevosStr = JSON.stringify(nuevos);
+        const inicialesStr = JSON.stringify(initialContratos);
+        setHasChanges(nuevosStr !== inicialesStr);
+      }
+      return nuevos;
+    });
   }
 
   function addClausula() {
@@ -149,37 +254,64 @@ export function EditorContratos() {
       orden: contrato.clausulas.length + 1,
     };
 
-    setContratos((prev) => ({
-      ...prev,
-      [tipoContrato]: {
-        ...prev[tipoContrato],
-        clausulas: [...prev[tipoContrato].clausulas, nuevaClausula],
-      },
-    }));
+    setContratos((prev) => {
+      const nuevos = {
+        ...prev,
+        [tipoContrato]: {
+          ...prev[tipoContrato],
+          clausulas: [...prev[tipoContrato].clausulas, nuevaClausula],
+        },
+      };
+      // Marcar cambios inmediatamente
+      if (initialContratos) {
+        const nuevosStr = JSON.stringify(nuevos);
+        const inicialesStr = JSON.stringify(initialContratos);
+        setHasChanges(nuevosStr !== inicialesStr);
+      }
+      return nuevos;
+    });
   }
 
   function updateClausula(id: string, campo: "titulo" | "contenido", valor: string) {
-    setContratos((prev) => ({
-      ...prev,
-      [tipoContrato]: {
-        ...prev[tipoContrato],
-        clausulas: prev[tipoContrato].clausulas.map((c) =>
-          c.id === id ? { ...c, [campo]: valor } : c
-        ),
-      },
-    }));
+    setContratos((prev) => {
+      const nuevos = {
+        ...prev,
+        [tipoContrato]: {
+          ...prev[tipoContrato],
+          clausulas: prev[tipoContrato].clausulas.map((c) =>
+            c.id === id ? { ...c, [campo]: valor } : c
+          ),
+        },
+      };
+      // Marcar cambios inmediatamente
+      if (initialContratos) {
+        const nuevosStr = JSON.stringify(nuevos);
+        const inicialesStr = JSON.stringify(initialContratos);
+        setHasChanges(nuevosStr !== inicialesStr);
+      }
+      return nuevos;
+    });
   }
 
   function deleteClausula(id: string) {
-    setContratos((prev) => ({
-      ...prev,
-      [tipoContrato]: {
-        ...prev[tipoContrato],
-        clausulas: prev[tipoContrato].clausulas
-          .filter((c) => c.id !== id)
-          .map((c, index) => ({ ...c, orden: index + 1 })),
-      },
-    }));
+    setContratos((prev) => {
+      const nuevos = {
+        ...prev,
+        [tipoContrato]: {
+          ...prev[tipoContrato],
+          clausulas: prev[tipoContrato].clausulas
+            .filter((c) => c.id !== id)
+            .map((c, index) => ({ ...c, orden: index + 1 })),
+        },
+      };
+      // Marcar cambios inmediatamente
+      if (initialContratos) {
+        const nuevosStr = JSON.stringify(nuevos);
+        const inicialesStr = JSON.stringify(initialContratos);
+        setHasChanges(nuevosStr !== inicialesStr);
+      }
+      return nuevos;
+    });
   }
 
   function reordenarClausula(id: string, direccion: "arriba" | "abajo") {
@@ -196,32 +328,121 @@ export function EditorContratos() {
       nuevasClausulas[index],
     ];
 
-    setContratos((prev) => ({
-      ...prev,
-      [tipoContrato]: {
-        ...prev[tipoContrato],
-        clausulas: nuevasClausulas.map((c, i) => ({ ...c, orden: i + 1 })),
-      },
-    }));
+    setContratos((prev) => {
+      const nuevos = {
+        ...prev,
+        [tipoContrato]: {
+          ...prev[tipoContrato],
+          clausulas: nuevasClausulas.map((c, i) => ({ ...c, orden: i + 1 })),
+        },
+      };
+      // Marcar cambios inmediatamente
+      if (initialContratos) {
+        const nuevosStr = JSON.stringify(nuevos);
+        const inicialesStr = JSON.stringify(initialContratos);
+        setHasChanges(nuevosStr !== inicialesStr);
+      }
+      return nuevos;
+    });
   }
 
   function renderPreview() {
     const contrato = getContratoActual();
     
+    // Función para procesar el HTML y asegurar que los estilos inline se respeten
+    const processHTML = (html: string) => {
+      if (!html) return html;
+      
+      // Crear un elemento temporal para procesar el HTML
+      const tempDiv = document.createElement('div');
+      tempDiv.innerHTML = html;
+      
+      // Buscar todos los elementos con clases de alineación de Quill y convertirlos a estilos inline
+      const elementsWithAlign = tempDiv.querySelectorAll('[class*="ql-align"]');
+      elementsWithAlign.forEach((el) => {
+        const htmlEl = el as HTMLElement;
+        if (htmlEl.classList.contains('ql-align-justify')) {
+          htmlEl.style.textAlign = 'justify';
+          htmlEl.style.setProperty('text-align', 'justify', 'important');
+        } else if (htmlEl.classList.contains('ql-align-left')) {
+          htmlEl.style.textAlign = 'left';
+          htmlEl.style.setProperty('text-align', 'left', 'important');
+        } else if (htmlEl.classList.contains('ql-align-right')) {
+          htmlEl.style.textAlign = 'right';
+          htmlEl.style.setProperty('text-align', 'right', 'important');
+        } else if (htmlEl.classList.contains('ql-align-center')) {
+          htmlEl.style.textAlign = 'center';
+          htmlEl.style.setProperty('text-align', 'center', 'important');
+        }
+      });
+      
+      // También asegurar que los elementos con estilos inline de text-align se mantengan
+      const elementsWithStyle = tempDiv.querySelectorAll('[style*="text-align"]');
+      elementsWithStyle.forEach((el) => {
+        const htmlEl = el as HTMLElement;
+        const style = htmlEl.getAttribute('style') || '';
+        if (style.includes('text-align')) {
+          // Extraer el valor de text-align del style
+          const match = style.match(/text-align\s*:\s*([^;]+)/i);
+          if (match && match[1]) {
+            const alignValue = match[1].trim();
+            htmlEl.style.setProperty('text-align', alignValue, 'important');
+          }
+        }
+      });
+      
+      return tempDiv.innerHTML;
+    };
+    
+    // Función para agregar guiones a las líneas en la previsualización
+    const addDashedLines = (html: string) => {
+      if (!html) return html;
+      
+      const tempDiv = document.createElement('div');
+      tempDiv.style.width = '100%';
+      tempDiv.style.maxWidth = '100%';
+      tempDiv.innerHTML = html;
+      
+      // Procesar todos los párrafos y elementos de texto
+      const textElements = tempDiv.querySelectorAll('p, div, span');
+      
+      textElements.forEach((el) => {
+        const htmlEl = el as HTMLElement;
+        // Solo procesar si tiene contenido de texto y no es un título centrado
+        if (htmlEl.textContent && htmlEl.textContent.trim() && htmlEl.tagName !== 'H1') {
+          // Agregar clase para aplicar estilos de guiones
+          htmlEl.classList.add('line-with-dashes');
+          
+          // Asegurar que el elemento sea block para que funcione el ::after
+          const computedStyle = window.getComputedStyle(htmlEl);
+          if (computedStyle.display === 'inline') {
+            htmlEl.style.display = 'block';
+          }
+          
+          // Asegurar que el elemento tenga text-align: justify para que los guiones se vean bien
+          if (!htmlEl.style.textAlign) {
+            htmlEl.style.textAlign = 'justify';
+          }
+        }
+      });
+      
+      return tempDiv.innerHTML;
+    };
+    
     return (
-      <div className="space-y-6 p-6 bg-white border rounded-lg">
-        {/* Logo - No editable */}
-        <div className="flex justify-center mb-4">
+      <div ref={previewRef} className="space-y-6 p-6 bg-white border rounded-lg">
+        {/* Logo - Alineado a la izquierda, más grande */}
+        <div className="flex justify-start mb-4">
           <img
             src={logoImage}
             alt="Logo SERIMSA"
-            className="h-16 w-auto"
+            className="h-20 w-auto"
             onError={(e) => {
               // Si falla, mostrar placeholder
               const target = e.target as HTMLImageElement;
               target.style.display = "none";
               const placeholder = document.createElement("div");
-              placeholder.className = "h-16 w-16 bg-primary rounded flex items-center justify-center text-white font-bold text-xl";
+              placeholder.className = "h-20 w-20 bg-primary rounded flex items-center justify-center text-white font-bold text-2xl";
               placeholder.textContent = "S";
               if (target.parentElement) {
                 target.parentElement.appendChild(placeholder);
@@ -230,30 +451,32 @@ export function EditorContratos() {
           />
         </div>
 
-        {/* Parte General */}
+        {/* Parte General (incluye título, detalles del lote y parte del vendedor/comprador) */}
         {contrato.parteGeneral && (
           <div
-            className="prose max-w-none"
-            dangerouslySetInnerHTML={{ __html: contrato.parteGeneral }}
+            className="contrato-preview max-w-none"
+            dangerouslySetInnerHTML={{ __html: processHTML(contrato.parteGeneral) }}
           />
         )}
 
         {/* Cláusulas */}
         {contrato.clausulas.map((clausula) => (
-          <div key={clausula.id} className="space-y-2">
-            <h3 className="font-bold text-lg">{clausula.titulo}</h3>
-            <div
-              className="prose max-w-none"
-              dangerouslySetInnerHTML={{ __html: clausula.contenido }}
-            />
+          <div key={clausula.id} className="mb-4">
+            <div className="contrato-preview max-w-none">
+              <span className="font-bold text-lg inline">{clausula.titulo}</span>
+              <span
+                className="inline"
+                dangerouslySetInnerHTML={{ __html: processHTML(clausula.contenido) }}
+              />
+            </div>
           </div>
         ))}
 
         {/* Parte Final */}
         {contrato.parteFinal && (
           <div
-            className="prose max-w-none"
-            dangerouslySetInnerHTML={{ __html: contrato.parteFinal }}
+            className="contrato-preview max-w-none"
+            dangerouslySetInnerHTML={{ __html: processHTML(contrato.parteFinal) }}
           />
         )}
 
@@ -293,9 +516,13 @@ export function EditorContratos() {
             <Eye className="mr-2 h-4 w-4" />
             {mostrarPreview ? "Ocultar" : "Mostrar"} Previsualización
           </Button>
-          <Button onClick={saveContratos} disabled={!isAdmin || saving}>
+          <Button 
+            onClick={saveContratos} 
+            disabled={!isAdmin || saving || !hasChanges}
+            title={!isAdmin ? "Solo administradores pueden guardar" : !hasChanges ? "No hay cambios para guardar" : "Guardar cambios"}
+          >
             <Save className="mr-2 h-4 w-4" />
-            Guardar
+            Guardar {hasChanges && "(" + isAdmin + " " + hasChanges + " " + saving + ")"}
           </Button>
         </div>
       </div>

@@ -32,7 +32,7 @@ export function GestionCobranzas() {
           fecha_cobro: cob.fecha_cobro,
           cliente_nombre: cob.cliente_nombre || "N/A",
           ubicacion: cob.ubicacion || "-",
-          cuota_info: `Cuota ${cob.cuota_id}`,
+          concepto: cob.concepto || `Cuota ${cob.cuota_id}`,
           total_cobrado: cob.total_cobrado,
           cobrador_nombre: cob.cobrador_nombre || "Sistema",
           ...cob,
@@ -68,7 +68,11 @@ export function GestionCobranzas() {
       </div>
 
       {!showForm ? (
-        <ListaCobranzas cobranzas={cobranzas} loading={loading} />
+        <ListaCobranzas 
+          cobranzas={cobranzas} 
+          loading={loading} 
+          onCobranzaAnulada={handleCobranzaGuardada}
+        />
       ) : (
         <FormularioCobranza onCancel={() => setShowForm(false)} onSuccess={handleCobranzaGuardada} />
       )}

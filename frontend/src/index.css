@@ -73,4 +73,181 @@
   .dark select::placeholder {
     color: hsl(var(--muted-foreground) / 0.5);
   }
+
+  /* Ocultar spinners (flechas) de inputs numéricos */
+  /* Chrome, Safari, Edge, Opera */
+  input[type="number"]::-webkit-outer-spin-button,
+  input[type="number"]::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+
+  /* Firefox */
+  input[type="number"] {
+    -moz-appearance: textfield;
+  }
+}
+
+/* Estilos para el previsualizador de contratos - respetar formatos inline */
+.contrato-preview {
+  /* Permitir que los estilos inline tengan prioridad */
+  line-height: 1.6;
+}
+
+.contrato-preview * {
+  /* Respetar todos los estilos inline definidos */
+  box-sizing: border-box;
+}
+
+.contrato-preview p {
+  /* Respetar text-align y otros estilos inline, con márgenes mínimos */
+  margin: 0 0 0.5rem 0;
+  white-space: pre-wrap;
+  word-wrap: break-word;
+}
+
+.contrato-preview p:last-child {
+  margin-bottom: 0;
+}
+
+.contrato-preview div,
+.contrato-preview span {
+  /* Respetar text-align y otros estilos inline */
+  white-space: pre-wrap;
+  word-wrap: break-word;
+}
+
+.contrato-preview h1 {
+  font-size: 1.5rem;
+  font-weight: bold;
+  margin: 0 0 1rem 0;
+  line-height: 1.2;
+}
+
+.contrato-preview h2 {
+  font-size: 1.25rem;
+  font-weight: bold;
+  margin: 0 0 0.75rem 0;
+  line-height: 1.3;
+}
+
+.contrato-preview h3 {
+  font-size: 1.125rem;
+  font-weight: bold;
+  margin: 0 0 0.5rem 0;
+  line-height: 1.4;
+}
+
+.contrato-preview h4,
+.contrato-preview h5,
+.contrato-preview h6 {
+  font-weight: bold;
+  margin: 0 0 0.5rem 0;
+}
+
+/* CRÍTICO: Asegurar que los estilos inline tengan máxima prioridad */
+.contrato-preview [style*="text-align"] {
+  /* Forzar que text-align se respete con !important */
+  /* Esto es necesario porque algunos estilos de Tailwind pueden tener mayor especificidad */
+}
+
+/* Respetar específicamente text-align cuando está definido en style - con !important */
+.contrato-preview p[style*="text-align: justify"],
+.contrato-preview div[style*="text-align: justify"],
+.contrato-preview span[style*="text-align: justify"],
+.contrato-preview [style*="text-align: justify"] {
+  text-align: justify !important;
+}
+
+.contrato-preview p[style*="text-align: left"],
+.contrato-preview div[style*="text-align: left"],
+.contrato-preview span[style*="text-align: left"],
+.contrato-preview [style*="text-align: left"] {
+  text-align: left !important;
+}
+
+.contrato-preview p[style*="text-align: right"],
+.contrato-preview div[style*="text-align: right"],
+.contrato-preview span[style*="text-align: right"],
+.contrato-preview [style*="text-align: right"] {
+  text-align: right !important;
+}
+
+.contrato-preview p[style*="text-align: center"],
+.contrato-preview div[style*="text-align: center"],
+.contrato-preview span[style*="text-align: center"],
+.contrato-preview [style*="text-align: center"] {
+  text-align: center !important;
+}
+
+/* También manejar el caso donde ReactQuill puede usar clases en lugar de estilos inline */
+.contrato-preview .ql-align-justify {
+  text-align: justify !important;
+}
+
+.contrato-preview .ql-align-left {
+  text-align: left !important;
+}
+
+.contrato-preview .ql-align-right {
+  text-align: right !important;
+}
+
+.contrato-preview .ql-align-center {
+  text-align: center !important;
+}
+
+/* Asegurar que el título y contenido de cláusulas estén en la misma línea */
+.contrato-preview span.inline {
+  display: inline;
+}
+
+.contrato-preview span.inline > * {
+  display: inline;
+}
+
+.contrato-preview span.inline p {
+  display: inline;
+  margin: 0;
+  padding: 0;
+}
+
+/* Asegurar que los párrafos dentro de un span inline también sean inline */
+.contrato-preview span.inline p,
+.contrato-preview span.inline div {
+  display: inline;
+  margin: 0;
+  padding: 0;
+}
+
+/* Espacio después del título de la cláusula */
+.contrato-preview span.inline:first-child {
+  margin-right: 0.25rem;
+}
+
+/* Estilos para agregar guiones al final de las líneas en la previsualización */
+.contrato-preview .line-with-dashes {
+  position: relative;
+  display: block;
+  width: 100%;
+  overflow: hidden;
+}
+
+.contrato-preview .line-with-dashes::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: repeating-linear-gradient(
+    to right,
+    transparent 0,
+    transparent 2px,
+    currentColor 2px,
+    currentColor 4px
+  );
+  pointer-events: none;
+  margin-left: 100%;
+  width: 1000px; /* Ancho suficiente para llenar el espacio restante */
 }

@@ -284,21 +284,62 @@ def comision_vendedores(current_user):
 def planilla_caja(current_user):
     """GET /api/reportes/planilla-caja - Planilla de caja del día"""
     fecha = request.args.get('fecha', str(date.today()))
-    fecha_obj = datetime.fromisoformat(fecha).date()
+    try:
+        fecha_obj = datetime.fromisoformat(fecha).date()
+    except:
+        fecha_obj = date.today()
     
     cobranzas = Cobranza.query.filter(
         Cobranza.fecha_cobro == fecha_obj
     ).all()
     
-    total_cobrado = sum(c.total_cobrado for c in cobranzas)
-    total_iva = sum(c.iva_cobrado for c in cobranzas)
-    total_interes = sum(c.interes_cobrado for c in cobranzas)
+    cobranzas_data = []
+    total_cobrado = 0
+    total_iva = 0
+    total_interes = 0
+    
+    for cobranza in cobranzas:
+        cuota = cobranza.cuota if hasattr(cobranza, 'cuota') else Cuota.query.get(cobranza.cuota_id)
+        if not cuota:
+            continue
+        
+        venta = cuota.venta
+        lote = venta.lote if venta else None
+        cliente = venta.cliente if venta else None
+        
+        fraccion_nombre = ''
+        if lote and lote.manzana and lote.manzana.fraccion:
+            fraccion_nombre = lote.manzana.fraccion.nombre or str(lote.manzana.fraccion.numero)
+        
+        # Obtener hora del cobro (si está disponible)
+        hora = '0:00'
+        if cobranza.fecha_creacion:
+            hora = cobranza.fecha_creacion.strftime('%H:%M')
+        
+        cobranza_dict = cobranza.to_dict()
+        cobranza_dict.update({
+            'fraccion': fraccion_nombre,
+            'manzana': str(lote.manzana.numero) if lote and lote.manzana else '',
+            'lote': str(lote.numero) if lote else '',
+            'cliente': f"{cliente.nombre} {cliente.apellido}" if cliente else '',
+            'hora': hora,
+            'cuota': {
+                'numero_cuota': cuota.numero_cuota,
+                'total_cuotas': len(venta.cuotas) if venta else 0,
+                'mes': cuota.fecha_vencimiento.strftime('%b/%Y').lower() if cuota.fecha_vencimiento else ''
+            }
+        })
+        
+        cobranzas_data.append(cobranza_dict)
+        total_cobrado += cobranza.total_cobrado or 0
+        total_iva += cobranza.iva_cobrado or 0
+        total_interes += cobranza.interes_cobrado or 0
     
     return jsonify({
         'fecha': fecha_obj.isoformat(),
-        'cobranzas': [c.to_dict() for c in cobranzas],
+        'cobranzas': cobranzas_data,
         'resumen': {
-            'cantidad_recibos': len(cobranzas),
+            'cantidad_recibos': len(cobranzas_data),
             'total_cobrado': total_cobrado,
             'total_iva': total_iva,
             'total_interes': total_interes
@@ -727,7 +768,7 @@ def cobranzas_periodo(current_user):
             'lote': str(lote.numero) if lote else '',
             'cliente': f"{cliente.nombre} {cliente.apellido}" if cliente else '',
             'cuota': cuota.numero_cuota,
-            'capital': cobranza.capital_cobrado or 0,
+            'capital': cobranza.importe_cuota or 0,
             'interes': cobranza.interes_cobrado or 0,
             'iva': cobranza.iva_cobrado or 0,
             'total': cobranza.total_cobrado or 0,
@@ -735,7 +776,7 @@ def cobranzas_periodo(current_user):
         })
         
         total_cobrado += cobranza.total_cobrado or 0
-        total_capital += cobranza.capital_cobrado or 0
+        total_capital += cobranza.importe_cuota or 0
         total_interes += cobranza.interes_cobrado or 0
         total_iva += cobranza.iva_cobrado or 0
     
@@ -857,4 +898,513 @@ def consulta_transferencias(current_user):
         'resumen': {
             'totalTransferencias': len(transferencias_data)
         }
+    }), 200
+
+@reportes_bp.route('/cobranzas-realizadas', methods=['GET'])
+@token_required
+def cobranzas_realizadas(current_user):
+    """GET /api/reportes/cobranzas-realizadas - Cobranzas realizadas con filtros"""
+    fecha_desde = request.args.get('fecha_desde', type=str)
+    fecha_hasta = request.args.get('fecha_hasta', type=str)
+    fraccion_id = request.args.get('fraccion_id', type=int)
+    
+    query = Cobranza.query
+    
+    if fecha_desde:
+        try:
+            desde = datetime.fromisoformat(fecha_desde).date()
+            query = query.filter(Cobranza.fecha_cobro >= desde)
+        except:
+            pass
+    
+    if fecha_hasta:
+        try:
+            hasta = datetime.fromisoformat(fecha_hasta).date()
+            query = query.filter(Cobranza.fecha_cobro <= hasta)
+        except:
+            pass
+    
+    if fraccion_id:
+        query = query.join(Cuota).join(Venta).join(Lote).join(Manzana).filter(Manzana.fraccion_id == fraccion_id)
+    
+    cobranzas = query.order_by(Cobranza.fecha_cobro.desc()).all()
+    
+    cobranzas_data = []
+    for cobranza in cobranzas:
+        cuota = cobranza.cuota if hasattr(cobranza, 'cuota') else Cuota.query.get(cobranza.cuota_id)
+        if not cuota:
+            continue
+        
+        venta = cuota.venta
+        lote = venta.lote if venta else None
+        cliente = venta.cliente if venta else None
+        
+        fraccion_nombre = ''
+        if lote and lote.manzana and lote.manzana.fraccion:
+            fraccion_nombre = lote.manzana.fraccion.nombre or str(lote.manzana.fraccion.numero)
+        
+        cobranzas_data.append({
+            'fecha': cobranza.fecha_cobro.strftime('%d/%m/%Y'),
+            'numeroRecibo': cobranza.numero_recibo or '',
+            'fraccion': fraccion_nombre,
+            'manzana': str(lote.manzana.numero) if lote and lote.manzana else '',
+            'lote': str(lote.numero) if lote else '',
+            'cliente': f"{cliente.nombre} {cliente.apellido}" if cliente else '',
+            'cuota': cuota.numero_cuota,
+            'total': cobranza.total_cobrado or 0
+        })
+    
+    return jsonify({
+        'fechaDesde': fecha_desde or '',
+        'fechaHasta': fecha_hasta or '',
+        'cobranzas': cobranzas_data
+    }), 200
+
+@reportes_bp.route('/consulta-vencimientos', methods=['GET'])
+@token_required
+def consulta_vencimientos(current_user):
+    """GET /api/reportes/consulta-vencimientos - Consulta de vencimientos de cuotas"""
+    fraccion_id = request.args.get('fraccion_id', type=int)
+    manzana = request.args.get('manzana', type=str)
+    lote = request.args.get('lote', type=str)
+    vencidos_hasta = request.args.get('vencidos_hasta', type=str)
+    
+    hoy = date.today()
+    if vencidos_hasta:
+        try:
+            fecha_corte = datetime.fromisoformat(vencidos_hasta).date()
+        except:
+            fecha_corte = hoy
+    else:
+        fecha_corte = hoy
+    
+    query = Cuota.query.join(Venta).filter(
+        Cuota.fecha_vencimiento <= fecha_corte,
+        Venta.estado == 'Vendido'
+    )
+    
+    if fraccion_id:
+        query = query.join(Lote).join(Manzana).filter(Manzana.fraccion_id == fraccion_id)
+    
+    if manzana:
+        query = query.join(Lote).join(Manzana).filter(Manzana.numero == manzana)
+    
+    if lote:
+        query = query.join(Lote).filter(Lote.numero == lote)
+    
+    cuotas = query.order_by(Cuota.fecha_vencimiento.asc()).all()
+    
+    vencimientos_data = []
+    total_importe = 0
+    total_iva = 0
+    total_interes = 0
+    total_general = 0
+    
+    for cuota in cuotas:
+        venta = cuota.venta
+        lote_obj = venta.lote if venta else None
+        
+        # Calcular mora (días de atraso)
+        mora = max(0, (fecha_corte - cuota.fecha_vencimiento).days) if cuota.fecha_vencimiento else 0
+        
+        importe = cuota.capital or 0
+        iva = cuota.iva or 0
+        interes = cuota.interes or 0
+        total = cuota.total or 0
+        
+        vencimientos_data.append({
+            'vencimiento': cuota.fecha_vencimiento.strftime('%d/%m/%Y') if cuota.fecha_vencimiento else '',
+            'cuota': cuota.numero_cuota,
+            'mora': mora,
+            'importe': importe,
+            'iva': iva,
+            'interes': interes,
+            'total': total
+        })
+        
+        total_importe += importe
+        total_iva += iva
+        total_interes += interes
+        total_general += total
+    
+    return jsonify({
+        'vencidosHasta': fecha_corte.isoformat(),
+        'vencimientos': vencimientos_data,
+        'resumen': {
+            'cantidadCuotas': len(vencimientos_data),
+            'totalImporte': total_importe,
+            'totalIva': total_iva,
+            'totalInteres': total_interes,
+            'totalGeneral': total_general
+        }
+    }), 200
+
+@reportes_bp.route('/rendicion-propietario', methods=['GET'])
+@token_required
+def rendicion_propietario(current_user):
+    """GET /api/reportes/rendicion-propietario - Planilla general de rendición al propietario"""
+    fecha_desde = request.args.get('fecha_desde', type=str)
+    fecha_hasta = request.args.get('fecha_hasta', type=str)
+    fraccion_id = request.args.get('fraccion_id', type=int)
+    
+    if not fecha_desde or not fecha_hasta:
+        return jsonify({'error': 'Fechas requeridas'}), 400
+    
+    try:
+        desde = datetime.fromisoformat(fecha_desde).date()
+        hasta = datetime.fromisoformat(fecha_hasta).date()
+    except:
+        return jsonify({'error': 'Formato de fecha inválido'}), 400
+    
+    # Obtener cobranzas del período
+    query = Cobranza.query.filter(
+        Cobranza.fecha_cobro >= desde,
+        Cobranza.fecha_cobro <= hasta
+    )
+    
+    if fraccion_id:
+        query = query.join(Cuota).join(Venta).join(Lote).join(Manzana).filter(Manzana.fraccion_id == fraccion_id)
+    
+    cobranzas = query.all()
+    
+    # Agrupar por fracción y propietario
+    rendiciones_data = []
+    fracciones_dict = {}
+    
+    for cobranza in cobranzas:
+        cuota = cobranza.cuota if hasattr(cobranza, 'cuota') else Cuota.query.get(cobranza.cuota_id)
+        if not cuota:
+            continue
+        
+        venta = cuota.venta
+        lote = venta.lote if venta else None
+        
+        if not lote or not lote.manzana or not lote.manzana.fraccion:
+            continue
+        
+        fraccion = lote.manzana.fraccion
+        fraccion_key = fraccion.id
+        
+        if fraccion_key not in fracciones_dict:
+            fracciones_dict[fraccion_key] = {
+                'fraccion': fraccion.nombre or str(fraccion.numero),
+                'fraccionNumero': fraccion.numero,
+                'propietario': fraccion.propietarios or '',
+                'comisionPorcentaje': fraccion.comision_administracion or 0,
+                'pagos': [],
+                'totalImporte': 0,
+                'totalInteres': 0,
+                'totalDescuentoCapital': 0,
+                'totalDescuentoInteres': 0,
+                'totalGeneral': 0,
+                'totalIvaInteres': 0,
+                'totalComision': 0,
+                'totalNeto': 0
+            }
+        
+        # Calcular comisión
+        importe_cuota = cobranza.importe_cuota or cuota.capital or 0
+        interes = cobranza.interes_cobrado or cuota.interes or 0
+        total_cobrado = cobranza.total_cobrado or 0
+        
+        comision = 0
+        if fraccion.comision_administracion:
+            comision = total_cobrado * (fraccion.comision_administracion / 100)
+        
+        # Calcular IVA sobre interés si aplica
+        iva_interes = 0
+        if venta.iva_interes and venta.iva_porcentaje:
+            iva_interes = interes * (venta.iva_porcentaje / 100)
+        
+        # Neto = Total - IVA Interés - Comisión
+        neto = total_cobrado - iva_interes - comision
+        
+        fracciones_dict[fraccion_key]['pagos'].append({
+            'fechaPago': cobranza.fecha_cobro.strftime('%d/%m/%Y'),
+            'manzana': str(lote.manzana.numero) if lote.manzana else '',
+            'lote': str(lote.numero),
+            'cliente': f"{venta.cliente.nombre} {venta.cliente.apellido}" if venta.cliente else '',
+            'cuota': cuota.numero_cuota,
+            'mes': cuota.fecha_vencimiento.strftime('%b/%Y').lower() if cuota.fecha_vencimiento else '',
+            'importe': importe_cuota,
+            'interes': interes,
+            'descuentoCapital': cobranza.descuento_capital or 0,
+            'descuentoInteres': cobranza.descuento_interes or 0,
+            'total': total_cobrado,
+            'ivaInteres': iva_interes,
+            'comision': comision,
+            'neto': neto
+        })
+        
+        fracciones_dict[fraccion_key]['totalImporte'] += importe_cuota
+        fracciones_dict[fraccion_key]['totalInteres'] += interes
+        fracciones_dict[fraccion_key]['totalDescuentoCapital'] += (cobranza.descuento_capital or 0)
+        fracciones_dict[fraccion_key]['totalDescuentoInteres'] += (cobranza.descuento_interes or 0)
+        fracciones_dict[fraccion_key]['totalGeneral'] += total_cobrado
+        fracciones_dict[fraccion_key]['totalIvaInteres'] += iva_interes
+        fracciones_dict[fraccion_key]['totalComision'] += comision
+        fracciones_dict[fraccion_key]['totalNeto'] += neto
+    
+    # Calcular deducciones legales
+    for fraccion_key, data in fracciones_dict.items():
+        fraccion = Fraccion.query.get(fraccion_key)
+        if not fraccion:
+            continue
+        
+        # IVA sobre comisión (10% del IVA)
+        iva_comision = data['totalComision'] * 0.10
+        
+        # Resolución N° 5Ley 6380 2.4% (sobre el neto)
+        resolucion_6380 = data['totalNeto'] * 0.024
+        
+        data['deducciones'] = {
+            'ivaComision': iva_comision,
+            'resolucion6380': resolucion_6380,
+            'totalDeducciones': iva_comision + resolucion_6380,
+            'netoRendir': data['totalNeto'] - (iva_comision + resolucion_6380)
+        }
+    
+    rendiciones_data = list(fracciones_dict.values())
+    
+    return jsonify({
+        'fechaDesde': desde.isoformat(),
+        'fechaHasta': hasta.isoformat(),
+        'rendiciones': rendiciones_data
+    }), 200
+
+@reportes_bp.route('/presupuesto-cobranza', methods=['GET'])
+@token_required
+def presupuesto_cobranza(current_user):
+    """GET /api/reportes/presupuesto-cobranza - Presupuesto de cobranza por mes"""
+    mes = request.args.get('mes', type=str)  # Formato: YYYY-MM
+    fraccion_id = request.args.get('fraccion_id', type=int)
+    
+    if not mes:
+        mes = date.today().strftime('%Y-%m')
+    
+    try:
+        año, mes_num = mes.split('-')
+        año = int(año)
+        mes_num = int(mes_num)
+    except:
+        return jsonify({'error': 'Formato de mes inválido (debe ser YYYY-MM)'}), 400
+    
+    # Obtener todas las ventas activas
+    query = Venta.query.filter_by(estado='Vendido')
+    
+    if fraccion_id:
+        query = query.join(Lote).join(Manzana).filter(Manzana.fraccion_id == fraccion_id)
+    
+    ventas = query.all()
+    
+    # Filtrar cuotas que vencen en el mes especificado
+    cuotas_presupuesto = []
+    for venta in ventas:
+        for cuota in venta.cuotas:
+            if cuota.fecha_vencimiento and cuota.fecha_vencimiento.year == año and cuota.fecha_vencimiento.month == mes_num:
+                if cuota.estado in ['Pendiente', 'Vencida']:
+                    lote = venta.lote
+                    fraccion_nombre = ''
+                    if lote and lote.manzana and lote.manzana.fraccion:
+                        fraccion_nombre = lote.manzana.fraccion.nombre or str(lote.manzana.fraccion.numero)
+                    
+                    cuotas_presupuesto.append({
+                        'fraccion': fraccion_nombre,
+                        'manzana': str(lote.manzana.numero) if lote and lote.manzana else '',
+                        'lote': str(lote.numero) if lote else '',
+                        'cliente': f"{venta.cliente.nombre} {venta.cliente.apellido}" if venta.cliente else '',
+                        'cuota': cuota.numero_cuota,
+                        'fechaVencimiento': cuota.fecha_vencimiento.strftime('%d/%m/%Y') if cuota.fecha_vencimiento else '',
+                        'importe': cuota.capital or 0,
+                        'iva': cuota.iva or 0,
+                        'interes': cuota.interes or 0,
+                        'total': cuota.total or 0
+                    })
+    
+    # Calcular totales
+    total_importe = sum(c['importe'] for c in cuotas_presupuesto)
+    total_iva = sum(c['iva'] for c in cuotas_presupuesto)
+    total_interes = sum(c['interes'] for c in cuotas_presupuesto)
+    total_general = sum(c['total'] for c in cuotas_presupuesto)
+    
+    return jsonify({
+        'mes': mes,
+        'cuotas': cuotas_presupuesto,
+        'resumen': {
+            'cantidadCuotas': len(cuotas_presupuesto),
+            'totalImporte': total_importe,
+            'totalIva': total_iva,
+            'totalInteres': total_interes,
+            'totalGeneral': total_general
+        }
+    }), 200
+
+@reportes_bp.route('/clientes-por-fraccion', methods=['GET'])
+@token_required
+def clientes_por_fraccion(current_user):
+    """GET /api/reportes/clientes-por-fraccion - Listado de clientes agrupados por fracción"""
+    fraccion_id = request.args.get('fraccion_id', type=int)
+    
+    query = Venta.query.filter_by(estado='Vendido')
+    
+    if fraccion_id:
+        query = query.join(Lote).join(Manzana).filter(Manzana.fraccion_id == fraccion_id)
+    
+    ventas = query.all()
+    
+    fracciones_dict = {}
+    
+    for venta in ventas:
+        lote = venta.lote
+        if not lote or not lote.manzana or not lote.manzana.fraccion:
+            continue
+        
+        fraccion = lote.manzana.fraccion
+        fraccion_key = fraccion.id
+        
+        if fraccion_key not in fracciones_dict:
+            fracciones_dict[fraccion_key] = {
+                'fraccion': fraccion.nombre or str(fraccion.numero),
+                'fraccionNumero': fraccion.numero,
+                'clientes': []
+            }
+        
+        cliente_nombre = f"{venta.cliente.nombre} {venta.cliente.apellido}" if venta.cliente else ''
+        
+        # Verificar si el cliente ya está en la lista
+        cliente_existe = any(c['cliente'] == cliente_nombre for c in fracciones_dict[fraccion_key]['clientes'])
+        
+        if not cliente_existe:
+            fracciones_dict[fraccion_key]['clientes'].append({
+                'cliente': cliente_nombre,
+                'manzana': str(lote.manzana.numero) if lote.manzana else '',
+                'lote': str(lote.numero),
+                'numeroVenta': venta.numero_venta,
+                'precio': venta.precio_neto or venta.precio or 0
+            })
+    
+    clientes_data = []
+    for fraccion_key, data in fracciones_dict.items():
+        clientes_data.append(data)
+    
+    return jsonify({
+        'fracciones': clientes_data
+    }), 200
+
+@reportes_bp.route('/consulta-fracciones', methods=['GET'])
+@token_required
+def consulta_fracciones(current_user):
+    """GET /api/reportes/consulta-fracciones - Consulta de fracciones con detalles"""
+    fracciones = Fraccion.query.filter_by(activo=True).order_by(Fraccion.numero.asc()).all()
+    
+    fracciones_data = []
+    for fraccion in fracciones:
+        fracciones_data.append({
+            'numero': fraccion.numero,
+            'nombre': fraccion.nombre or '',
+            'distrito': fraccion.distrito or '',
+            'departamento': fraccion.departamento or '',
+            'numeroFinca': fraccion.numero_finca or '',
+            'numeroPadron': fraccion.numero_padron or '',
+            'superficieLotes': fraccion.superficie_lotes or 0,
+            'superficieCalles': fraccion.superficie_calles or 0,
+            'superficiePlaza': fraccion.superficie_plaza or 0,
+            'superficieTotal': (fraccion.superficie_lotes or 0) + (fraccion.superficie_calles or 0) + (fraccion.superficie_plaza or 0),
+            'cantidadManzanas': fraccion.cantidad_manzanas or 0,
+            'cantidadLotes': fraccion.cantidad_lotes or 0
+        })
+    
+    return jsonify({
+        'fracciones': fracciones_data
+    }), 200
+
+@reportes_bp.route('/cuadro-anual-ingresos', methods=['GET'])
+@token_required
+def cuadro_anual_ingresos(current_user):
+    """GET /api/reportes/cuadro-anual-ingresos - Cuadro anual de ingresos"""
+    anio = request.args.get('anio', type=int)
+    fraccion_id = request.args.get('fraccion_id', type=int)
+    
+    if not anio:
+        anio = date.today().year
+    
+    # Obtener todas las cobranzas del año
+    query = Cobranza.query.filter(
+        func.extract('year', Cobranza.fecha_cobro) == anio
+    )
+    
+    if fraccion_id:
+        query = query.join(Cuota).join(Venta).join(Lote).join(Manzana).filter(Manzana.fraccion_id == fraccion_id)
+    
+    cobranzas = query.all()
+    
+    # Agrupar por mes
+    ingresos_por_mes = {}
+    for mes in range(1, 13):
+        ingresos_por_mes[mes] = {
+            'mes': mes,
+            'mesNombre': ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 
+                          'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'][mes-1],
+            'totalIngresos': 0,
+            'cantidadCobranzas': 0
+        }
+    
+    for cobranza in cobranzas:
+        mes = cobranza.fecha_cobro.month
+        ingresos_por_mes[mes]['totalIngresos'] += cobranza.total_cobrado or 0
+        ingresos_por_mes[mes]['cantidadCobranzas'] += 1
+    
+    ingresos_data = list(ingresos_por_mes.values())
+    total_anual = sum(m['totalIngresos'] for m in ingresos_data)
+    
+    return jsonify({
+        'anio': anio,
+        'ingresos': ingresos_data,
+        'totalAnual': total_anual
+    }), 200
+
+@reportes_bp.route('/documentos-cobrar', methods=['GET'])
+@token_required
+def documentos_cobrar(current_user):
+    """GET /api/reportes/documentos-cobrar - Documentos pendientes de cobro"""
+    vencidos_hasta = request.args.get('vencidos_hasta', type=str)
+    
+    hoy = date.today()
+    if vencidos_hasta:
+        try:
+            fecha_corte = datetime.fromisoformat(vencidos_hasta).date()
+        except:
+            fecha_corte = hoy
+    else:
+        fecha_corte = hoy
+    
+    # Obtener cuotas vencidas
+    cuotas_vencidas = Cuota.query.join(Venta).filter(
+        Cuota.fecha_vencimiento <= fecha_corte,
+        Cuota.estado.in_(['Pendiente', 'Vencida']),
+        Venta.estado == 'Vendido'
+    ).all()
+    
+    documentos_data = []
+    for cuota in cuotas_vencidas:
+        venta = cuota.venta
+        lote = venta.lote if venta else None
+        
+        fraccion_nombre = ''
+        if lote and lote.manzana and lote.manzana.fraccion:
+            fraccion_nombre = lote.manzana.fraccion.nombre or str(lote.manzana.fraccion.numero)
+        
+        documentos_data.append({
+            'fecha': cuota.fecha_vencimiento.strftime('%d/%m/%Y') if cuota.fecha_vencimiento else '',
+            'cliente': f"{venta.cliente.nombre} {venta.cliente.apellido}" if venta.cliente else '',
+            'venta': venta.numero_venta,
+            'fraccion': fraccion_nombre,
+            'manzana': str(lote.manzana.numero) if lote and lote.manzana else '',
+            'lote': str(lote.numero) if lote else '',
+            'importe': cuota.total or 0
+        })
+    
+    return jsonify({
+        'vencidosHasta': fecha_corte.isoformat(),
+        'documentos': documentos_data
     }), 200

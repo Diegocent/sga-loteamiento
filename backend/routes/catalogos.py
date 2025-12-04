@@ -189,6 +189,33 @@ def create_lote(current_user):
     if not fraccion_id or manzana_num is None:
         return jsonify({'error': 'fraccion_id y manzana son requeridos'}), 400
 
+    # Validar que los linderos sean obligatorios
+    lindero_norte = data.get('lindero_norte', '').strip() if data.get('lindero_norte') else ''
+    lindero_sur = data.get('lindero_sur', '').strip() if data.get('lindero_sur') else ''
+    lindero_este = data.get('lindero_este', '').strip() if data.get('lindero_este') else ''
+    lindero_oeste = data.get('lindero_oeste', '').strip() if data.get('lindero_oeste') else ''
+    
+    if not lindero_norte or not lindero_sur or not lindero_este or not lindero_oeste:
+        return jsonify({'error': 'Todos los linderos (norte, sur, este, oeste) son obligatorios'}), 400
+    
+    # Validar que frente y fondo estén presentes
+    frente = data.get('frente')
+    fondo = data.get('fondo')
+    lado_a = data.get('lado_a', 0) or 0
+    lado_b = data.get('lado_b', 0) or 0
+    
+    if not frente or not fondo or frente <= 0 or fondo <= 0:
+        return jsonify({'error': 'Frente y Fondo son obligatorios y deben ser mayores a cero'}), 400
+    
+    # Calcular superficie: promedio de lados opuestos
+    if lado_a and lado_b and lado_a > 0 and lado_b > 0:
+        altura_promedio = (lado_a + lado_b) / 2
+        base_promedio = (frente + fondo) / 2
+        superficie = base_promedio * altura_promedio
+    else:
+        # Fallback: solo frente * fondo si no hay lados A y B
+        superficie = frente * fondo
+
     # Find or create the Manzana for this fraccion
     manzana = Manzana.query.filter_by(fraccion_id=fraccion_id, numero=manzana_num).first()
     if not manzana:
@@ -202,15 +229,15 @@ def create_lote(current_user):
         cuenta_catastral=data.get('cuenta_catastral'),
         precio=data.get('precio') or 0,
         estado=data.get('estado', 'Libre'),
-        frente=data.get('frente'),
-        fondo=data.get('fondo'),
+        frente=frente,
+        fondo=fondo,
         lado_a=data.get('lado_a'),
         lado_b=data.get('lado_b'),
         lado_x=data.get('lado_x'),
-        lindero_norte=data.get('lindero_norte'),
-        lindero_sur=data.get('lindero_sur'),
-        lindero_este=data.get('lindero_este'),
-        lindero_oeste=data.get('lindero_oeste'),
+        lindero_norte=lindero_norte,
+        lindero_sur=lindero_sur,
+        lindero_este=lindero_este,
+        lindero_oeste=lindero_oeste,
         notas=data.get('notas') or data.get('observaciones')
     )
 
@@ -234,6 +261,35 @@ def update_lote(current_user, id):
     """PUT /api/catalogos/lotes/<id> - Actualiza lote"""
     lote = Lote.query.get_or_404(id)
     data = request.get_json()
+
+    # Validar que los linderos sean obligatorios (si se están actualizando)
+    if 'lindero_norte' in data or 'lindero_sur' in data or 'lindero_este' in data or 'lindero_oeste' in data:
+        lindero_norte = data.get('lindero_norte', lote.lindero_norte or '').strip() if data.get('lindero_norte') is not None else (lote.lindero_norte or '').strip()
+        lindero_sur = data.get('lindero_sur', lote.lindero_sur or '').strip() if data.get('lindero_sur') is not None else (lote.lindero_sur or '').strip()
+        lindero_este = data.get('lindero_este', lote.lindero_este or '').strip() if data.get('lindero_este') is not None else (lote.lindero_este or '').strip()
+        lindero_oeste = data.get('lindero_oeste', lote.lindero_oeste or '').strip() if data.get('lindero_oeste') is not None else (lote.lindero_oeste or '').strip()
+        
+        if not lindero_norte or not lindero_sur or not lindero_este or not lindero_oeste:
+            return jsonify({'error': 'Todos los linderos (norte, sur, este, oeste) son obligatorios'}), 400
+    
+    # Validar que frente y fondo estén presentes (si se están actualizando)
+    if 'frente' in data or 'fondo' in data or 'lado_a' in data or 'lado_b' in data:
+        frente = data.get('frente', lote.frente)
+        fondo = data.get('fondo', lote.fondo)
+        lado_a = data.get('lado_a', lote.lado_a) or 0
+        lado_b = data.get('lado_b', lote.lado_b) or 0
+        
+        if not frente or not fondo or frente <= 0 or fondo <= 0:
+            return jsonify({'error': 'Frente y Fondo son obligatorios y deben ser mayores a cero'}), 400
+        
+        # Calcular superficie: promedio de lados opuestos
+        if lado_a and lado_b and lado_a > 0 and lado_b > 0:
+            altura_promedio = (lado_a + lado_b) / 2
+            base_promedio = (frente + fondo) / 2
+            data['superficie'] = base_promedio * altura_promedio
+        else:
+            # Fallback: solo frente * fondo si no hay lados A y B
+            data['superficie'] = frente * fondo
 
     # Handle manzana/fraccion specially: frontend sends 'fraccion_id' and 'manzana' (numero)
     fraccion_id_val = data.get('fraccion_id', None)

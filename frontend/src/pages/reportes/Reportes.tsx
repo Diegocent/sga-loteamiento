@@ -33,6 +33,15 @@ import {
   generarVentasPeriodo,
   generarCobranzasPeriodo,
   generarLotesDisponibles,
+  generarPlanillaCajaReporte,
+  generarCobranzasRealizadas,
+  generarConsultaVencimientos,
+  generarRendicionPropietario,
+  generarPresupuestoCobranza,
+  generarClientesPorFraccion,
+  generarConsultaFracciones,
+  generarCuadroAnualIngresos,
+  generarDocumentosCobrar,
 } from "@/lib/pdfGenerator";
 import { apiService } from "@/services/api"
 
@@ -67,6 +76,7 @@ export function Reportes() {
   const [exportarFormato, setExportarFormato] = useState(true);
   
   const [lotesList, setLotesList] = useState<Array<any>>([]);
+  const [fraccionesList, setFraccionesList] = useState<Array<any>>([]);
   const [vendedoresList, setVendedoresList] = useState<Array<any>>([]);
   const [clientesList, setClientesList] = useState<Array<any>>([]);
 
@@ -75,6 +85,13 @@ export function Reportes() {
       try {
         const lotesTemp = await apiService.getLotes();
         setLotesList(lotesTemp);
+        const fraccionesTemp = await apiService.getFracciones();
+        // Filtrar solo fracciones activas y eliminar duplicados por ID
+        const fraccionesUnicas = (fraccionesTemp as any[]).filter((fraccion, index, self) =>
+          fraccion.activo !== false && 
+          index === self.findIndex((f) => f.id === fraccion.id)
+        );
+        setFraccionesList(fraccionesUnicas);
         const vendedoresTemp = await apiService.getVendedores();
         setVendedoresList(vendedoresTemp);
         const clientesTemp = await apiService.getClientes();
@@ -138,12 +155,23 @@ export function Reportes() {
           );
           break;
         case "clientes-reclamo":
-          data = await apiService.getClientesReclamo(
+          const dataReclamo = await apiService.getClientesReclamo(
             filtrosEspecificos.vencidosHasta || undefined,
             filtrosEspecificos.fraccionReclamo ? parseInt(filtrosEspecificos.fraccionReclamo) : undefined,
             filtrosEspecificos.incluirTelefono,
             filtrosEspecificos.incluirDireccion
           );
+          // Transformar datos al formato esperado por el PDF
+          const fraccionNombre = filtrosEspecificos.fraccionReclamo 
+            ? fraccionesList.find(f => f.id.toString() === filtrosEspecificos.fraccionReclamo)?.nombre || ''
+            : '';
+          data = {
+            reclamos: dataReclamo.reclamos || dataReclamo || [],
+            fechaCorte: filtrosEspecificos.vencidosHasta || new Date().toISOString().split('T')[0],
+            fraccion: filtrosEspecificos.fraccionReclamo || '',
+            nombreFraccion: fraccionNombre,
+            fecha: filtrosEspecificos.vencidosHasta || new Date().toISOString().split('T')[0]
+          };
           break;
         case "comision-vendedores":
           data = await apiService.getComisionVendedores();
@@ -219,6 +247,83 @@ export function Reportes() {
             filtrosGenerales.fechaHasta || undefined
           );
           break;
+        case "planilla-caja":
+          data = await apiService.getPlanillaCaja(filtrosGenerales.fechaDesde || undefined);
+          break;
+        case "cobranzas-realizadas":
+          if (!filtrosGenerales.fechaDesde || !filtrosGenerales.fechaHasta) {
+            alert("Debe seleccionar fechas desde y hasta");
+            return null;
+          }
+          data = await apiService.getCobranzasRealizadas(
+            filtrosGenerales.fechaDesde,
+            filtrosGenerales.fechaHasta,
+            filtrosGenerales.fraccion ? parseInt(filtrosGenerales.fraccion) : undefined
+          );
+          break;
+        case "consulta-vencimientos":
+          const dataVencimientos = await apiService.getConsultaVencimientos(
+            filtrosGenerales.fraccion ? parseInt(filtrosGenerales.fraccion) : undefined,
+            undefined,
+            undefined,
+            filtrosEspecificos.vencidosHasta || undefined
+          );
+          // Asegurar que los datos tengan el formato correcto
+          data = {
+            vencimientos: dataVencimientos.vencimientos || [],
+            vencidosHasta: dataVencimientos.vencidosHasta || filtrosEspecificos.vencidosHasta || new Date().toISOString().split('T')[0],
+            resumen: dataVencimientos.resumen || {
+              cantidadCuotas: 0,
+              totalImporte: 0,
+              totalIva: 0,
+              totalInteres: 0,
+              totalGeneral: 0
+            }
+          };
+          break;
+        case "rendicion-propietario":
+          if (!filtrosGenerales.fechaDesde || !filtrosGenerales.fechaHasta) {
+            alert("Debe seleccionar fechas desde y hasta");
+            return null;
+          }
+          data = await apiService.getRendicionPropietario(
+            filtrosGenerales.fechaDesde,
+            filtrosGenerales.fechaHasta,
+            filtrosGenerales.fraccion ? parseInt(filtrosGenerales.fraccion) : undefined
+          );
+          break;
+        case "presupuesto-cobranza":
+          // El mes se puede obtener de fechaDesde o usar el mes actual
+          const mesPresupuesto = filtrosGenerales.fechaDesde 
+            ? filtrosGenerales.fechaDesde.substring(0, 7) 
+            : new Date().toISOString().substring(0, 7);
+          data = await apiService.getPresupuestoCobranza(
+            mesPresupuesto,
+            filtrosGenerales.fraccion ? parseInt(filtrosGenerales.fraccion) : undefined
+          );
+          break;
+        case "clientes-por-fraccion":
+          data = await apiService.getClientesPorFraccion(
+            filtrosGenerales.fraccion ? parseInt(filtrosGenerales.fraccion) : undefined
+          );
+          break;
+        case "consulta-fracciones":
+          data = await apiService.getConsultaFracciones();
+          break;
+        case "cuadro-anual-ingresos":
+          const anio = filtrosGenerales.fechaDesde 
+            ? parseInt(filtrosGenerales.fechaDesde.substring(0, 4))
+            : new Date().getFullYear();
+          data = await apiService.getCuadroAnualIngresos(
+            anio,
+            filtrosGenerales.fraccion ? parseInt(filtrosGenerales.fraccion) : undefined
+          );
+          break;
+        case "documentos-cobrar":
+          data = await apiService.getDocumentosCobrar(
+            filtrosEspecificos.vencidosHasta || undefined
+          );
+          break;
         default:
           alert("Tipo de reporte no implementado");
           return null;
@@ -278,17 +383,32 @@ export function Reportes() {
         case "registro-lotes":
           await generarRegistroLotes(data);
           break;
-        case "ventas-periodo":
-          await generarVentasPeriodo(data);
+        case "planilla-caja":
+          await generarPlanillaCajaReporte(data);
           break;
-        case "cobranzas-periodo":
-          await generarCobranzasPeriodo(data);
+        case "cobranzas-realizadas":
+          await generarCobranzasRealizadas(data);
           break;
-        case "lotes-disponibles":
-          await generarLotesDisponibles(data);
+        case "consulta-vencimientos":
+          await generarConsultaVencimientos(data);
           break;
-        case "consulta-transferencias":
-          await generarConsultaTransferencias(data);
+        case "rendicion-propietario":
+          await generarRendicionPropietario(data);
+          break;
+        case "presupuesto-cobranza":
+          await generarPresupuestoCobranza(data);
+          break;
+        case "clientes-por-fraccion":
+          await generarClientesPorFraccion(data);
+          break;
+        case "consulta-fracciones":
+          await generarConsultaFracciones(data);
+          break;
+        case "cuadro-anual-ingresos":
+          await generarCuadroAnualIngresos(data);
+          break;
+        case "documentos-cobrar":
+          await generarDocumentosCobrar(data);
           break;
         default:
           alert("Seleccione un tipo de reporte");
@@ -373,6 +493,33 @@ export function Reportes() {
                 <SelectItem value="lotes-disponibles">
                   Lotes Disponibles
                 </SelectItem>
+                <SelectItem value="planilla-caja">
+                  Planilla de Caja
+                </SelectItem>
+                <SelectItem value="cobranzas-realizadas">
+                  Cobranzas Realizadas
+                </SelectItem>
+                <SelectItem value="consulta-vencimientos">
+                  Consulta de Vencimientos
+                </SelectItem>
+                <SelectItem value="rendicion-propietario">
+                  Planilla General de Rendición al Propietario
+                </SelectItem>
+                <SelectItem value="presupuesto-cobranza">
+                  Presupuesto de Cobranza
+                </SelectItem>
+                <SelectItem value="clientes-por-fraccion">
+                  Clientes por Fracción
+                </SelectItem>
+                <SelectItem value="consulta-fracciones">
+                  Consulta de Fracciones
+                </SelectItem>
+                <SelectItem value="cuadro-anual-ingresos">
+                  Cuadro Anual de Ingresos
+                </SelectItem>
+                <SelectItem value="documentos-cobrar">
+                  Documentos a cobrar
+                </SelectItem>
               </SelectContent>
             </Select>
           </div>
@@ -405,12 +552,13 @@ export function Reportes() {
                 <SelectValue placeholder="Seleccione una Fracción" />
               </SelectTrigger>
               <SelectContent>
-              {lotesList && (
-                lotesList.map(lote => (
-                  <SelectItem key={lote.fraccion_id} value={lote.fraccion_id.toString()}>{lote.fraccion_nombre}</SelectItem>
+              {fraccionesList && (
+                fraccionesList.map(fraccion => (
+                  <SelectItem key={fraccion.id} value={fraccion.id.toString()}>
+                    {fraccion.numero} - {fraccion.nombre || ''}
+                  </SelectItem>
                 ))
-
-              ) }
+              )}
               </SelectContent>
             </Select>
           </div>
@@ -522,9 +670,9 @@ export function Reportes() {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="">Todas</SelectItem>
-                  {lotesList.map((lote) => (
-                    <SelectItem key={lote.fraccion_id} value={lote.fraccion_id.toString()}>
-                      {lote.fraccion_nombre}
+                  {fraccionesList.map((fraccion) => (
+                    <SelectItem key={fraccion.id} value={fraccion.id.toString()}>
+                      {fraccion.numero} - {fraccion.nombre || ''}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -594,6 +742,28 @@ export function Reportes() {
                   Incluir comisiones pendientes
                 </Label>
               </div>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {(tipoReporte === "consulta-vencimientos" || tipoReporte === "documentos-cobrar") && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Parámetros: {tipoReporte === "consulta-vencimientos" ? "Consulta de Vencimientos" : "Documentos a cobrar"}</CardTitle>
+            <CardDescription>
+              Configuración para {tipoReporte === "consulta-vencimientos" ? "consulta de vencimientos" : "documentos pendientes"}
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="vencidosHastaVenc">Vencidos hasta</Label>
+              <Input 
+                id="vencidosHastaVenc" 
+                type="date" 
+                value={filtrosEspecificos.vencidosHasta}
+                onChange={(e) => setFiltrosEspecificos({...filtrosEspecificos, vencidosHasta: e.target.value})}
+              />
             </div>
           </CardContent>
         </Card>

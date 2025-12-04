@@ -369,6 +369,66 @@ class ApiService {
     return this.request(`/reportes/consulta-transferencias?${params}`)
   }
 
+  // Nuevos reportes faltantes
+  async getPlanillaCaja(fecha?: string) {
+    const params = new URLSearchParams()
+    if (fecha) params.append('fecha', fecha)
+    return this.request(`/reportes/planilla-caja?${params}`)
+  }
+
+  async getCobranzasRealizadas(fechaDesde?: string, fechaHasta?: string, fraccionId?: number) {
+    const params = new URLSearchParams()
+    if (fechaDesde) params.append('fecha_desde', fechaDesde)
+    if (fechaHasta) params.append('fecha_hasta', fechaHasta)
+    if (fraccionId) params.append('fraccion_id', fraccionId.toString())
+    return this.request(`/reportes/cobranzas-realizadas?${params}`)
+  }
+
+  async getConsultaVencimientos(fraccionId?: number, manzana?: string, lote?: string, vencidosHasta?: string) {
+    const params = new URLSearchParams()
+    if (fraccionId) params.append('fraccion_id', fraccionId.toString())
+    if (manzana) params.append('manzana', manzana)
+    if (lote) params.append('lote', lote)
+    if (vencidosHasta) params.append('vencidos_hasta', vencidosHasta)
+    return this.request(`/reportes/consulta-vencimientos?${params}`)
+  }
+
+  async getRendicionPropietario(fechaDesde: string, fechaHasta: string, fraccionId?: number) {
+    const params = new URLSearchParams({ fecha_desde: fechaDesde, fecha_hasta: fechaHasta })
+    if (fraccionId) params.append('fraccion_id', fraccionId.toString())
+    return this.request(`/reportes/rendicion-propietario?${params}`)
+  }
+
+  async getPresupuestoCobranza(mes?: string, fraccionId?: number) {
+    const params = new URLSearchParams()
+    if (mes) params.append('mes', mes)
+    if (fraccionId) params.append('fraccion_id', fraccionId.toString())
+    return this.request(`/reportes/presupuesto-cobranza?${params}`)
+  }
+
+  async getClientesPorFraccion(fraccionId?: number) {
+    const params = new URLSearchParams()
+    if (fraccionId) params.append('fraccion_id', fraccionId.toString())
+    return this.request(`/reportes/clientes-por-fraccion?${params}`)
+  }
+
+  async getConsultaFracciones() {
+    return this.request('/reportes/consulta-fracciones')
+  }
+
+  async getCuadroAnualIngresos(anio?: number, fraccionId?: number) {
+    const params = new URLSearchParams()
+    if (anio) params.append('anio', anio.toString())
+    if (fraccionId) params.append('fraccion_id', fraccionId.toString())
+    return this.request(`/reportes/cuadro-anual-ingresos?${params}`)
+  }
+
+  async getDocumentosCobrar(vencidosHasta?: string) {
+    const params = new URLSearchParams()
+    if (vencidosHasta) params.append('vencidos_hasta', vencidosHasta)
+    return this.request(`/reportes/documentos-cobrar?${params}`)
+  }
+
   // Dashboard
   async getDashboardEstadisticas() {
     return this.request('/dashboard/estadisticas')
@@ -417,6 +477,12 @@ class ApiService {
     return this.request("/cobranzas/pago-adelantado", {
       method: "POST",
       body: JSON.stringify(payload),
+    })
+  }
+
+  async anularCobranza(cobranzaId: number) {
+    return this.request(`/cobranzas/${cobranzaId}/anular`, {
+      method: "POST",
     })
   }
 
@@ -471,6 +537,10 @@ class ApiService {
       method: "POST",
       body: JSON.stringify({ numero_factura: numeroFactura }),
     })
+  }
+
+  async getSiguienteNumeroContrato() {
+    return this.request("/configuracion/numerador-contrato/siguiente")
   }
 }
 

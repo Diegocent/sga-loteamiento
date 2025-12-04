@@ -2,11 +2,12 @@
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
+import { NumberInput } from "@/components/ui/number-input"
 import { Label } from "@/components/ui/label"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { DialogCuotas } from "./DialogCuotas"
-import { formatCurrency } from "@/lib/utils"
+import { formatCurrency, formatNumber } from "@/lib/utils"
 import type { CuotaSeleccionada, DatosPagoForm } from "@/types/cobranza"
 
 interface DatosPagoProps {
@@ -36,6 +37,9 @@ export function DatosPago({
 
   const clienteNombre = clienteData ? `${clienteData.nombre || ""} ${clienteData.apellido || ""}`.trim() : "N/A"
 
+  // Siempre usar las cuotas seleccionadas para cantidad y promedio
+  // Esto asegura consistencia entre pago normal y adelantado
+  const cantidadCuotas = totales.cuotas
   const precioPorCuota = totales.cuotas > 0 ? totales.totalCobrar / totales.cuotas : 0
 
   return (
@@ -76,13 +80,11 @@ export function DatosPago({
         {datosPago.tipo_pago === "adelantado" && (
           <div className="space-y-2 p-4 border rounded-lg bg-muted/50">
             <Label htmlFor="montoAdelantado">Monto Adelantado (₲)</Label>
-            <Input
+            <NumberInput
               id="montoAdelantado"
-              type="number"
               placeholder="Ingrese el monto adelantado"
-              value={datosPago.monto_adelantado || ""}
-              onChange={(e) => handleChange("monto_adelantado", Number.parseFloat(e.target.value) || 0)}
-              min="0"
+              value={datosPago.monto_adelantado || 0}
+              onChange={(value) => handleChange("monto_adelantado", value)}
             />
             {(() => {
               // Obtener la próxima cuota pendiente para validaciones
@@ -120,7 +122,7 @@ export function DatosPago({
                       El monto no puede ser mayor a {formatCurrency(montoMaximo)} (nuevo saldo disponible)
                     </p>
                   )}
-                  <p className="text-sm text-muted-foreground">
+            <p className="text-sm text-muted-foreground">
                     Máximo permitido: {formatCurrency(montoMaximo)} (no puede exceder el nuevo saldo)
                   </p>
                   {montoAdelantado > 0 && (
@@ -172,18 +174,16 @@ export function DatosPago({
           />
         </div>
 
-        {datosPago.tipo_pago === "normal" && (
           <div className="grid grid-cols-2 gap-4 mt-2">
             <div className="space-y-2">
               <Label htmlFor="cantidadCuotas">Cantidad de cuotas a pagar</Label>
-              <Input id="cantidadCuotas" value={totales.cuotas} readOnly />
+            <Input id="cantidadCuotas" value={formatNumber(cantidadCuotas)} readOnly />
             </div>
             <div className="space-y-2">
               <Label htmlFor="precioPorCuota">Precio por cuota (promedio)</Label>
-              <Input id="precioPorCuota" value={precioPorCuota.toFixed(2)} readOnly />
-            </div>
+            <Input id="precioPorCuota" value={formatNumber(precioPorCuota)} readOnly />
           </div>
-        )}
+        </div>
       </CardContent>
     </Card>
   )

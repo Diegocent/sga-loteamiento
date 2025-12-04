@@ -75,14 +75,35 @@ export function VentaForm({ mode, ventaData, onClose, onSave }: VentaFormProps) 
 
       // Usar datos del lote que vienen en la venta completa
       const loteData = ventaCompleta.lote || null
+      const fraccionData = ventaCompleta.fraccion || null
 
       // Configurar datos generales
       setDatosGenerales({
         fraccion_id: loteData?.fraccion_id?.toString() || "",
         manzana: loteData?.manzana || "",
-        lote: loteData?.numero || loteData?.lote || "",
         lote_id: ventaCompleta.lote_id?.toString() || "",
         lote_estado: loteData?.estado || "",
+        // Guardar el objeto completo del lote para el contrato (sobrescribe cualquier valor anterior)
+        lote: loteData || null,
+        // Datos adicionales del lote para el contrato
+        cuentaCatastral: loteData?.cuenta_catastral || "",
+        frente: loteData?.frente || 0,
+        fondo: loteData?.fondo || 0,
+        ladoA: loteData?.lado_a || 0,
+        ladoB: loteData?.lado_b || 0,
+        linderoNorte: loteData?.lindero_norte || "",
+        linderoSur: loteData?.lindero_sur || "",
+        linderoEste: loteData?.lindero_este || "",
+        linderoOeste: loteData?.lindero_oeste || "",
+        fraccionNombre: loteData?.fraccion_nombre || fraccionData?.nombre || "",
+        fraccionNumero: loteData?.fraccion || fraccionData?.numero || "",
+        manzanaNumero: loteData?.manzana || "",
+        loteNumero: loteData?.numero || loteData?.lote || "",
+        // Datos de fracción para el contrato
+        distrito: fraccionData?.distrito || loteData?.distrito || "",
+        numeroFinca: fraccionData?.numero_finca || loteData?.numero_finca || "",
+        resolucionMunicipal: fraccionData?.resolucion_municipal || loteData?.resolucion_municipal || "",
+        fechaResolucion: fraccionData?.fecha_resolucion || loteData?.fecha_resolucion || "",
         vendedor_id: ventaCompleta.vendedor_id?.toString() || "",
         precio: ventaCompleta.precio || 0,
         descuento_porcentaje: ventaCompleta.descuento_porcentaje || 0,
@@ -218,32 +239,68 @@ export function VentaForm({ mode, ventaData, onClose, onSave }: VentaFormProps) 
       const tipoContrato = formaPago === "Contado" ? "contado" : "credito";
       
       // Obtener datos de los estados locales
-      const cliente = datosCliente.cliente || {};
-      const lote = datosGenerales.lote || {};
+      const cliente = datosCliente.cliente || datosCliente || {};
+      
+      // Obtener datos del lote desde ventaData o datosGenerales
+      const loteCompleto = ventaData?.lote || datosGenerales.lote || {};
       
       // Preparar datos de venta para el contrato
       const datosVenta = {
         numeroVenta: ventaData?.numero_venta || "",
+        numeroContrato: ventaData?.numero_contrato || "", // Usar el número de contrato existente
+        numero_contrato: ventaData?.numero_contrato || "", // También en formato snake_case
         fecha: valores.fecha || ventaData?.fecha || new Date().toISOString(),
         precio: valores.precio || datosGenerales.precio || 0,
+        precio_neto: ventaData?.precio_neto || valores.precio || datosGenerales.precio || 0,
+        enganche: valores.enganche || 0,
+        cantidad_cuotas: valores.cantidad_cuotas || ventaData?.cantidad_cuotas || 0,
+        cuotas: ventaData?.cuotas || [],
         cliente: {
-          nombre: cliente.nombre || datosCliente.nombre || "",
-          apellido: cliente.apellido || datosCliente.apellido || "",
-          ci: cliente.ci || datosCliente.ci || "",
-          sexo: cliente.sexo || datosCliente.sexo || "M",
+          nombre: cliente.nombre || "",
+          apellido: cliente.apellido || "",
+          ci: cliente.ci || cliente.cedula || "",
+          sexo: cliente.sexo || "M",
+          estado_civil: cliente.estado_civil || "",
+          direccion: cliente.direccion_particular || cliente.direccion || "",
+          telefono: cliente.telefono_particular || cliente.telefono || cliente.telefono_movil || "",
         },
         lote: {
-          numero: lote.numero || datosGenerales.loteNumero || "",
+          numero: loteCompleto.numero || loteCompleto.lote || datosGenerales.loteNumero || "",
+          cuenta_catastral: loteCompleto.cuenta_catastral || datosGenerales.cuentaCatastral || "",
+          superficie: loteCompleto.superficie || (loteCompleto.frente && loteCompleto.fondo ? loteCompleto.frente * loteCompleto.fondo : 0),
+          frente: loteCompleto.frente || datosGenerales.frente || 0,
+          fondo: loteCompleto.fondo || datosGenerales.fondo || 0,
+          lado_a: loteCompleto.lado_a || datosGenerales.ladoA || 0,
+          lado_b: loteCompleto.lado_b || datosGenerales.ladoB || 0,
+          lindero_norte: loteCompleto.lindero_norte || datosGenerales.linderoNorte || "",
+          lindero_sur: loteCompleto.lindero_sur || datosGenerales.linderoSur || "",
+          lindero_este: loteCompleto.lindero_este || datosGenerales.linderoEste || "",
+          lindero_oeste: loteCompleto.lindero_oeste || datosGenerales.linderoOeste || "",
         },
         manzana: {
-          numero: lote.manzana?.numero || datosGenerales.manzanaNumero || "",
+          numero: loteCompleto.manzana || datosGenerales.manzanaNumero || datosGenerales.manzana || "",
         },
         fraccion: {
-          nombre: lote.manzana?.fraccion?.nombre || datosGenerales.fraccionNombre || "",
-          numero: lote.manzana?.fraccion?.numero || datosGenerales.fraccionNumero || "",
+          nombre: loteCompleto.fraccion_nombre || datosGenerales.fraccionNombre || ventaData?.fraccion?.nombre || "",
+          numero: loteCompleto.fraccion || datosGenerales.fraccionNumero || ventaData?.fraccion?.numero || "",
+          distrito: loteCompleto.distrito || datosGenerales.distrito || ventaData?.fraccion?.distrito || "",
+          numero_finca: loteCompleto.numero_finca || datosGenerales.numeroFinca || ventaData?.fraccion?.numero_finca || "",
+          resolucion_municipal: loteCompleto.resolucion_municipal || datosGenerales.resolucionMunicipal || ventaData?.fraccion?.resolucion_municipal || "",
+          fecha_resolucion: loteCompleto.fecha_resolucion || datosGenerales.fechaResolucion || ventaData?.fraccion?.fecha_resolucion || "",
+        },
+        vendedor: {
+          nombre: ventaData?.vendedor?.nombre || datosGenerales.vendedorNombre || "",
+          ci: ventaData?.vendedor?.cedula || datosGenerales.vendedorCI || "",
+          profesion: ventaData?.vendedor?.profesion || datosGenerales.vendedorProfesion || "Comerciante",
+          estado_civil: ventaData?.vendedor?.estado_civil || datosGenerales.vendedorEstadoCivil || "casado",
+          direccion: ventaData?.vendedor?.direccion || datosGenerales.vendedorDireccion || "Alberdi 678 c/ Haedo - Asunción",
         },
       };
       
+      // Usar el número de contrato existente de la venta (ya asignado al crear la venta)
+      datosVenta.numeroContrato = ventaData?.numero_contrato || datosVenta.numeroVenta;
+      
+      // Generar contrato (no genera nuevo número, usa el existente)
       await generarContratoPersonalizado(datosVenta, tipoContrato);
     } catch (error: any) {
       alert(`Error al generar contrato: ${error.message || "Error desconocido"}`);

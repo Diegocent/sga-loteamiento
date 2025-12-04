@@ -30,6 +30,7 @@ import { format } from "date-fns";
 import { es } from "date-fns/locale";
 import { DataGrid, type GridColDef } from "@mui/x-data-grid";
 import { esGridLocale } from "@/lib/gridLocale";
+import { formatCurrency } from "@/lib/utils";
 
 export function CierreCaja() {
   const { user } = useAuthStore();
@@ -51,9 +52,32 @@ export function CierreCaja() {
       headerName: "Fecha", 
       width: 120, 
       flex: 0.9,
-      valueFormatter: (params: any) => {
-        if (!params.value) return "";
-        return format(new Date(params.value), "dd/MM/yyyy");
+      renderCell: (params: any) => {
+        // Intentar obtener la fecha de diferentes formas
+        let fecha: Date | null = null;
+        
+        // Si viene como Date
+        if (params.value instanceof Date) {
+          fecha = params.value;
+        }
+        // Si viene como string (ISO)
+        else if (params.value && typeof params.value === 'string') {
+          fecha = new Date(params.value);
+        }
+        // Si viene como objeto con fecha_cierre
+        else if (params.row.fecha_cierre) {
+          fecha = new Date(params.row.fecha_cierre);
+        }
+        
+        if (!fecha || isNaN(fecha.getTime())) {
+          return <span>-</span>;
+        }
+        
+        try {
+          return <span>{format(fecha, "dd/MM/yyyy")}</span>;
+        } catch (error) {
+          return <span>-</span>;
+        }
       },
     },
     { 
@@ -73,21 +97,12 @@ export function CierreCaja() {
       headerName: "Total",
       width: 150,
       flex: 1,
-      valueFormatter: (params: any) => 
-        `₲ ${params.value?.toLocaleString("es-PY") || "0"}`,
+      renderCell: (params: any) => {
+        const valor = params.value || params.row.total_cobranzas || 0;
+        return <span>{formatCurrency(valor)}</span>;
+      },
     },
     { field: "usuarioNombre", headerName: "Usuario", width: 150, flex: 1 },
-    {
-      field: "impreso",
-      headerName: "Estado",
-      width: 100,
-      flex: 0.7,
-      renderCell: (params: any) => (
-        <span className={params.value ? "text-green-600" : "text-muted-foreground"}>
-          {params.value ? "Impreso" : "Pendiente"}
-        </span>
-      ),
-    },
     {
       field: "actions",
       headerName: "Acciones",
@@ -133,9 +148,10 @@ export function CierreCaja() {
 
         // Cargar cierres desde el backend
         const cierresBackend = (await apiService.getCierres()) as any[];
-        setCierresData(cierresBackend);
+        setCierresData(cierresBackend || []);
       } catch (error) {
-        // Error handling
+        console.error("Error al cargar datos:", error);
+        setCierresData([]);
       } finally {
         setLoading(false);
       }
@@ -152,21 +168,28 @@ export function CierreCaja() {
 
     try {
       setLoading(true);
-      const nuevoCierre = (await apiService.createCierre({
+      const response = await apiService.createCierre({
         observaciones,
-      })) as any;
+      }) as any;
+
+      // Verificar que la respuesta tenga la estructura esperada
+      if (!response || !response.cierre) {
+        throw new Error("Respuesta inválida del servidor");
+      }
+
+      const nuevoCierre = response.cierre;
 
       // Actualizar el store local si es necesario
       agregarCierre({
-        id: nuevoCierre.cierre.id.toString(),
-        numeroPlanilla: nuevoCierre.cierre.numero_planilla,
-        fechaCierre: new Date(nuevoCierre.cierre.fecha_cierre),
-        horaCierre: format(new Date(nuevoCierre.cierre.fecha_cierre), "HH:mm:ss"),
-        usuarioId: nuevoCierre.cierre.usuario_id?.toString() || "",
+        id: nuevoCierre.id.toString(),
+        numeroPlanilla: nuevoCierre.numero_planilla,
+        fechaCierre: new Date(nuevoCierre.fecha_cierre),
+        horaCierre: format(new Date(nuevoCierre.fecha_cierre), "HH:mm:ss"),
+        usuarioId: nuevoCierre.usuario_id?.toString() || "",
         usuarioNombre: user?.nombre || "",
-        totalCobranzas: nuevoCierre.cierre.total_cobranzas,
-        cantidadCobranzas: nuevoCierre.cierre.cantidad_recibos,
-        observaciones: nuevoCierre.cierre.observaciones || "",
+        totalCobranzas: nuevoCierre.total_cobranzas,
+        cantidadCobranzas: nuevoCierre.cantidad_recibos,
+        observaciones: nuevoCierre.observaciones || "",
         impreso: false,
       });
 
@@ -174,20 +197,28 @@ export function CierreCaja() {
       setObservaciones("");
       setShowForm(false);
 
-      // Recargar datos
-      const cierresBackend = (await apiService.getCierres()) as any[];
-      setCierresData(cierresBackend);
-      const pendientesResp = (await apiService.getCobranzasPendientesCierre()) as any;
-      setPendientesResumen({
-        cantidad: pendientesResp.cantidad || 0,
-        total: pendientesResp.total_cobrado || 0,
-        totalIva: pendientesResp.total_iva || 0,
-        totalInteres: pendientesResp.total_interes || 0,
-      });
+      // Recargar datos después de un pequeño delay para asegurar que el backend haya procesado
+      setTimeout(async () => {
+        try {
+          const cierresBackend = (await apiService.getCierres()) as any[];
+          setCierresData(cierresBackend);
+          const pendientesResp = (await apiService.getCobranzasPendientesCierre()) as any;
+          setPendientesResumen({
+            cantidad: pendientesResp.cantidad || 0,
+            total: pendientesResp.total_cobrado || 0,
+            totalIva: pendientesResp.total_iva || 0,
+            totalInteres: pendientesResp.total_intereses || 0,
+          });
+        } catch (error) {
+          console.error("Error al recargar datos:", error);
+        }
+      }, 500);
 
       setTimeout(() => setMostrarExito(false), 5000);
-    } catch (error) {
-      alert("Error al ejecutar el cierre de caja");
+    } catch (error: any) {
+      console.error("Error al ejecutar el cierre de caja:", error);
+      const errorMessage = error?.message || error?.response?.data?.error || "Error al ejecutar el cierre de caja";
+      alert(errorMessage);
     } finally {
       setLoading(false);
     }
@@ -202,10 +233,39 @@ export function CierreCaja() {
     // Obtener cobranzas del cierre desde el backend
     try {
       const planillaData = (await apiService.getPlanilla(cierre.numeroPlanilla)) as any;
-      generarPlanillaCaja(planillaData.cierre, planillaData.cobranzas);
+      
+      // Mapear datos del backend al formato esperado por la función
+      const cierreMapeado = {
+        numeroPlanilla: planillaData.cierre.numero_planilla,
+        fechaCierre: planillaData.cierre.fecha_cierre,
+        horaCierre: format(new Date(planillaData.cierre.fecha_cierre), "HH:mm:ss"),
+        usuarioNombre: planillaData.cierre.usuario || "Usuario",
+        cantidadCobranzas: planillaData.cierre.cantidad_recibos,
+        totalCobranzas: planillaData.cierre.total_cobranzas,
+        observaciones: planillaData.cierre.observaciones || "",
+      };
+      
+      // Mapear cobranzas del backend al formato esperado
+      const cobranzasMapeadas = (planillaData.cobranzas || []).map((c: any) => ({
+        fecha: c.fecha_cobro,
+        clienteId: c.cliente_id || c.cliente_nombre || "",
+        clienteNombre: c.cliente_nombre || `Cliente ${c.cliente_id || ""}`,
+        ventaId: c.venta_id || "",
+        numeroVenta: c.numero_venta || "",
+        concepto: c.concepto || "",
+        cuotaId: c.cuota_id || "",
+        cuotaNumero: c.cuota_numero || "",
+        importeCuota: c.importe_cuota || 0,
+        iva: c.iva_cobrado || 0,
+        interes: c.interes_cobrado || 0,
+        total: c.total_cobrado || 0,
+      }));
+      
+      await generarPlanillaCaja(cierreMapeado, cobranzasMapeadas);
       marcarComoImpreso(cierre.id);
-    } catch (error) {
-      alert("Error al obtener la planilla");
+    } catch (error: any) {
+      console.error("Error al obtener la planilla:", error);
+      alert(`Error al obtener la planilla: ${error?.message || "Error desconocido"}`);
     }
   };
 
@@ -255,15 +315,37 @@ export function CierreCaja() {
           <CardContent>
             <div style={{ height: 500, width: "100%" }}>
               <DataGrid
-                rows={cierresData.map((c: any) => ({
-                  ...c,
-                  fechaCierre: c.fecha_cierre,
-                  horaCierre: format(new Date(c.fecha_cierre), "HH:mm:ss"),
-                  cantidadCobranzas: c.cantidad_recibos,
-                  totalCobranzas: c.total_cobranzas,
-                  usuarioNombre: "Usuario", // Se puede mejorar obteniendo datos de la relación
-                  impreso: false, // Se puede agregar este campo al backend si es necesario
-                }))}
+                rows={cierresData.map((c: any) => {
+                  // Asegurar que la fecha se parse correctamente
+                  let fechaCierre: Date | null = null;
+                  const fechaString = c.fecha_cierre;
+                  
+                  if (fechaString) {
+                    try {
+                      fechaCierre = fechaString instanceof Date 
+                        ? fechaString 
+                        : new Date(fechaString);
+                      // Validar que la fecha sea válida
+                      if (isNaN(fechaCierre.getTime())) {
+                        fechaCierre = null;
+                      }
+                    } catch (error) {
+                      fechaCierre = null;
+                    }
+                  }
+                  
+                  return {
+                    ...c,
+                    numeroPlanilla: c.numero_planilla || null,
+                    fechaCierre: fechaCierre || fechaString, // Mantener Date o string como fallback
+                    fecha_cierre: fechaString, // Mantener el string original también
+                    horaCierre: fechaCierre ? format(fechaCierre, "HH:mm:ss") : "",
+                    cantidadCobranzas: c.cantidad_recibos || 0,
+                    totalCobranzas: c.total_cobranzas || 0,
+                    usuarioNombre: c.usuario || "Usuario", // Usar el usuario del backend
+                    impreso: false, // Se puede agregar este campo al backend si es necesario
+                  };
+                })}
                 columns={cierresColumns}
                 pageSizeOptions={[10, 25, 50]}
                 disableRowSelectionOnClick

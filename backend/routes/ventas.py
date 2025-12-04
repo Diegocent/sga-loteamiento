@@ -238,6 +238,47 @@ def create_venta(current_user):
     except Exception:
         fecha_inicio = fecha_val
 
+    # Generar número de contrato al crear la venta
+    numero_contrato = None
+    try:
+        from routes.configuracion import _get_config
+        numero_actual_config = _get_config('numero_contrato_actual', '0000001')
+        formato = _get_config('formato_numeracion_contrato', '0000000')
+        reiniciar_anual = _get_config('reiniciar_anual_contrato', 'false').lower() == 'true'
+        
+        try:
+            numero_secuencial = int(numero_actual_config)
+            
+            # Verificar si hay que reiniciar (cambio de año)
+            if reiniciar_anual:
+                ultimo_uso = _get_config('ultimo_uso_contrato', '')
+                año_actual = datetime.now().year
+                if ultimo_uso and ultimo_uso != str(año_actual):
+                    numero_secuencial = 1
+                else:
+                    numero_secuencial += 1
+            else:
+                numero_secuencial += 1
+            
+            # Formatear con ceros a la izquierda (basado en el formato)
+            if formato and len(formato) > 0:
+                num_ceros = len(formato) - len(str(numero_secuencial))
+                numero_contrato = '0' * max(0, num_ceros) + str(numero_secuencial)
+            else:
+                numero_contrato = str(numero_secuencial).zfill(7)
+            
+            # Actualizar configuración
+            from routes.configuracion import _set_config
+            _set_config('numero_contrato_actual', numero_contrato, 'string', 'Número de contrato actual')
+            if reiniciar_anual:
+                _set_config('ultimo_uso_contrato', str(año_actual), 'string', 'Año del último uso de contrato')
+        except Exception as e:
+            # Si hay error, usar un número por defecto
+            numero_contrato = f"CT-{datetime.now().strftime('%Y%m%d')}-{venta.id if 'venta' in locals() else '000'}"
+    except Exception as e:
+        # Si no se puede generar, dejar None y se asignará después
+        numero_contrato = None
+
     venta = Venta(
         numero_venta=numero_venta_str,
         fecha=fecha_val,
@@ -259,7 +300,8 @@ def create_venta(current_user):
         dia_vencimiento=dia_vencimiento,
         usuario_registra_id=current_user.id,
         estado=data.get('estado', 'Vendido'),
-        cuotas_comision=data.get('cuotas_comision')
+        cuotas_comision=data.get('cuotas_comision'),
+        numero_contrato=numero_contrato
     )
 
     # Sincronizar la cantidad de cuotas final con el modelo de venta
@@ -298,6 +340,50 @@ def create_venta(current_user):
 
     db.session.add(venta)
     db.session.flush()
+    
+    # Generar número de contrato después del flush para tener el ID de la venta
+    try:
+        from routes.configuracion import _get_config, _set_config
+        numero_actual_config = _get_config('numero_contrato_actual', '0000001')
+        formato = _get_config('formato_numeracion_contrato', '0000000')
+        reiniciar_anual = _get_config('reiniciar_anual_contrato', 'false').lower() == 'true'
+        
+        try:
+            numero_secuencial = int(numero_actual_config)
+            
+            # Verificar si hay que reiniciar (cambio de año)
+            año_actual = datetime.now().year
+            if reiniciar_anual:
+                ultimo_uso = _get_config('ultimo_uso_contrato', '')
+                if ultimo_uso and ultimo_uso != str(año_actual):
+                    numero_secuencial = 1
+                else:
+                    numero_secuencial += 1
+            else:
+                numero_secuencial += 1
+            
+            # Formatear con ceros a la izquierda (basado en el formato)
+            if formato and len(formato) > 0:
+                num_ceros = len(formato) - len(str(numero_secuencial))
+                numero_contrato = '0' * max(0, num_ceros) + str(numero_secuencial)
+            else:
+                numero_contrato = str(numero_secuencial).zfill(7)
+            
+            # Asignar el número de contrato a la venta
+            venta.numero_contrato = numero_contrato
+            
+            # Actualizar configuración
+            _set_config('numero_contrato_actual', numero_contrato, 'string', 'Número de contrato actual')
+            if reiniciar_anual:
+                _set_config('ultimo_uso_contrato', str(año_actual), 'string', 'Año del último uso de contrato')
+        except Exception as e:
+            # Si hay error, usar un número por defecto basado en el ID de la venta
+            numero_contrato = f"CT-{datetime.now().strftime('%Y%m%d')}-{str(venta.id).zfill(3)}"
+            venta.numero_contrato = numero_contrato
+    except Exception as e:
+        # Si no se puede generar, usar un número por defecto
+        numero_contrato = f"CT-{datetime.now().strftime('%Y%m%d')}-{str(venta.id).zfill(3)}"
+        venta.numero_contrato = numero_contrato
 
     # Verificar que no existan cuotas previas para esta venta (seguridad adicional)
     # Esto no debería pasar, pero por si acaso
@@ -310,7 +396,28 @@ def create_venta(current_user):
     import calendar
     
     if cuotas_desde_front:
+        # Verificar que no haya números de cuota duplicados antes de crear
+        numeros_cuota = [c['numero_cuota'] for c in cuotas_desde_front]
+        if len(numeros_cuota) != len(set(numeros_cuota)):
+            return jsonify({'error': 'Hay números de cuota duplicados en las cuotas enviadas'}), 400
+        
         for cuota_data in cuotas_desde_front:
+            # Verificar que no exista ya una cuota con este número para esta venta
+            cuota_existente = Cuota.query.filter_by(
+                venta_id=venta.id,
+                numero_cuota=cuota_data['numero_cuota']
+            ).first()
+            
+            if cuota_existente:
+                # Si ya existe, eliminarla antes de crear la nueva
+                db.session.delete(cuota_existente)
+                db.session.flush()
+            
+            # Asegurar que el saldo se inicialice correctamente
+            saldo_inicial = cuota_data.get('saldo')
+            if saldo_inicial is None:
+                saldo_inicial = cuota_data.get('total', 0)
+            
             cuota = Cuota(
                 venta_id=venta.id,
                 numero_cuota=cuota_data['numero_cuota'],
@@ -320,11 +427,22 @@ def create_venta(current_user):
                 iva=cuota_data['iva'],
                 total=cuota_data['total'],
                 estado='Pendiente',
-                saldo=cuota_data['saldo']
+                saldo=saldo_inicial
             )
             db.session.add(cuota)
     else:
         for i in range(1, cantidad_cuotas + 1):
+            # Verificar que no exista ya una cuota con este número para esta venta
+            cuota_existente = Cuota.query.filter_by(
+                venta_id=venta.id,
+                numero_cuota=i
+            ).first()
+            
+            if cuota_existente:
+                # Si ya existe, eliminarla antes de crear la nueva
+                db.session.delete(cuota_existente)
+                db.session.flush()
+            
             # Calcular fecha de vencimiento
             # La primera cuota vence en el mes siguiente a la fecha de inicio
             mes_objetivo = fecha_inicio.month + i
@@ -473,7 +591,29 @@ def get_venta(current_user, id):
     
     # Incluir información del lote
     if venta.lote:
-        venta_data['lote'] = venta.lote.to_dict()
+        lote_dict = venta.lote.to_dict()
+        venta_data['lote'] = lote_dict
+        
+        # Incluir información completa de la fracción desde el lote
+        if venta.lote.manzana and venta.lote.manzana.fraccion:
+            fraccion_obj = venta.lote.manzana.fraccion
+            lote_dict['fraccion_nombre'] = fraccion_obj.nombre or str(fraccion_obj.numero)
+            lote_dict['fraccion'] = fraccion_obj.numero
+            lote_dict['distrito'] = fraccion_obj.distrito
+            lote_dict['numero_finca'] = fraccion_obj.numero_finca
+            lote_dict['resolucion_municipal'] = fraccion_obj.resolucion_municipal
+            lote_dict['fecha_resolucion'] = fraccion_obj.fecha_resolucion.isoformat() if fraccion_obj.fecha_resolucion else None
+            
+            # También agregar fracción directamente en venta_data para facilitar acceso
+            venta_data['fraccion'] = {
+                'id': fraccion_obj.id,
+                'numero': fraccion_obj.numero,
+                'nombre': fraccion_obj.nombre,
+                'distrito': fraccion_obj.distrito,
+                'numero_finca': fraccion_obj.numero_finca,
+                'resolucion_municipal': fraccion_obj.resolucion_municipal,
+                'fecha_resolucion': fraccion_obj.fecha_resolucion.isoformat() if fraccion_obj.fecha_resolucion else None
+            }
     
     # Incluir información del cliente
     if venta.cliente:
@@ -512,7 +652,7 @@ def update_venta(current_user, id):
         'comision_porcentaje', 'importe_comision', 'cuotas_comision',
         'tipo_libreta', 'cobrar_interes', 'porcentaje_interes', 'iva_interes',
         'cantidad_cuotas', 'fecha_inicio', 'dia_vencimiento', 'estado',
-        'numero_factura'
+        'numero_factura', 'numero_contrato'
     ]
     
     for key in campos_permitidos:

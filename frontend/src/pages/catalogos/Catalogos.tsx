@@ -612,13 +612,26 @@ export function Catalogos() {
     setFormMode("edit");
     setShowForm((s) => ({ ...s, [tab]: true }));
     if (tab === "lotes") {
+      // Normalizar el estado para que coincida con los valores del SelectItem
+      let estadoNormalizado = row.estado ?? "";
+      if (estadoNormalizado) {
+        // Convertir a minúsculas y mapear valores posibles
+        const estadoLower = estadoNormalizado.toLowerCase();
+        if (estadoLower === "libre") estadoNormalizado = "libre";
+        else if (estadoLower === "vendido") estadoNormalizado = "vendido";
+        else if (estadoLower === "recuperado") estadoNormalizado = "recuperado";
+        else if (estadoLower === "cancelado") estadoNormalizado = "cancelado";
+        else if (estadoLower === "reservado") estadoNormalizado = "reservado";
+        else if (estadoLower === "escandalo" || estadoLower === "escándalo" || estadoLower === "no-disponible" || estadoLower === "no disponible") estadoNormalizado = "no-disponible";
+      }
+      
       setLoteDraft({
         fraccion__val: String(row.fraccion ?? row.fraccion_id ?? ""),
         manzana: row.manzana ?? row.manzana ?? "",
         numero: row.numero ?? row.lote ?? "",
         cuenta_catastral: row.cuenta_catastral ?? row.cuentaCatastral ?? "",
         precio: row.precio ?? "",
-        estado: row.estado ?? "",
+        estado: estadoNormalizado,
         notas: row.notas ?? "",
         frente: row.frente ?? "",
         fondo: row.fondo ?? "",
@@ -1466,6 +1479,39 @@ export function Catalogos() {
         if (match) fraccion_id_val = Number(match.id || 0);
       }
 
+      // Validar que los linderos estén completos
+      const linderoNorte = loteDraft.lindero_norte || loteDraft.linderoNorte || "";
+      const linderoSur = loteDraft.lindero_sur || loteDraft.linderoSur || "";
+      const linderoEste = loteDraft.lindero_este || loteDraft.linderoEste || "";
+      const linderoOeste = loteDraft.lindero_oeste || loteDraft.linderoOeste || "";
+      
+      if (!linderoNorte.trim() || !linderoSur.trim() || !linderoEste.trim() || !linderoOeste.trim()) {
+        showNotification("error", "Todos los linderos (Norte, Sur, Este, Oeste) son obligatorios", "Validación Requerida");
+        return;
+      }
+      
+      // Validar que frente y fondo estén presentes para calcular superficie
+      const frente = Number(loteDraft.frente || 0);
+      const fondo = Number(loteDraft.fondo || 0);
+      const ladoA = Number(loteDraft.ladoA || loteDraft.lado_a || 0);
+      const ladoB = Number(loteDraft.ladoB || loteDraft.lado_b || 0);
+      
+      if (!frente || !fondo) {
+        showNotification("error", "Frente y Fondo son obligatorios para calcular la superficie", "Validación Requerida");
+        return;
+      }
+      
+      // Calcular superficie: promedio de lados opuestos
+      let superficie = 0;
+      if (frente && fondo && ladoA && ladoB) {
+        const alturaPromedio = (ladoA + ladoB) / 2;
+        const basePromedio = (frente + fondo) / 2;
+        superficie = basePromedio * alturaPromedio;
+      } else {
+        // Fallback: solo frente * fondo si no hay lados A y B
+        superficie = frente * fondo;
+      }
+      
       const payload: any = {
         fraccion_id: fraccion_id_val,
         manzana: loteDraft.manzana || "",
@@ -1475,16 +1521,16 @@ export function Catalogos() {
         precio: Number(loteDraft.precio || 0),
         estado: loteDraft.estado || "",
         notas: loteDraft.notas || "",
-        frente: Number(loteDraft.frente || 0),
-        fondo: Number(loteDraft.fondo || 0),
-        superficie: Number(loteDraft.superficie || 0),
+        frente: frente,
+        fondo: fondo,
+        superficie: superficie,
         lado_a: Number(loteDraft.ladoA || loteDraft.lado_a || 0) || undefined,
         lado_b: Number(loteDraft.ladoB || loteDraft.lado_b || 0) || undefined,
         lado_x: Number(loteDraft.ladoX || loteDraft.lado_x || 0) || undefined,
-        lindero_norte: loteDraft.lindero_norte || loteDraft.linderoNorte || "",
-        lindero_sur: loteDraft.lindero_sur || loteDraft.linderoSur || "",
-        lindero_este: loteDraft.lindero_este || loteDraft.linderoEste || "",
-        lindero_oeste: loteDraft.lindero_oeste || loteDraft.linderoOeste || "",
+        lindero_norte: linderoNorte.trim(),
+        lindero_sur: linderoSur.trim(),
+        lindero_este: linderoEste.trim(),
+        lindero_oeste: linderoOeste.trim(),
       };
 
       if (formMode === "edit" && currentRecord && currentRecord.id) {
@@ -2366,12 +2412,23 @@ export function Catalogos() {
                             setLoteDraft((s) => {
                               const fondoVal = Number(s.fondo || 0);
                               const frenteVal = Number(newFrente || 0);
+                              const ladoAVal = Number(s.ladoA || s.lado_a || 0);
+                              const ladoBVal = Number(s.ladoB || s.lado_b || 0);
+                              
+                              // Calcular superficie: promedio de lados opuestos
+                              let superficie = 0;
+                              if (frenteVal && fondoVal && ladoAVal && ladoBVal) {
+                                const alturaPromedio = (ladoAVal + ladoBVal) / 2;
+                                const basePromedio = (frenteVal + fondoVal) / 2;
+                                superficie = basePromedio * alturaPromedio;
+                              } else if (frenteVal && fondoVal) {
+                                superficie = frenteVal * fondoVal;
+                              }
+                              
                               return {
                                 ...s,
                                 frente: newFrente,
-                                superficie: Number(
-                                  (frenteVal * fondoVal).toFixed(2)
-                                ),
+                                superficie: Number(superficie.toFixed(2)),
                               };
                             });
                           }}
@@ -2391,12 +2448,23 @@ export function Catalogos() {
                             setLoteDraft((s) => {
                               const frenteVal = Number(s.frente || 0);
                               const fondoVal = Number(newFondo || 0);
+                              const ladoAVal = Number(s.ladoA || s.lado_a || 0);
+                              const ladoBVal = Number(s.ladoB || s.lado_b || 0);
+                              
+                              // Calcular superficie: promedio de lados opuestos
+                              let superficie = 0;
+                              if (frenteVal && fondoVal && ladoAVal && ladoBVal) {
+                                const alturaPromedio = (ladoAVal + ladoBVal) / 2;
+                                const basePromedio = (frenteVal + fondoVal) / 2;
+                                superficie = basePromedio * alturaPromedio;
+                              } else if (frenteVal && fondoVal) {
+                                superficie = frenteVal * fondoVal;
+                              }
+                              
                               return {
                                 ...s,
                                 fondo: newFondo,
-                                superficie: Number(
-                                  (frenteVal * fondoVal).toFixed(2)
-                                ),
+                                superficie: Number(superficie.toFixed(2)),
                               };
                             });
                           }}
@@ -2423,12 +2491,31 @@ export function Catalogos() {
                           step="0.01"
                           placeholder="10.00"
                           value={loteDraft.ladoA ?? ""}
-                          onChange={(e) =>
-                            setLoteDraft((s) => ({
-                              ...s,
-                              ladoA: e.target.value,
-                            }))
-                          }
+                          onChange={(e) => {
+                            const newLadoA = e.target.value;
+                            setLoteDraft((s) => {
+                              const frenteVal = Number(s.frente || 0);
+                              const fondoVal = Number(s.fondo || 0);
+                              const ladoAVal = Number(newLadoA || 0);
+                              const ladoBVal = Number(s.ladoB || s.lado_b || 0);
+                              
+                              // Calcular superficie: promedio de lados opuestos
+                              let superficie = 0;
+                              if (frenteVal && fondoVal && ladoAVal && ladoBVal) {
+                                const alturaPromedio = (ladoAVal + ladoBVal) / 2;
+                                const basePromedio = (frenteVal + fondoVal) / 2;
+                                superficie = basePromedio * alturaPromedio;
+                              } else if (frenteVal && fondoVal) {
+                                superficie = frenteVal * fondoVal;
+                              }
+                              
+                              return {
+                                ...s,
+                                ladoA: newLadoA,
+                                superficie: Number(superficie.toFixed(2)),
+                              };
+                            });
+                          }}
                           disabled={formMode === "view"}
                         />
                       </div>
@@ -2440,12 +2527,31 @@ export function Catalogos() {
                           step="0.01"
                           placeholder="20.00"
                           value={loteDraft.ladoB ?? ""}
-                          onChange={(e) =>
-                            setLoteDraft((s) => ({
-                              ...s,
-                              ladoB: e.target.value,
-                            }))
-                          }
+                          onChange={(e) => {
+                            const newLadoB = e.target.value;
+                            setLoteDraft((s) => {
+                              const frenteVal = Number(s.frente || 0);
+                              const fondoVal = Number(s.fondo || 0);
+                              const ladoAVal = Number(s.ladoA || s.lado_a || 0);
+                              const ladoBVal = Number(newLadoB || 0);
+                              
+                              // Calcular superficie: promedio de lados opuestos
+                              let superficie = 0;
+                              if (frenteVal && fondoVal && ladoAVal && ladoBVal) {
+                                const alturaPromedio = (ladoAVal + ladoBVal) / 2;
+                                const basePromedio = (frenteVal + fondoVal) / 2;
+                                superficie = basePromedio * alturaPromedio;
+                              } else if (frenteVal && fondoVal) {
+                                superficie = frenteVal * fondoVal;
+                              }
+                              
+                              return {
+                                ...s,
+                                ladoB: newLadoB,
+                                superficie: Number(superficie.toFixed(2)),
+                              };
+                            });
+                          }}
                           disabled={formMode === "view"}
                         />
                       </div>
@@ -2469,10 +2575,10 @@ export function Catalogos() {
                     </div>
 
                     <div className="space-y-4">
-                      <h4 className="font-medium">Linderos</h4>
+                      <h4 className="font-medium">Linderos *</h4>
                       <div className="grid grid-cols-2 gap-4">
                         <div className="space-y-2">
-                          <Label htmlFor="linderoNorte">Norte</Label>
+                          <Label htmlFor="linderoNorte">Norte *</Label>
                           <Input
                             id="linderoNorte"
                             placeholder="Calle Principal"
@@ -2488,10 +2594,11 @@ export function Catalogos() {
                               }))
                             }
                             disabled={formMode === "view"}
+                            required
                           />
                         </div>
                         <div className="space-y-2">
-                          <Label htmlFor="linderoSur">Sur</Label>
+                          <Label htmlFor="linderoSur">Sur *</Label>
                           <Input
                             id="linderoSur"
                             placeholder="Lote 2"
@@ -2507,10 +2614,11 @@ export function Catalogos() {
                               }))
                             }
                             disabled={formMode === "view"}
+                            required
                           />
                         </div>
                         <div className="space-y-2">
-                          <Label htmlFor="linderoEste">Este</Label>
+                          <Label htmlFor="linderoEste">Este *</Label>
                           <Input
                             id="linderoEste"
                             placeholder="Lote 5"
@@ -2526,10 +2634,11 @@ export function Catalogos() {
                               }))
                             }
                             disabled={formMode === "view"}
+                            required
                           />
                         </div>
                         <div className="space-y-2">
-                          <Label htmlFor="linderoOeste">Oeste</Label>
+                          <Label htmlFor="linderoOeste">Oeste *</Label>
                           <Input
                             id="linderoOeste"
                             placeholder="Avenida Central"
@@ -2545,6 +2654,7 @@ export function Catalogos() {
                               }))
                             }
                             disabled={formMode === "view"}
+                            required
                           />
                         </div>
                       </div>

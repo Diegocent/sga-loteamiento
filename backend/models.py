@@ -122,7 +122,17 @@ class Lote(db.Model):
     fecha_creacion = db.Column(db.DateTime, default=datetime.utcnow)
     
     def calcular_superficie(self):
-        if self.frente and self.fondo:
+        """Calcula la superficie del lote considerando frente, fondo y lados A y B.
+        Para terrenos irregulares, usa el promedio de los lados opuestos."""
+        if self.frente and self.fondo and self.lado_a and self.lado_b:
+            # Calcular como trapecio: promedio de lados paralelos por altura
+            # Si frente y fondo son las bases paralelas, y lado_a y lado_b son las alturas
+            # Usamos el promedio de las alturas
+            altura_promedio = (self.lado_a + self.lado_b) / 2
+            base_promedio = (self.frente + self.fondo) / 2
+            return base_promedio * altura_promedio
+        elif self.frente and self.fondo:
+            # Fallback: si no hay lados A y B, usar solo frente * fondo
             return self.frente * self.fondo
         return 0
     
@@ -309,6 +319,7 @@ class Venta(db.Model):
     estado = db.Column(db.String(50), default='Reserva')
     fecha_creacion = db.Column(db.DateTime, default=datetime.utcnow)
     numero_factura = db.Column(db.String(100))
+    numero_contrato = db.Column(db.String(100))
     
     lote = db.relationship('Lote')
     plan_comision = db.relationship('TipoComision')
@@ -343,6 +354,7 @@ class Venta(db.Model):
             'numero_ventas_lote': self.numero_ventas_lote,
             'estado': self.estado,
             'numero_factura': self.numero_factura,
+            'numero_contrato': self.numero_contrato,
         }
 
 # MÓDULO DE HISTORIAL DE VENTAS
@@ -382,6 +394,9 @@ class HistorialVenta(db.Model):
 
 class Cuota(db.Model):
     __tablename__ = 'cuotas'
+    __table_args__ = (
+        db.UniqueConstraint('venta_id', 'numero_cuota', name='uq_cuota_venta_numero'),
+    )
     
     id = db.Column(db.Integer, primary_key=True)
     venta_id = db.Column(db.Integer, db.ForeignKey('ventas.id'), nullable=False)
@@ -415,7 +430,8 @@ class Cobranza(db.Model):
     __tablename__ = 'cobranzas'
     
     id = db.Column(db.Integer, primary_key=True)
-    numero_recibo = db.Column(db.String(100), unique=True)
+    numero_recibo = db.Column(db.String(100), unique=True)  # Mantener por compatibilidad
+    numero_factura = db.Column(db.String(100), unique=True)  # Nuevo campo para número de factura
     cuota_id = db.Column(db.Integer, db.ForeignKey('cuotas.id'), nullable=False)
     fecha_cobro = db.Column(db.Date, nullable=False)
     cobrador_id = db.Column(db.Integer, db.ForeignKey('usuarios.id'))
@@ -431,13 +447,18 @@ class Cobranza(db.Model):
     nuevo_saldo = db.Column(db.Float)
     cierre_caja_id = db.Column(db.Integer, db.ForeignKey('cierres_caja.id'))
     fecha_creacion = db.Column(db.DateTime, default=datetime.utcnow)
+    anulado = db.Column(db.Boolean, default=False)
+    fecha_anulacion = db.Column(db.DateTime)
+    usuario_anula_id = db.Column(db.Integer, db.ForeignKey('usuarios.id'))
     
-    cobrador = db.relationship('Usuario')
+    cobrador = db.relationship('Usuario', foreign_keys=[cobrador_id])
+    usuario_anula = db.relationship('Usuario', foreign_keys=[usuario_anula_id])
     
     def to_dict(self):
         return {
             'id': self.id,
-            'numero_recibo': self.numero_recibo,
+            'numero_recibo': self.numero_recibo,  # Mantener por compatibilidad
+            'numero_factura': self.numero_factura or self.numero_recibo,  # Usar numero_factura si existe
             'cuota_id': self.cuota_id,
             'fecha_cobro': self.fecha_cobro.isoformat(),
             'concepto': self.concepto,
@@ -453,7 +474,10 @@ class Cobranza(db.Model):
             'cierre_caja_id': self.cierre_caja_id,
             'cobrador_id': self.cobrador_id,
             'cobrador_nombre': self.cobrador.nombre if self.cobrador else None,
-            'fecha_creacion': self.fecha_creacion.isoformat() if self.fecha_creacion else None
+            'fecha_creacion': self.fecha_creacion.isoformat() if self.fecha_creacion else None,
+            'anulado': self.anulado,
+            'fecha_anulacion': self.fecha_anulacion.isoformat() if self.fecha_anulacion else None,
+            'usuario_anula_id': self.usuario_anula_id
         }
 
 # MÓDULO DE CIERRE DE CAJA
@@ -462,7 +486,7 @@ class CierreCaja(db.Model):
     __tablename__ = 'cierres_caja'
     
     id = db.Column(db.Integer, primary_key=True)
-    numero_planilla = db.Column(db.Integer, unique=True, autoincrement=True)
+    numero_planilla = db.Column(db.Integer, unique=True)
     fecha_cierre = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
     usuario_id = db.Column(db.Integer, db.ForeignKey('usuarios.id'), nullable=False)
     total_cobranzas = db.Column(db.Float, default=0)

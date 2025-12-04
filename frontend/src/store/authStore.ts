@@ -7,7 +7,8 @@ interface User {
   usuario: string;
   nombre: string;
   iniciales: string;
-  nivelAcceso: 1 | 2 | 3 | 4;
+  nivelAcceso?: 1 | 2 | 3 | 4;
+  nivel_acceso?: 1 | 2 | 3 | 4; // Campo del backend (snake_case)
   activo: boolean;
 }
 
@@ -16,6 +17,18 @@ interface AuthState {
   isAuthenticated: boolean;
   login: (usuario: string, password: string) => Promise<boolean>;
   logout: () => void;
+}
+
+// Función helper para normalizar el usuario
+function normalizarUsuario(usuario: any): User | null {
+  if (!usuario) return null;
+  
+  return {
+    ...usuario,
+    nivelAcceso: usuario.nivel_acceso || usuario.nivelAcceso || 4,
+    id: String(usuario.id || ""),
+    activo: usuario.activo !== undefined ? usuario.activo : true,
+  };
 }
 
 export const useAuthStore = create<AuthState>()(
@@ -28,15 +41,18 @@ export const useAuthStore = create<AuthState>()(
           const resp: any = await apiService.login(usuario, password);
           // resp expected: { token: string, usuario: {...} }
           if (resp && resp.token) {
+            // Normalizar el usuario: convertir nivel_acceso (snake_case) a nivelAcceso (camelCase)
+            const usuarioNormalizado = normalizarUsuario(resp.usuario);
+            
             // store token for ApiService
             try {
               localStorage.setItem("auth_token", resp.token);
               // optional: store user in localStorage too
-              localStorage.setItem("auth_user", JSON.stringify(resp.usuario));
+              localStorage.setItem("auth_user", JSON.stringify(usuarioNormalizado));
             } catch (e) {
               // ignore localStorage errors
             }
-            set({ user: resp.usuario, isAuthenticated: true });
+            set({ user: usuarioNormalizado, isAuthenticated: true });
             return true;
           }
           return false;
@@ -56,6 +72,17 @@ export const useAuthStore = create<AuthState>()(
     }),
     {
       name: "auth-storage",
+      // Normalizar el usuario al cargar desde localStorage
+      partialize: (state) => ({
+        user: state.user ? normalizarUsuario(state.user) : null,
+        isAuthenticated: state.isAuthenticated,
+      }),
+      // Normalizar al rehidratar desde localStorage
+      onRehydrateStorage: () => (state) => {
+        if (state?.user) {
+          state.user = normalizarUsuario(state.user);
+        }
+      },
     }
   )
 );
