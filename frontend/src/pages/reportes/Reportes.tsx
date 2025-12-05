@@ -21,7 +21,8 @@ import {
 } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { FileText } from "lucide-react";
+import { FileText, Check, X } from "lucide-react";
+import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
 import {
   generarEstadoCuenta,
   generarClientesAtrasados,
@@ -94,6 +95,37 @@ export function Reportes() {
   const [fraccionesList, setFraccionesList] = useState<Array<any>>([]);
   const [vendedoresList, setVendedoresList] = useState<Array<any>>([]);
   const [clientesList, setClientesList] = useState<Array<any>>([]);
+  
+  // Notification state for toast
+  const [notification, setNotification] = useState<{
+    type: "success" | "error" | null;
+    title?: string;
+    message: string;
+  }>({ type: null, message: "" });
+
+  const showNotification = (
+    type: "success" | "error",
+    message?: string,
+    title?: string
+  ) => {
+    if (type === "success") {
+      setNotification({
+        type,
+        title: title ?? "Proceso Completado",
+        message: message ?? "",
+      });
+    } else {
+      setNotification({
+        type,
+        title: title ?? "Error",
+        message: message ?? "",
+      });
+    }
+    // Auto-hide after 5 seconds
+    setTimeout(() => {
+      setNotification({ type: null, message: "" });
+    }, 5000);
+  };
 
   useEffect(() => {
     async function cargarDatos() {
@@ -120,7 +152,7 @@ export function Reportes() {
 
   const cargarDatosReporte = async () => {
     if (!tipoReporte) {
-      alert("Seleccione un tipo de reporte");
+      showNotification("error", "Seleccione un tipo de reporte");
       return null;
     }
 
@@ -131,14 +163,14 @@ export function Reportes() {
       switch (tipoReporte) {
         case "estado-cuenta":
           if (!filtrosEspecificos.clienteEstado) {
-            alert("Debe seleccionar un cliente");
+            showNotification("error", "Debe seleccionar un cliente");
             return null;
           }
           const clienteId = clientesList.find(c => 
             `${c.nombre} ${c.apellido}` === filtrosEspecificos.clienteEstado
           )?.id;
           if (!clienteId) {
-            alert("Cliente no encontrado");
+            showNotification("error", "Cliente no encontrado");
             return null;
           }
           data = await apiService.getEstadoCuenta(clienteId, undefined, filtrosEspecificos.incluirEstado);
@@ -203,21 +235,21 @@ export function Reportes() {
           break;
         case "comparativo-cobranza":
           if (!filtrosGenerales.fechaDesde || !filtrosGenerales.fechaHasta) {
-            alert("Debe seleccionar fechas desde y hasta");
+            showNotification("error", "Debe seleccionar fechas desde y hasta");
             return null;
           }
           data = await apiService.getComparativoCobranza(filtrosGenerales.fechaDesde, filtrosGenerales.fechaHasta);
           break;
         case "registro-lotes":
           if (!filtrosEspecificos.clienteEstado) {
-            alert("Debe seleccionar un cliente");
+            showNotification("error", "Debe seleccionar un cliente");
             return null;
           }
           const clienteIdReg = clientesList.find(c => 
             `${c.nombre} ${c.apellido}` === filtrosEspecificos.clienteEstado
           )?.id;
           if (!clienteIdReg) {
-            alert("Cliente no encontrado");
+            showNotification("error", "Cliente no encontrado");
             return null;
           }
           data = await apiService.getRegistroLotes(
@@ -227,7 +259,7 @@ export function Reportes() {
           break;
         case "ventas-periodo":
           if (!filtrosGenerales.fechaDesde || !filtrosGenerales.fechaHasta) {
-            alert("Debe seleccionar fechas desde y hasta");
+            showNotification("error", "Debe seleccionar fechas desde y hasta");
             return null;
           }
           data = await apiService.getVentasPeriodo(
@@ -239,7 +271,7 @@ export function Reportes() {
           break;
         case "cobranzas-periodo":
           if (!filtrosGenerales.fechaDesde || !filtrosGenerales.fechaHasta) {
-            alert("Debe seleccionar fechas desde y hasta");
+            showNotification("error", "Debe seleccionar fechas desde y hasta");
             return null;
           }
           data = await apiService.getCobranzasPeriodo(
@@ -270,7 +302,7 @@ export function Reportes() {
           break;
         case "cobranzas-realizadas":
           if (!filtrosGenerales.fechaDesde || !filtrosGenerales.fechaHasta) {
-            alert("Debe seleccionar fechas desde y hasta");
+            showNotification("error", "Debe seleccionar fechas desde y hasta");
             return null;
           }
           data = await apiService.getCobranzasRealizadas(
@@ -301,7 +333,7 @@ export function Reportes() {
           break;
         case "rendicion-propietario":
           if (!filtrosGenerales.fechaDesde || !filtrosGenerales.fechaHasta) {
-            alert("Debe seleccionar fechas desde y hasta");
+            showNotification("error", "Debe seleccionar fechas desde y hasta");
             return null;
           }
           data = await apiService.getRendicionPropietario(
@@ -343,13 +375,13 @@ export function Reportes() {
           );
           break;
         default:
-          alert("Tipo de reporte no implementado");
+          showNotification("error", "Tipo de reporte no implementado");
           return null;
       }
       
       return data;
     } catch (error) {
-      alert("Error al cargar datos del reporte");
+      showNotification("error", "Error al cargar datos del reporte");
       return null;
     } finally {
       setLoading(false);
@@ -438,6 +470,30 @@ export function Reportes() {
 
   return (
     <div className="space-y-6">
+      {notification.type && (
+        <div className="fixed top-4 right-4 z-50 w-full max-w-sm px-4">
+          <Alert
+            className={
+              notification.type === "success"
+                ? "border border-green-600 bg-green-50"
+                : undefined
+            }
+            variant={notification.type === "error" ? "destructive" : "default"}
+          >
+            {notification.type === "success" ? (
+              <Check className="size-4 text-green-700" />
+            ) : (
+              <X className="size-4 text-destructive" />
+            )}
+            <AlertTitle>
+              {notification.title ??
+                (notification.type === "success" ? "Proceso Completado" : "Error")}
+            </AlertTitle>
+            <AlertDescription>{notification.message}</AlertDescription>
+          </Alert>
+        </div>
+      )}
+      
       <div>
         <h1 className="text-3xl font-bold tracking-tight">
           Generador de Reportes

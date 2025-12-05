@@ -92,6 +92,13 @@ export function numeroALetras(num: number): string {
 
 export function numeroALetrasGuaranies(num: number): string {
   const letras = numeroALetras(num);
-  return letras.charAt(0).toUpperCase() + letras.slice(1) + " guaraníes";
+  const letrasCapitalizadas = letras.charAt(0).toUpperCase() + letras.slice(1);
+  
+  // Si termina en "millones" o "millón", agregar "de" antes de "guaraníes"
+  if (letrasCapitalizadas.endsWith("millones") || letrasCapitalizadas.endsWith("millón")) {
+    return letrasCapitalizadas + " de guaraníes";
+  }
+  
+  return letrasCapitalizadas + " guaraníes";
 }
 

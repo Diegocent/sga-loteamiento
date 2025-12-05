@@ -5,7 +5,7 @@ import { useForm } from "react-hook-form"
 import { Card, CardHeader, CardTitle } from "@/components/ui/card"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Button } from "@/components/ui/button"
-import { Save, X, FileText, Edit } from "lucide-react"
+import { Save, X, FileText, Edit, AlertCircle, CheckCircle2, Check } from "lucide-react"
 import { apiService } from "@/services/api"
 import { DatosGeneralesTab } from "./tabs/DatosGeneralesTab"
 import { DatosClienteTab } from "./tabs/DatosClienteTab"
@@ -19,7 +19,6 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert"
-import { AlertCircle, CheckCircle2 } from "lucide-react"
 
 interface VentaFormProps {
   mode: "create" | "view" | "edit"
@@ -40,7 +39,37 @@ export function VentaForm({ mode, ventaData, onClose, onSave }: VentaFormProps) 
   const [datosCliente, setDatosCliente] = useState<any>({})
   const [datosPlanPagos, setDatosPlanPagos] = useState<any>({})
   const [updateConfirmOpen, setUpdateConfirmOpen] = useState(false)
-  const [alertMessage, setAlertMessage] = useState<{ type: 'error' | 'success', message: string } | null>(null)
+  
+  // Notification state for toast
+  const [notification, setNotification] = useState<{
+    type: "success" | "error" | null;
+    title?: string;
+    message: string;
+  }>({ type: null, message: "" });
+
+  const showNotification = (
+    type: "success" | "error",
+    message?: string,
+    title?: string
+  ) => {
+    if (type === "success") {
+      setNotification({
+        type,
+        title: title ?? "Proceso Completado",
+        message: message ?? "",
+      });
+    } else {
+      setNotification({
+        type,
+        title: title ?? "Error",
+        message: message ?? "",
+      });
+    }
+    // Auto-hide after 5 seconds
+    setTimeout(() => {
+      setNotification({ type: null, message: "" });
+    }, 5000);
+  };
 
   const { register, watch, setValue, getValues } = useForm({
     defaultValues: {
@@ -163,23 +192,19 @@ export function VentaForm({ mode, ventaData, onClose, onSave }: VentaFormProps) 
   const handleGuardarClick = () => {
     // Validar campos requeridos
     if (!datosGenerales.lote_id) {
-      setAlertMessage({ type: 'error', message: "Debe seleccionar un lote" })
-      setTimeout(() => setAlertMessage(null), 5000)
+      showNotification("error", "Debe seleccionar un lote")
       return
     }
     if (!datosCliente.id) {
-      setAlertMessage({ type: 'error', message: "Debe seleccionar un cliente" })
-      setTimeout(() => setAlertMessage(null), 5000)
+      showNotification("error", "Debe seleccionar un cliente")
       return
     }
     if (!datosGenerales.vendedor_id) {
-      setAlertMessage({ type: 'error', message: "Debe seleccionar un vendedor" })
-      setTimeout(() => setAlertMessage(null), 5000)
+      showNotification("error", "Debe seleccionar un vendedor")
       return
     }
     if (!datosGenerales.plan_comision_id) {
-      setAlertMessage({ type: 'error', message: "Debe seleccionar un plan de comisión" })
-      setTimeout(() => setAlertMessage(null), 5000)
+      showNotification("error", "Debe seleccionar un plan de comisión")
       return
     }
 
@@ -243,22 +268,19 @@ export function VentaForm({ mode, ventaData, onClose, onSave }: VentaFormProps) 
       // Llamar al API
       if (isEditMode && ventaData?.id) {
         await apiService.updateVenta(ventaData.id, payload)
-        setAlertMessage({ type: 'success', message: "Venta actualizada correctamente" })
+        showNotification("success", "Venta actualizada correctamente")
         setTimeout(() => {
-          setAlertMessage(null)
           onSave()
         }, 2000)
       } else {
         await apiService.createVenta(payload)
-        setAlertMessage({ type: 'success', message: "Venta registrada correctamente" })
+        showNotification("success", "Venta registrada correctamente")
         setTimeout(() => {
-          setAlertMessage(null)
           onSave()
         }, 2000)
       }
     } catch (error: any) {
-      setAlertMessage({ type: 'error', message: `Error al guardar la venta: ${error.message || "Error desconocido"}` })
-      setTimeout(() => setAlertMessage(null), 5000)
+      showNotification("error", `Error al guardar la venta: ${error.message || "Error desconocido"}`)
     } finally {
       setLoading(false)
     }
@@ -342,23 +364,34 @@ export function VentaForm({ mode, ventaData, onClose, onSave }: VentaFormProps) 
       const { generarContratoPersonalizadoReactPDF } = await import("@/lib/contratoGeneratorReactPDF");
       await generarContratoPersonalizadoReactPDF(datosVenta, tipoContrato);
     } catch (error: any) {
-      setAlertMessage({ type: 'error', message: `Error al generar contrato: ${error.message || "Error desconocido"}` })
-      setTimeout(() => setAlertMessage(null), 5000)
+      showNotification("error", `Error al generar contrato: ${error.message || "Error desconocido"}`)
     }
   }
 
   return (
     <div className="space-y-4">
-      {alertMessage && (
-        <Alert variant={alertMessage.type === 'error' ? 'destructive' : 'default'}>
-          {alertMessage.type === 'error' ? (
-            <AlertCircle className="h-4 w-4" />
-          ) : (
-            <CheckCircle2 className="h-4 w-4" />
-          )}
-          <AlertTitle>{alertMessage.type === 'error' ? 'Error' : 'Éxito'}</AlertTitle>
-          <AlertDescription>{alertMessage.message}</AlertDescription>
-        </Alert>
+      {notification.type && (
+        <div className="fixed top-4 right-4 z-50 w-full max-w-sm px-4">
+          <Alert
+            className={
+              notification.type === "success"
+                ? "border border-green-600 bg-green-50"
+                : undefined
+            }
+            variant={notification.type === "error" ? "destructive" : "default"}
+          >
+            {notification.type === "success" ? (
+              <Check className="size-4 text-green-700" />
+            ) : (
+              <X className="size-4 text-destructive" />
+            )}
+            <AlertTitle>
+              {notification.title ??
+                (notification.type === "success" ? "Proceso Completado" : "Error")}
+            </AlertTitle>
+            <AlertDescription>{notification.message}</AlertDescription>
+          </Alert>
+        </div>
       )}
       
       {/* Update confirmation modal */}

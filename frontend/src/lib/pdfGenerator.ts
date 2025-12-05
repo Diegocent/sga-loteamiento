@@ -602,7 +602,7 @@ export async function generarPlanillaCaja(cierre: CierreCaja, cobranzas: Pago[])
       6: { cellWidth: 25, halign: "right" },
       7: { cellWidth: 20, halign: "right" },
       8: { cellWidth: 20, halign: "right" },
-      9: { cellWidth: 25, halign: "right" },
+      9: { cellWidth: 35, halign: "right" },
     },
   });
 

@@ -17,7 +17,7 @@ import sqlite3
 
 @event.listens_for(Engine, "connect")
 def _set_sqlite_pragma(dbapi_connection, connection_record):
-    # Only apply for sqlite3 connections
+    # Only apply for sqlite3 connections (not PostgreSQL)
     if isinstance(dbapi_connection, sqlite3.Connection):
         cursor = dbapi_connection.cursor()
         try:

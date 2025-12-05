@@ -3,7 +3,8 @@
 import { useState, useEffect } from "react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
-import { Save } from "lucide-react";
+import { Save, Check, X } from "lucide-react";
+import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
 import { apiService } from "@/services/api";
 import { useAuthStore } from "@/store/authStore";
 import { DeduccionesTab } from "./tabs/DeduccionesTab";
@@ -28,6 +29,37 @@ export function Configuracion() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState("deducciones");
+  
+  // Notification state for toast
+  const [notification, setNotification] = useState<{
+    type: "success" | "error" | null;
+    title?: string;
+    message: string;
+  }>({ type: null, message: "" });
+
+  const showNotification = (
+    type: "success" | "error",
+    message?: string,
+    title?: string
+  ) => {
+    if (type === "success") {
+      setNotification({
+        type,
+        title: title ?? "Proceso Completado",
+        message: message ?? "",
+      });
+    } else {
+      setNotification({
+        type,
+        title: title ?? "Error",
+        message: message ?? "",
+      });
+    }
+    // Auto-hide after 5 seconds
+    setTimeout(() => {
+      setNotification({ type: null, message: "" });
+    }, 5000);
+  };
 
   // Estado de configuración
   const [config, setConfig] = useState({
@@ -152,17 +184,17 @@ export function Configuracion() {
 
   async function saveConfig() {
     if (!isAdmin) {
-      alert("Solo los administradores pueden guardar la configuración");
+      showNotification("error", "Solo los administradores pueden guardar la configuración");
       return;
     }
 
     setSaving(true);
     try {
       await apiService.updateConfiguracionSistema(config);
-      alert("Configuración guardada correctamente");
+      showNotification("success", "Configuración guardada correctamente");
     } catch (err: unknown) {
       const errorMessage = err instanceof Error ? err.message : "Error desconocido";
-      alert(`Error al guardar: ${errorMessage}`);
+      showNotification("error", `Error al guardar: ${errorMessage}`);
     } finally {
       setSaving(false);
     }
@@ -170,18 +202,18 @@ export function Configuracion() {
 
   async function ejecutarBackup(backupEnNube: boolean) {
     if (!isAdmin) {
-      alert("Solo los administradores pueden ejecutar backups");
+      showNotification("error", "Solo los administradores pueden ejecutar backups");
       return;
     }
 
     setSaving(true);
     try {
       await apiService.ejecutarBackup(backupEnNube);
-      alert("Backup ejecutado correctamente");
+      showNotification("success", "Backup ejecutado correctamente");
       await loadData(); // Recargar para actualizar último backup
     } catch (err: unknown) {
       const errorMessage = err instanceof Error ? err.message : "Error desconocido";
-      alert(`Error al ejecutar backup: ${errorMessage}`);
+      showNotification("error", `Error al ejecutar backup: ${errorMessage}`);
     } finally {
       setSaving(false);
     }
@@ -283,6 +315,30 @@ export function Configuracion() {
 
   return (
     <div className="space-y-6">
+      {notification.type && (
+        <div className="fixed top-4 right-4 z-50 w-full max-w-sm px-4">
+          <Alert
+            className={
+              notification.type === "success"
+                ? "border border-green-600 bg-green-50"
+                : undefined
+            }
+            variant={notification.type === "error" ? "destructive" : "default"}
+          >
+            {notification.type === "success" ? (
+              <Check className="size-4 text-green-700" />
+            ) : (
+              <X className="size-4 text-destructive" />
+            )}
+            <AlertTitle>
+              {notification.title ??
+                (notification.type === "success" ? "Proceso Completado" : "Error")}
+            </AlertTitle>
+            <AlertDescription>{notification.message}</AlertDescription>
+          </Alert>
+        </div>
+      )}
+      
       <div>
         <h1 className="text-3xl font-bold tracking-tight">Configuración del Sistema</h1>
         <p className="text-muted-foreground">

@@ -91,7 +91,8 @@ def get_configuracion_sistema(current_user):
         # Personalización de contratos
         'plantilla_contrato': _get_config('plantilla_contrato', ''),
         'imagenes_contrato': _get_config('imagenes_contrato', {}),
-        'contratos': _get_config('contratos', {})
+        'contratos': _get_config('contratos', {}),
+        'tamaño_logo': _get_config('tamaño_logo', {'ancho': 80, 'alto': 80})  # Tamaño del logo en píxeles (ancho y alto)
     }
     
     return jsonify(config), 200
@@ -163,6 +164,8 @@ def update_configuracion_sistema(current_user):
         _set_config('imagenes_contrato', data['imagenes_contrato'], 'json', 'Imágenes para contratos')
     if 'contratos' in data:
         _set_config('contratos', data['contratos'], 'json', 'Estructura completa de contratos (contado y crédito)')
+    if 'tamaño_logo' in data:
+        _set_config('tamaño_logo', data['tamaño_logo'], 'json', 'Tamaño del logo en contratos (ancho y alto en píxeles)')
     
     return jsonify({'mensaje': 'Configuración actualizada correctamente'}), 200
 

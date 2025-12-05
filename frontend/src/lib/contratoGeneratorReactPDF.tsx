@@ -104,7 +104,16 @@ function reemplazarVariables(texto: string, datosVenta: any, numeroContrato: str
   
   // Determinar El/La según sexo (más robusto)
   const sexoCliente = String(cliente.sexo || "M").toUpperCase().trim();
-  const esFemenino = sexoCliente === "F" || sexoCliente === "FEMENINO" || sexoCliente === "FEMALE" || sexoCliente === "FEM";
+  // Debug: verificar qué valor se está recibiendo
+  console.log("Sexo del cliente recibido:", cliente.sexo, "-> Normalizado:", sexoCliente);
+  const esFemenino = sexoCliente === "F" || 
+                     sexoCliente === "FEMENINO" || 
+                     sexoCliente === "FEMALE" || 
+                     sexoCliente === "FEM" ||
+                     sexoCliente === "FEMENINA" ||
+                     sexoCliente.includes("FEMENINO") ||
+                     sexoCliente.includes("FEMALE");
+  console.log("Es femenino?", esFemenino, "-> Comprador:", esFemenino ? "LA COMPRADORA" : "EL COMPRADOR");
   const articulo = esFemenino ? "La" : "El";
   const articuloMin = esFemenino ? "la" : "el";
   const comprador = esFemenino ? "LA COMPRADORA" : "EL COMPRADOR";
@@ -146,6 +155,11 @@ function reemplazarVariables(texto: string, datosVenta: any, numeroContrato: str
   }
   const limitesTexto = limites.length > 0 ? limites.join(", ") : "[Límites y linderos]";
   
+  // Debug: verificar si el texto contiene la variable
+  if (texto.includes("{COMPRADOR/COMPRADORA}")) {
+    console.log("Texto contiene {COMPRADOR/COMPRADORA}, comprador será:", comprador);
+  }
+  
   return texto
     .replace(/\{cliente_nombre\}/g, cliente.nombre || "")
     .replace(/\{cliente_apellido\}/g, cliente.apellido || "")
@@ -156,18 +170,20 @@ function reemplazarVariables(texto: string, datosVenta: any, numeroContrato: str
     .replace(/\{cliente_telefono\}/g, cliente.telefono_particular || cliente.telefono || "")
     .replace(/\{El\/La\}/g, articulo)
     .replace(/\{el\/la\}/g, articuloMin)
+    // IMPORTANTE: Reemplazar {COMPRADOR/COMPRADORA} ANTES de los reemplazos literales
+    // para evitar que los reemplazos literales sobrescriban el valor correcto
+    // Solo reemplazar variables con llaves, NO textos literales
+    .replace(/\{COMPRADOR\/COMPRADORA\}/g, () => {
+      console.log("Reemplazando {COMPRADOR/COMPRADORA} con:", comprador);
+      return comprador;
+    })
+    .replace(/\{comprador\/compradora\}/g, compradorMin)
     .replace(/\{EL_COMPRADOR\}/g, comprador)
     .replace(/\{LA_COMPRADORA\}/g, comprador)
     .replace(/\{el_comprador\}/g, compradorMin)
     .replace(/\{la_compradora\}/g, compradorMin)
     .replace(/\{EL\/LA COMPRADOR\(A\)\}/g, comprador)
     .replace(/\{el\/la comprador\(a\)\}/g, compradorMin)
-    // Reemplazar textos literales que aparecen en los contratos (solo EL COMPRADOR / LA COMPRADORA)
-    // No reemplazar AL COMPRADOR / A LA COMPRADORA - esos deben venir del formulario personalizado
-    .replace(/\bEL COMPRADOR\b/g, comprador)
-    .replace(/\bLA COMPRADORA\b/g, comprador)
-    .replace(/\bel comprador\b/g, compradorMin)
-    .replace(/\bla compradora\b/g, compradorMin)
     .replace(/\{lote_numero\}/g, String(lote.numero || ""))
     .replace(/\{manzana_numero\}/g, String(manzana.numero || ""))
     .replace(/\{fraccion_nombre\}/g, fraccion.nombre || String(fraccion.numero || ""))
@@ -194,11 +210,11 @@ function reemplazarVariables(texto: string, datosVenta: any, numeroContrato: str
     .replace(/\{superficie\}/g, superficieFormato)
     .replace(/\{limites_linderos\}/g, limitesTexto)
     .replace(/\{numero_contrato\}/g, String(numeroContrato))
-    // Variables para números en letras - formato: (Gs. X) Texto (sin duplicar el monto)
-    .replace(/\{precio_letras\}/g, `(${formatCurrency(precio)}) ${numeroALetrasGuaranies(precio)}`)
-    .replace(/\{enganche_letras\}/g, `(${formatCurrency(enganche)}) ${numeroALetrasGuaranies(enganche)}`)
-    .replace(/\{saldo_letras\}/g, `(${formatCurrency(saldo)}) ${numeroALetrasGuaranies(saldo)}`)
-    .replace(/\{cuota_letras\}/g, `(${formatCurrency(montoCuota)}) ${numeroALetrasGuaranies(montoCuota)}`);
+    // Variables para números en letras - formato: solo el texto en letras (sin el monto numérico)
+    .replace(/\{precio_letras\}/g, numeroALetrasGuaranies(precio))
+    .replace(/\{enganche_letras\}/g, numeroALetrasGuaranies(enganche))
+    .replace(/\{saldo_letras\}/g, numeroALetrasGuaranies(saldo))
+    .replace(/\{cuota_letras\}/g, numeroALetrasGuaranies(montoCuota));
 }
 
 // Función para procesar HTML y extraer texto con información de alineación y formato
@@ -214,23 +230,18 @@ interface ProcesadoLinea {
   esTitulo?: boolean;
 }
 
-function procesarHTML(html: string, datosVenta?: any): ProcesadoLinea[] {
+function procesarHTML(html: string, _datosVenta?: any): ProcesadoLinea[] {
   if (!html) return [];
   
-  // Determinar si es femenino para aplicar reemplazos
-  let esFemenino = false;
-  if (datosVenta?.cliente) {
-    const sexoCliente = String(datosVenta.cliente.sexo || "M").toUpperCase().trim();
-    esFemenino = sexoCliente === "F" || sexoCliente === "FEMENINO" || sexoCliente === "FEMALE" || sexoCliente === "FEM";
-  }
+  // Ya no se aplican reemplazos literales, solo variables con llaves
   
   // Si estamos en el navegador, usar DOM parsing
   if (typeof document !== 'undefined') {
-    return procesarHTMLConDOM(html, esFemenino, datosVenta);
+    return procesarHTMLConDOM(html);
   }
   
   // Si no estamos en el navegador (por ejemplo, en SSR o React-PDF), usar regex
-  return procesarHTMLConRegex(html, esFemenino);
+  return procesarHTMLConRegex(html);
 }
 
 function procesarHTMLConDOM(html: string): ProcesadoLinea[] {
@@ -273,29 +284,18 @@ function procesarHTMLConDOM(html: string): ProcesadoLinea[] {
     return 'justify';
   };
   
-  // Función para aplicar reemplazos de comprador/compradora al texto
-  const aplicarReemplazosComprador = (texto: string, esFemenino: boolean): string => {
-    const comprador = esFemenino ? "LA COMPRADORA" : "EL COMPRADOR";
-    const compradorMin = esFemenino ? "la compradora" : "el comprador";
-    
-    return texto
-      .replace(/\bEL COMPRADOR\b/g, comprador)
-      .replace(/\bLA COMPRADORA\b/g, comprador)
-      .replace(/\bel comprador\b/g, compradorMin)
-      .replace(/\bla compradora\b/g, compradorMin);
-  };
+  // Función eliminada: ya no se reemplazan textos literales, solo variables con llaves
   
   // Función para extraer texto de un elemento preservando formatos inline por segmentos
-  const extraerTextoConFormatos = (element: HTMLElement, alineacion: 'left' | 'right' | 'center' | 'justify', formatoPadre: { esNegrita: boolean; esItalica: boolean; esTitulo: boolean }, esFemenino: boolean): ProcesadoLinea => {
+  const extraerTextoConFormatos = (element: HTMLElement, alineacion: 'left' | 'right' | 'center' | 'justify', formatoPadre: { esNegrita: boolean; esItalica: boolean; esTitulo: boolean }): ProcesadoLinea => {
     const segmentos: SegmentoTexto[] = [];
     let esTitulo = formatoPadre.esTitulo;
     
     // Recorrer todos los nodos y extraer texto con formatos por segmentos
     const procesarNodo = (node: Node, formatoActual: { esNegrita: boolean; esItalica: boolean }) => {
       if (node.nodeType === Node.TEXT_NODE) {
-        let texto = node.textContent || '';
-        // Aplicar reemplazos de comprador/compradora al texto
-        texto = aplicarReemplazosComprador(texto, esFemenino);
+        const texto = node.textContent || '';
+        // Ya no se aplican reemplazos literales, solo variables con llaves
         if (texto.trim()) {
           segmentos.push({
             texto: texto,
@@ -383,8 +383,11 @@ function procesarHTMLConDOM(html: string): ProcesadoLinea[] {
   
   // Procesar párrafos y elementos de bloque
   const procesarElemento = (element: Element | Text, alineacionPadre: 'left' | 'right' | 'center' | 'justify' = 'justify', formatoPadre: { esNegrita: boolean; esItalica: boolean; esTitulo: boolean } = { esNegrita: false, esItalica: false, esTitulo: false }) => {
-    if (element.nodeType === Node.TEXT_NODE) {
-      const texto = element.textContent?.trim() || '';
+    // Verificar si es un nodo de texto usando nodeType (más seguro que instanceof)
+    const nodeType = (element as any).nodeType;
+    if (nodeType === Node.TEXT_NODE || nodeType === 3) {
+      const texto = (element as any).textContent?.trim() || '';
+      // Ya no se aplican reemplazos literales, solo variables con llaves
       if (texto) {
         lineas.push({
           segmentos: [{
@@ -399,7 +402,8 @@ function procesarHTMLConDOM(html: string): ProcesadoLinea[] {
       return;
     }
     
-    if (element.nodeType !== Node.ELEMENT_NODE) return;
+    // Verificar si es un elemento usando nodeType
+    if (nodeType !== Node.ELEMENT_NODE && nodeType !== 1) return;
     
     const htmlElement = element as HTMLElement;
     const tagName = htmlElement.tagName.toLowerCase();
@@ -440,6 +444,7 @@ function procesarHTMLConDOM(html: string): ProcesadoLinea[] {
   // Si no se encontraron líneas, procesar como texto plano
   if (lineas.length === 0) {
     const texto = tempDiv.textContent || '';
+    // Ya no se aplican reemplazos literales, solo variables con llaves
     if (texto.trim()) {
       // Dividir por saltos de línea
       texto.split('\n').forEach(line => {
@@ -529,6 +534,8 @@ function procesarHTMLConRegex(html: string): ProcesadoLinea[] {
             .replace(/\*ITALIC_START\*/g, '')
             .replace(/\*ITALIC_END\*/g, '');
           
+          // Ya no se aplican reemplazos literales, solo variables con llaves
+          
           lineas.push({
             segmentos: [{
               texto: textoFinal,
@@ -557,6 +564,8 @@ function procesarHTMLConRegex(html: string): ProcesadoLinea[] {
       .replace(/&quot;/g, '"')
       .trim();
     
+    // Ya no se aplican reemplazos literales, solo variables con llaves
+    
     if (textoLimpio) {
       textoLimpio.split('\n').forEach(line => {
         const trimmed = line.trim();
@@ -579,14 +588,22 @@ function procesarHTMLConRegex(html: string): ProcesadoLinea[] {
 }
 
 // Componente React-PDF para el contrato
-const ContratoDocument = ({ datosVenta, contratoConfig, numeroContrato }: any) => {
+const ContratoDocument = ({ datosVenta, contratoConfig, numeroContrato, tamañoLogo = { ancho: 80, alto: 80 } }: any) => {
+  // Crear estilo dinámico para el logo basado en el tamaño configurado
+  const ancho = typeof tamañoLogo === 'object' ? (tamañoLogo.ancho || 80) : tamañoLogo;
+  const alto = typeof tamañoLogo === 'object' ? (tamañoLogo.alto || 80) : tamañoLogo;
+  const logoStyle = {
+    width: ancho,
+    height: alto,
+    marginBottom: 20,
+  };
 
   return (
     <Document>
       <Page size="A4" style={styles.page}>
         {/* Logo */}
         <View>
-          <Image src={logoImage} style={styles.logo} />
+          <Image src={logoImage} style={logoStyle} />
         </View>
 
         {/* Parte General */}
@@ -595,15 +612,15 @@ const ContratoDocument = ({ datosVenta, contratoConfig, numeroContrato }: any) =
             {procesarHTML(reemplazarVariables(contratoConfig.parteGeneral, datosVenta, numeroContrato))
               .map((linea, index) => {
                 // Determinar estilo según alineación
-                let estiloParrafo = styles.paragraph;
+                let estiloParrafo: any = styles.paragraph;
                 if (linea.alineacion === 'justify') {
                   estiloParrafo = styles.paragraphJustify;
                 } else if (linea.alineacion === 'left') {
-                  estiloParrafo = styles.paragraphLeft;
+                  estiloParrafo = styles.paragraphLeft as any;
                 } else if (linea.alineacion === 'right') {
-                  estiloParrafo = styles.paragraphRight;
+                  estiloParrafo = styles.paragraphRight as any;
                 } else if (linea.alineacion === 'center') {
-                  estiloParrafo = styles.paragraphCenter;
+                  estiloParrafo = styles.paragraphCenter as any;
                 }
                 
                 return (
@@ -613,7 +630,7 @@ const ContratoDocument = ({ datosVenta, contratoConfig, numeroContrato }: any) =
                         key={segIdx}
                         style={[
                           segmento.esNegrita && styles.bold,
-                          segmento.esItalica && { fontStyle: 'italic' }
+                          segmento.esItalica && { fontStyle: 'italic' as const }
                         ].filter(Boolean)}
                       >
                         {segmento.texto}
@@ -628,7 +645,7 @@ const ContratoDocument = ({ datosVenta, contratoConfig, numeroContrato }: any) =
         {/* Cláusulas */}
         {contratoConfig.clausulas && contratoConfig.clausulas.map((clausula: any, index: number) => {
           const tituloProcesado = reemplazarVariables(clausula.titulo || "", datosVenta, numeroContrato);
-          const lineasContenido = procesarHTML(reemplazarVariables(clausula.contenido || "", datosVenta, numeroContrato));
+          const lineasContenido = procesarHTML(reemplazarVariables(clausula.contenido || "", datosVenta, numeroContrato), datosVenta);
           
           // Si hay contenido, combinar título y primera línea en una sola línea
           if (lineasContenido.length > 0) {
@@ -636,13 +653,13 @@ const ContratoDocument = ({ datosVenta, contratoConfig, numeroContrato }: any) =
             const restoLineas = lineasContenido.slice(1);
             
             // Determinar estilo según alineación de la primera línea
-            let estiloContenido = styles.clauseContentJustify;
+            let estiloContenido: any = styles.clauseContentJustify;
             if (primeraLinea.alineacion === 'left') {
-              estiloContenido = styles.clauseContentLeft;
+              estiloContenido = styles.clauseContentLeft as any;
             } else if (primeraLinea.alineacion === 'right') {
-              estiloContenido = styles.clauseContentRight;
+              estiloContenido = styles.clauseContentRight as any;
             } else if (primeraLinea.alineacion === 'center') {
-              estiloContenido = styles.clauseContentCenter;
+              estiloContenido = styles.clauseContentCenter as any;
             }
             
             return (
@@ -658,7 +675,7 @@ const ContratoDocument = ({ datosVenta, contratoConfig, numeroContrato }: any) =
                       key={segIdx}
                       style={[
                         segmento.esNegrita && styles.bold,
-                        segmento.esItalica && { fontStyle: 'italic' }
+                        segmento.esItalica && { fontStyle: 'italic' as const }
                       ].filter(Boolean)}
                     >
                       {segmento.texto}
@@ -668,7 +685,7 @@ const ContratoDocument = ({ datosVenta, contratoConfig, numeroContrato }: any) =
                 
                 {/* Resto de líneas */}
                 {restoLineas.map((linea, idx) => {
-                  let estiloLinea = styles.clauseContentJustify;
+                  let estiloLinea: any = styles.clauseContentJustify;
                   if (linea.alineacion === 'left') {
                     estiloLinea = styles.clauseContentLeft;
                   } else if (linea.alineacion === 'right') {
@@ -684,7 +701,7 @@ const ContratoDocument = ({ datosVenta, contratoConfig, numeroContrato }: any) =
                           key={segIdx}
                           style={[
                             segmento.esNegrita && styles.bold,
-                            segmento.esItalica && { fontStyle: 'italic' }
+                            segmento.esItalica && { fontStyle: 'italic' as const }
                           ].filter(Boolean)}
                         >
                           {segmento.texto}
@@ -719,16 +736,16 @@ const ContratoDocument = ({ datosVenta, contratoConfig, numeroContrato }: any) =
         {/* Parte Final */}
         {contratoConfig.parteFinal && (
           <View style={{ marginTop: 30 }}>
-            {procesarHTML(reemplazarVariables(contratoConfig.parteFinal, datosVenta, numeroContrato))
+            {procesarHTML(reemplazarVariables(contratoConfig.parteFinal, datosVenta, numeroContrato), datosVenta)
               .map((linea, index) => {
                 // Determinar estilo según alineación
-                let estiloParrafo = styles.paragraphJustify;
+                let estiloParrafo: any = styles.paragraphJustify;
                 if (linea.alineacion === 'left') {
-                  estiloParrafo = styles.paragraphLeft;
+                  estiloParrafo = styles.paragraphLeft as any;
                 } else if (linea.alineacion === 'right') {
-                  estiloParrafo = styles.paragraphRight;
+                  estiloParrafo = styles.paragraphRight as any;
                 } else if (linea.alineacion === 'center') {
-                  estiloParrafo = styles.paragraphCenter;
+                  estiloParrafo = styles.paragraphCenter as any;
                 }
                 
                 return (
@@ -738,7 +755,7 @@ const ContratoDocument = ({ datosVenta, contratoConfig, numeroContrato }: any) =
                         key={segIdx}
                         style={[
                           segmento.esNegrita && styles.bold,
-                          segmento.esItalica && { fontStyle: 'italic' }
+                          segmento.esItalica && { fontStyle: 'italic' as const }
                         ].filter(Boolean)}
                       >
                         {segmento.texto}
@@ -757,9 +774,18 @@ const ContratoDocument = ({ datosVenta, contratoConfig, numeroContrato }: any) =
           </View>
           <View style={styles.signatureBox}>
             <Text style={styles.signatureLine}>
-              {datosVenta.cliente?.sexo && String(datosVenta.cliente.sexo).toUpperCase().trim() === "F" 
-                ? "LA COMPRADORA" 
-                : "EL COMPRADOR"}
+              {(() => {
+                if (!datosVenta.cliente?.sexo) return "EL COMPRADOR";
+                const sexo = String(datosVenta.cliente.sexo).toUpperCase().trim();
+                const esFemenino = sexo === "F" || 
+                                  sexo === "FEMENINO" || 
+                                  sexo === "FEMALE" || 
+                                  sexo === "FEM" ||
+                                  sexo === "FEMENINA" ||
+                                  sexo.includes("FEMENINO") ||
+                                  sexo.includes("FEMALE");
+                return esFemenino ? "LA COMPRADORA" : "EL COMPRADOR";
+              })()}
             </Text>
           </View>
         </View>
@@ -775,11 +801,66 @@ export async function generarContratoPersonalizadoReactPDF(
 ) {
   // Obtener configuración de contratos
   let contratoConfig: any = null;
+  let tamañoLogo: { ancho: number; alto: number } = { ancho: 80, alto: 80 }; // Valor por defecto
   try {
     const config = await apiService.getConfiguracionSistema();
     const configData = (config as { data?: Record<string, unknown> })?.data || config || {};
-    const contratos = (configData.contratos as { contado?: any; credito?: any }) || {};
+    const contratos = ((configData as any).contratos as { contado?: any; credito?: any }) || {};
     contratoConfig = contratos[tipoContrato];
+    // Obtener tamaño del logo desde la configuración
+    const tamañoLogoConfig = (configData as any).tamaño_logo;
+    console.log('Tamaño logo config recibido:', tamañoLogoConfig, 'tipo:', typeof tamañoLogoConfig);
+    if (tamañoLogoConfig) {
+      // Si es un string, intentar parsearlo
+      if (typeof tamañoLogoConfig === 'string') {
+        try {
+          // Primero intentar parsear como JSON válido
+          let parsed;
+          try {
+            parsed = JSON.parse(tamañoLogoConfig);
+          } catch (e1) {
+            // Si falla, puede ser un string de diccionario Python, extraer valores con regex
+            const anchoMatch = tamañoLogoConfig.match(/'ancho':\s*(\d+)/);
+            const altoMatch = tamañoLogoConfig.match(/'alto':\s*(\d+)/);
+            
+            if (anchoMatch && altoMatch) {
+              parsed = {
+                ancho: parseInt(anchoMatch[1], 10),
+                alto: parseInt(altoMatch[1], 10)
+              };
+            } else {
+              // Intentar convertir formato Python a JSON
+              let jsonString = tamañoLogoConfig.trim();
+              if (jsonString.startsWith('{') && jsonString.endsWith('}')) {
+                jsonString = jsonString
+                  .replace(/'/g, '"')
+                  .replace(/True/g, 'true')
+                  .replace(/False/g, 'false')
+                  .replace(/None/g, 'null');
+                parsed = JSON.parse(jsonString);
+              } else {
+                throw new Error('Formato no reconocido');
+              }
+            }
+          }
+          
+          if (parsed && typeof parsed === 'object' && parsed.ancho !== undefined && parsed.alto !== undefined) {
+            tamañoLogo = { ancho: Number(parsed.ancho), alto: Number(parsed.alto) };
+          }
+        } catch (e) {
+          console.error('Error al parsear tamaño_logo:', e, 'valor:', tamañoLogoConfig);
+        }
+      } else if (typeof tamañoLogoConfig === 'object' && tamañoLogoConfig !== null) {
+        // Si ya es un objeto, usar directamente
+        if (tamañoLogoConfig.ancho && tamañoLogoConfig.alto) {
+          tamañoLogo = { ancho: Number(tamañoLogoConfig.ancho), alto: Number(tamañoLogoConfig.alto) };
+        }
+      } else if (typeof tamañoLogoConfig === 'number') {
+        // Compatibilidad con versiones anteriores que usaban un solo valor
+        tamañoLogo = { ancho: tamañoLogoConfig, alto: tamañoLogoConfig };
+      }
+    }
+    console.log('Tamaño logo final:', tamañoLogo);
   } catch (error) {
     console.error('Error al obtener configuración de contratos:', error);
   }
@@ -791,7 +872,7 @@ export async function generarContratoPersonalizadoReactPDF(
   }
 
   // Obtener número de contrato
-  let numeroContrato = datosVenta.numeroContrato || datosVenta.numero_contrato || datosVenta.numeroVenta || "N/A";
+  const numeroContrato = datosVenta.numeroContrato || datosVenta.numero_contrato || datosVenta.numeroVenta || "N/A";
 
   // Renderizar el documento usando React-PDF
   const React = await import('react');
@@ -800,7 +881,8 @@ export async function generarContratoPersonalizadoReactPDF(
   const ContratoDoc = React.createElement(ContratoDocument, {
     datosVenta,
     contratoConfig,
-    numeroContrato
+    numeroContrato,
+    tamañoLogo
   });
   
   const blob = await pdf(ContratoDoc).toBlob();

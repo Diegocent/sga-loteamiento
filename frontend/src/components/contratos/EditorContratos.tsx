@@ -66,6 +66,10 @@ export function EditorContratos() {
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [hasChanges, setHasChanges] = useState(false);
+  const [anchoLogo, setAnchoLogo] = useState<number>(80);
+  const [altoLogo, setAltoLogo] = useState<number>(80);
+  const [initialAnchoLogo, setInitialAnchoLogo] = useState<number>(80);
+  const [initialAltoLogo, setInitialAltoLogo] = useState<number>(80);
   const [initialContratos, setInitialContratos] = useState<{
     contado: Contrato;
     credito: Contrato;
@@ -76,7 +80,7 @@ export function EditorContratos() {
     loadContratos();
   }, []);
 
-  // Detectar cambios comparando contratos actuales con iniciales
+  // Detectar cambios comparando contratos actuales con iniciales y tamaño del logo
   useEffect(() => {
     if (initialContratos && !loading) {
       try {
@@ -92,11 +96,13 @@ export function EditorContratos() {
         
         const contratosStr = JSON.stringify(contratosNormalizados, null, 2);
         const inicialesStr = JSON.stringify(inicialesNormalizados, null, 2);
-        const hayCambios = contratosStr !== inicialesStr;
+        const hayCambiosContratos = contratosStr !== inicialesStr;
+        const hayCambiosLogo = anchoLogo !== initialAnchoLogo || altoLogo !== initialAltoLogo;
+        const hayCambios = hayCambiosContratos || hayCambiosLogo;
         
         // Debug: solo en desarrollo
         if (process.env.NODE_ENV === 'development' && hayCambios) {
-          console.log("Cambios detectados en contratos");
+          console.log("Cambios detectados en contratos o logo");
         }
         
         setHasChanges(hayCambios);
@@ -105,10 +111,10 @@ export function EditorContratos() {
         console.error("Error al comparar contratos:", error);
       }
     } else if (!initialContratos && !loading) {
-      // Si no hay estado inicial pero ya terminó de cargar, no hay cambios
-      setHasChanges(false);
+      // Si no hay estado inicial pero ya terminó de cargar, verificar solo el logo
+      setHasChanges(anchoLogo !== initialAnchoLogo || altoLogo !== initialAltoLogo);
     }
-  }, [contratos, initialContratos, loading]);
+  }, [contratos, initialContratos, loading, anchoLogo, altoLogo, initialAnchoLogo, initialAltoLogo]);
 
   // Efecto para aplicar estilos de alineación después de renderizar el preview
   useEffect(() => {
@@ -153,6 +159,51 @@ export function EditorContratos() {
       // Cargar contratos desde configuración
       const contratosConfig = (configData.contratos as { contado?: Contrato; credito?: Contrato }) || {};
       
+      // Cargar tamaño del logo (ancho y alto)
+      const tamañoLogoConfig = (configData as any).tamaño_logo || { ancho: 80, alto: 80 };
+      console.log('Editor: tamaño_logo recibido:', tamañoLogoConfig, 'tipo:', typeof tamañoLogoConfig);
+      
+      let ancho = 80;
+      let alto = 80;
+      
+      // Si es un string, parsearlo
+      if (typeof tamañoLogoConfig === 'string') {
+        try {
+          // Primero intentar parsear como JSON válido
+          let parsed;
+          try {
+            parsed = JSON.parse(tamañoLogoConfig);
+          } catch (e1) {
+            // Si falla, puede ser un string de diccionario Python, intentar convertirlo
+            const jsonString = tamañoLogoConfig
+              .replace(/'/g, '"')
+              .replace(/True/g, 'true')
+              .replace(/False/g, 'false')
+              .replace(/None/g, 'null');
+            parsed = JSON.parse(jsonString);
+          }
+          
+          if (parsed && typeof parsed === 'object') {
+            ancho = Number(parsed.ancho) || 80;
+            alto = Number(parsed.alto) || 80;
+          }
+        } catch (e) {
+          console.error('Error al parsear tamaño_logo en editor:', e, 'valor:', tamañoLogoConfig);
+        }
+      } else if (typeof tamañoLogoConfig === 'object' && tamañoLogoConfig !== null) {
+        ancho = Number(tamañoLogoConfig.ancho) || 80;
+        alto = Number(tamañoLogoConfig.alto) || 80;
+      } else if (typeof tamañoLogoConfig === 'number') {
+        // Compatibilidad con versiones anteriores
+        ancho = tamañoLogoConfig;
+        alto = tamañoLogoConfig;
+      }
+      
+      setAnchoLogo(ancho);
+      setAltoLogo(alto);
+      setInitialAnchoLogo(ancho);
+      setInitialAltoLogo(alto);
+      
       // Importar contratos por defecto
       const { CONTRATO_DEFAULT_CREDITO, CONTRATO_DEFAULT_CONTADO } = await import("@/lib/contratoDefault");
       
@@ -191,9 +242,12 @@ export function EditorContratos() {
     try {
       await apiService.updateConfiguracionSistema({
         contratos: contratos,
+        tamaño_logo: { ancho: anchoLogo, alto: altoLogo },
       });
       // Actualizar estado inicial después de guardar
       setInitialContratos(JSON.parse(JSON.stringify(contratos))); // Deep copy
+      setInitialAnchoLogo(anchoLogo);
+      setInitialAltoLogo(altoLogo);
       setHasChanges(false);
       alert("Contratos guardados correctamente");
     } catch (error: any) {
@@ -534,7 +588,7 @@ export function EditorContratos() {
             Seleccione el tipo de contrato que desea editar
           </CardDescription>
         </CardHeader>
-        <CardContent>
+        <CardContent className="space-y-4">
           <Select
             value={tipoContrato}
             onValueChange={(val: "contado" | "credito") => setTipoContrato(val)}
@@ -547,6 +601,57 @@ export function EditorContratos() {
               <SelectItem value="contado">Contrato al Contado</SelectItem>
             </SelectContent>
           </Select>
+          
+          <div className="space-y-3">
+            <div className="flex items-center gap-4">
+              <Label htmlFor="ancho-logo" className="w-48">
+                Ancho del Logo (píxeles):
+              </Label>
+              <Select
+                value={anchoLogo.toString()}
+                onValueChange={(val) => {
+                  const valor = parseInt(val) || 80;
+                  setAnchoLogo(valor);
+                  setHasChanges(true);
+                }}
+              >
+                <SelectTrigger className="w-32">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {[60, 80, 100, 120, 140, 160].map((size) => (
+                    <SelectItem key={size} value={size.toString()}>
+                      {size} px
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="flex items-center gap-4">
+              <Label htmlFor="alto-logo" className="w-48">
+                Alto del Logo (píxeles):
+              </Label>
+              <Select
+                value={altoLogo.toString()}
+                onValueChange={(val) => {
+                  const valor = parseInt(val) || 80;
+                  setAltoLogo(valor);
+                  setHasChanges(true);
+                }}
+              >
+                <SelectTrigger className="w-32">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {[60, 80, 100, 120, 140, 160].map((size) => (
+                    <SelectItem key={size} value={size.toString()}>
+                      {size} px
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
         </CardContent>
       </Card>
 
@@ -598,9 +703,87 @@ export function EditorContratos() {
                 }}
                 className="bg-white"
               />
-              <p className="text-sm text-muted-foreground mt-4">
-                Variables disponibles: {"{cliente_nombre}"}, {"{cliente_apellido}"}, {"{cliente_ci}"}, {"{cliente_sexo}"}, {"{lote_numero}"}, {"{manzana_numero}"}, {"{fraccion_nombre}"}, {"{precio}"}, {"{fecha_venta}"}
-              </p>
+              <div className="text-sm text-muted-foreground mt-4 space-y-2">
+                <p className="font-semibold">Variables disponibles:</p>
+                <div className="grid grid-cols-2 gap-2 text-xs">
+                  <div>
+                    <p className="font-medium mb-1">Datos del Cliente:</p>
+                    <ul className="list-disc list-inside space-y-0.5 ml-2">
+                      <li>{"{cliente_nombre}"}</li>
+                      <li>{"{cliente_apellido}"}</li>
+                      <li>{"{cliente_ci}"}</li>
+                      <li>{"{cliente_sexo}"}</li>
+                      <li>{"{cliente_estado_civil}"}</li>
+                      <li>{"{cliente_direccion}"}</li>
+                      <li>{"{cliente_telefono}"}</li>
+                    </ul>
+                  </div>
+                  <div>
+                    <p className="font-medium mb-1">Datos del Lote:</p>
+                    <ul className="list-disc list-inside space-y-0.5 ml-2">
+                      <li>{"{lote_numero}"}</li>
+                      <li>{"{manzana_numero}"}</li>
+                      <li>{"{fraccion_nombre}"}</li>
+                      <li>{"{cuenta_catastral}"}</li>
+                      <li>{"{superficie}"}</li>
+                      <li>{"{limites_linderos}"}</li>
+                    </ul>
+                  </div>
+                  <div>
+                    <p className="font-medium mb-1">Datos Financieros:</p>
+                    <ul className="list-disc list-inside space-y-0.5 ml-2">
+                      <li>{"{precio}"}</li>
+                      <li>{"{precio_letras}"}</li>
+                      <li>{"{monto_enganche}"}</li>
+                      <li>{"{enganche_letras}"}</li>
+                      <li>{"{saldo}"}</li>
+                      <li>{"{saldo_letras}"}</li>
+                      <li>{"{monto_cuota}"}</li>
+                      <li>{"{cuota_letras}"}</li>
+                      <li>{"{cantidad_cuotas}"}</li>
+                      <li>{"{porcentaje_enganche}"}</li>
+                    </ul>
+                  </div>
+                  <div>
+                    <p className="font-medium mb-1">Fechas y Otros:</p>
+                    <ul className="list-disc list-inside space-y-0.5 ml-2">
+                      <li>{"{fecha_venta}"}</li>
+                      <li>{"{dia}"}</li>
+                      <li>{"{mes}"}</li>
+                      <li>{"{anio}"}</li>
+                      <li>{"{numero_contrato}"}</li>
+                    </ul>
+                  </div>
+                  <div>
+                    <p className="font-medium mb-1">Datos de Fracción:</p>
+                    <ul className="list-disc list-inside space-y-0.5 ml-2">
+                      <li>{"{finca_madre}"}</li>
+                      <li>{"{distrito}"}</li>
+                      <li>{"{resolucion_municipal}"}</li>
+                      <li>{"{fecha_resolucion}"}</li>
+                    </ul>
+                  </div>
+                  <div>
+                    <p className="font-medium mb-1">Datos del Vendedor:</p>
+                    <ul className="list-disc list-inside space-y-0.5 ml-2">
+                      <li>{"{vendedor_nombre}"}</li>
+                      <li>{"{vendedor_ci}"}</li>
+                      <li>{"{vendedor_profesion}"}</li>
+                      <li>{"{vendedor_estado_civil}"}</li>
+                      <li>{"{vendedor_direccion}"}</li>
+                    </ul>
+                  </div>
+                  <div>
+                    <p className="font-medium mb-1">Variables Especiales:</p>
+                    <ul className="list-disc list-inside space-y-0.5 ml-2">
+                      <li>{"{El/La}"} - El o La según sexo</li>
+                      <li>{"{el/la}"} - el o la (minúsculas)</li>
+                      <li>{"{COMPRADOR/COMPRADORA}"} - EL COMPRADOR o LA COMPRADORA</li>
+                      <li>{"{comprador/compradora}"} - el comprador o la compradora</li>
+                    </ul>
+                  </div>
+                </div>
+              </div>
             </CardContent>
           </Card>
         </TabsContent>

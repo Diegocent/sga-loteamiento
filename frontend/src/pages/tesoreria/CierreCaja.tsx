@@ -26,6 +26,8 @@ import {
   CheckCircle2,
   Plus,
   AlertCircle,
+  Check,
+  X,
 } from "lucide-react";
 import { format } from "date-fns";
 import { es } from "date-fns/locale";
@@ -43,7 +45,37 @@ export function CierreCaja() {
   const [mostrarExito, setMostrarExito] = useState(false);
   const [showForm, setShowForm] = useState(false);
   const [cierresData, setCierresData] = useState<any[]>([]);
-  const [alertMessage, setAlertMessage] = useState<{ type: 'error' | 'success', message: string } | null>(null);
+  
+  // Notification state for toast
+  const [notification, setNotification] = useState<{
+    type: "success" | "error" | null;
+    title?: string;
+    message: string;
+  }>({ type: null, message: "" });
+
+  const showNotification = (
+    type: "success" | "error",
+    message?: string,
+    title?: string
+  ) => {
+    if (type === "success") {
+      setNotification({
+        type,
+        title: title ?? "Proceso Completado",
+        message: message ?? "",
+      });
+    } else {
+      setNotification({
+        type,
+        title: title ?? "Error",
+        message: message ?? "",
+      });
+    }
+    // Auto-hide after 5 seconds
+    setTimeout(() => {
+      setNotification({ type: null, message: "" });
+    }, 5000);
+  };
 
   // Verificar permisos
   const puedeListar = tienePermiso("cierre-caja", "listar")
@@ -181,8 +213,7 @@ export function CierreCaja() {
 
   const ejecutarCierre = async () => {
     if (!esAdministrador && !puedeAgregar) {
-      setAlertMessage({ type: 'error', message: "No tiene permiso para realizar el cierre de caja" });
-      setTimeout(() => setAlertMessage(null), 5000);
+      showNotification("error", "No tiene permiso para realizar el cierre de caja");
       return;
     }
 
@@ -238,8 +269,7 @@ export function CierreCaja() {
     } catch (error: any) {
       console.error("Error al ejecutar el cierre de caja:", error);
       const errorMessage = error?.message || error?.response?.data?.error || "Error al ejecutar el cierre de caja";
-      setAlertMessage({ type: 'error', message: errorMessage });
-      setTimeout(() => setAlertMessage(null), 5000);
+      showNotification("error", errorMessage);
     } finally {
       setLoading(false);
     }
@@ -247,8 +277,7 @@ export function CierreCaja() {
 
   const imprimirPlanilla = async (cierre: CierreCajaType) => {
     if (!esAdministrador && !puedeAgregar) {
-      setAlertMessage({ type: 'error', message: "No tiene permiso para imprimir la planilla de caja" });
-      setTimeout(() => setAlertMessage(null), 5000);
+      showNotification("error", "No tiene permiso para imprimir la planilla de caja");
       return;
     }
 
@@ -287,23 +316,34 @@ export function CierreCaja() {
       marcarComoImpreso(cierre.id);
     } catch (error: any) {
       console.error("Error al obtener la planilla:", error);
-      setAlertMessage({ type: 'error', message: `Error al obtener la planilla: ${error?.message || "Error desconocido"}` });
-      setTimeout(() => setAlertMessage(null), 5000);
+      showNotification("error", `Error al obtener la planilla: ${error?.message || "Error desconocido"}`);
     }
   };
 
   return (
     <div className="space-y-6">
-      {alertMessage && (
-        <Alert variant={alertMessage.type === 'error' ? 'destructive' : 'default'}>
-          {alertMessage.type === 'error' ? (
-            <AlertCircle className="h-4 w-4" />
-          ) : (
-            <CheckCircle2 className="h-4 w-4" />
-          )}
-          <AlertTitle>{alertMessage.type === 'error' ? 'Error' : 'Éxito'}</AlertTitle>
-          <AlertDescription>{alertMessage.message}</AlertDescription>
-        </Alert>
+      {notification.type && (
+        <div className="fixed top-4 right-4 z-50 w-full max-w-sm px-4">
+          <Alert
+            className={
+              notification.type === "success"
+                ? "border border-green-600 bg-green-50"
+                : undefined
+            }
+            variant={notification.type === "error" ? "destructive" : "default"}
+          >
+            {notification.type === "success" ? (
+              <Check className="size-4 text-green-700" />
+            ) : (
+              <X className="size-4 text-destructive" />
+            )}
+            <AlertTitle>
+              {notification.title ??
+                (notification.type === "success" ? "Proceso Completado" : "Error")}
+            </AlertTitle>
+            <AlertDescription>{notification.message}</AlertDescription>
+          </Alert>
+        </div>
       )}
       <div className="flex items-center justify-between">
         <div>
