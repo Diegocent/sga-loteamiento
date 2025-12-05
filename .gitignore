@@ -46,26 +46,43 @@ dist-ssr
 *.sln
 *.sw?
 
-# Python
+# Python - Ignorar todo lo relacionado con Python
+# Archivos de caché de Python (en todas las ubicaciones)
+**/__pycache__/
 __pycache__/
 *.py[cod]
+*.pyc
+*.pyo
+*.pyd
 *$py.class
 *.so
 .Python
+# Entornos virtuales
 env/
 venv/
 ENV/
 .venv
+**/.venv/
+**/venv/
+**/env/
+# Archivos de base de datos
 *.sqlite
+*.sqlite3
 *.db
+*.db-journal
+*.sqlite-wal
+*.sqlite-shm
 
-# Backend
+# Backend - Archivos específicos del backend
 backend/.venv/
 backend/__pycache__/
+backend/**/__pycache__/
 backend/*.pyc
+backend/**/*.pyc
 backend/db.sqlite
 backend/db.sqlite-wal
 backend/db.sqlite-shm
+backend/db.sqlite3
 
 # Frontend
 frontend/node_modules/
