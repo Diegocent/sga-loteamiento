@@ -36,10 +36,12 @@ export function Login() {
       if (success) {
         navigate("/");
       } else {
-        setError("Usuario o contraseña incorrectos");
+        setError("Usuario o contraseña incorrectos. Verifique sus credenciales.");
       }
-    } catch (err) {
-      setError("Error al iniciar sesión. Intente nuevamente.");
+    } catch (err: any) {
+      console.error("Error en login:", err);
+      const errorMessage = err?.message || err?.body?.error || "Error al iniciar sesión. Verifique que el servidor esté corriendo.";
+      setError(errorMessage);
     } finally {
       setLoading(false);
     }

@@ -576,7 +576,7 @@ export function EditorContratos() {
             title={!isAdmin ? "Solo administradores pueden guardar" : !hasChanges ? "No hay cambios para guardar" : "Guardar cambios"}
           >
             <Save className="mr-2 h-4 w-4" />
-            Guardar {hasChanges && "(" + isAdmin + " " + hasChanges + " " + saving + ")"}
+            Guardar
           </Button>
         </div>
       </div>

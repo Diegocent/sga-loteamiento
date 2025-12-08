@@ -13,25 +13,53 @@ def login():
     Body: { "usuario": "admin", "password": "admin123" }
     Retorna: { "token": "jwt_token", "usuario": {...} }
     """
-    data = request.get_json()
-    
-    if not data or not data.get('usuario') or not data.get('password'):
-        return jsonify({'error': 'Usuario y contraseña requeridos'}), 400
-    
-    usuario = Usuario.query.filter_by(usuario=data['usuario']).first()
-    
-    if not usuario or not usuario.verify_password(data['password']):
-        return jsonify({'error': 'Credenciales inválidas'}), 401
-    
-    if not usuario.activo:
-        return jsonify({'error': 'Usuario inactivo'}), 401
-    
-    access_token = create_access_token(identity=usuario.id)
-    
-    return jsonify({
-        'token': access_token,
-        'usuario': usuario.to_dict()
-    }), 200
+    try:
+        data = request.get_json()
+        print(f"[LOGIN] Intento de login recibido. Data: {data}")
+        
+        if not data:
+            print("[LOGIN] Error: No se recibió data")
+            return jsonify({'error': 'Usuario y contraseña requeridos'}), 400
+        
+        usuario_input = data.get('usuario')
+        password_input = data.get('password')
+        
+        if not usuario_input or not password_input:
+            print(f"[LOGIN] Error: Faltan credenciales. Usuario: {usuario_input}, Password: {'*' * len(password_input) if password_input else 'None'}")
+            return jsonify({'error': 'Usuario y contraseña requeridos'}), 400
+        
+        print(f"[LOGIN] Buscando usuario: {usuario_input}")
+        usuario = Usuario.query.filter_by(usuario=usuario_input).first()
+        
+        if not usuario:
+            print(f"[LOGIN] Error: Usuario '{usuario_input}' no encontrado")
+            return jsonify({'error': 'Credenciales inválidas'}), 401
+        
+        print(f"[LOGIN] Usuario encontrado: {usuario.usuario} (ID: {usuario.id}, Activo: {usuario.activo})")
+        
+        password_ok = usuario.verify_password(password_input)
+        print(f"[LOGIN] Verificación de contraseña: {password_ok}")
+        
+        if not password_ok:
+            print(f"[LOGIN] Error: Contraseña incorrecta para usuario '{usuario_input}'")
+            return jsonify({'error': 'Credenciales inválidas'}), 401
+        
+        if not usuario.activo:
+            print(f"[LOGIN] Error: Usuario '{usuario_input}' está inactivo")
+            return jsonify({'error': 'Usuario inactivo'}), 401
+        
+        access_token = create_access_token(identity=usuario.id)
+        print(f"[LOGIN] Login exitoso para usuario '{usuario_input}' (ID: {usuario.id})")
+        
+        return jsonify({
+            'token': access_token,
+            'usuario': usuario.to_dict()
+        }), 200
+    except Exception as e:
+        print(f"[LOGIN] Error inesperado: {str(e)}")
+        import traceback
+        traceback.print_exc()
+        return jsonify({'error': 'Error interno del servidor'}), 500
 
 @auth_bp.route('/me', methods=['GET'])
 def get_current_user():

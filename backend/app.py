@@ -106,7 +106,8 @@ def create_app():
         db.create_all()
         
         # Crear usuarios por defecto si no existen
-        if Usuario.query.count() == 0:
+        admin_existente = Usuario.query.filter_by(usuario='admin').first()
+        if not admin_existente:
             admin = Usuario(
                 usuario='admin',
                 nombre='Administrador',
@@ -115,21 +116,32 @@ def create_app():
                 activo=True
             )
             admin.set_password('admin123')
-            
-            usuario = Usuario(
-                usuario='usuario',
-                nombre='Usuario Operador',
-                iniciales='USU',
-                nivel_acceso=3,
-                activo=True
-            )
-            usuario.set_password('usuario123')
-            
             db.session.add(admin)
-            db.session.add(usuario)
+            
+            usuario_existente = Usuario.query.filter_by(usuario='usuario').first()
+            if not usuario_existente:
+                usuario = Usuario(
+                    usuario='usuario',
+                    nombre='Usuario Operador',
+                    iniciales='USU',
+                    nivel_acceso=3,
+                    activo=True
+                )
+                usuario.set_password('usuario123')
+                db.session.add(usuario)
+            
             db.session.commit()
             
-            print("✓ Usuarios por defecto creados")
+            # Verificar que se crearon correctamente
+            admin_verificado = Usuario.query.filter_by(usuario='admin').first()
+            if admin_verificado and admin_verificado.verify_password('admin123'):
+                print("[OK] Usuarios por defecto creados correctamente")
+            else:
+                print("[WARNING] Usuarios creados pero la verificacion de contrasena fallo")
+                if admin_verificado:
+                    admin_verificado.set_password('admin123')
+                    db.session.commit()
+                    print("[OK] Contrasena del admin corregida")
     
     return app
 

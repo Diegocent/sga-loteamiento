@@ -31,12 +31,42 @@ class Config:
         if os.getenv('TAURI_APP_RESOURCE_DIR'):
             # Modo Tauri: usar la carpeta de recursos
             resource_dir = os.getenv('TAURI_APP_RESOURCE_DIR')
+            # Limpiar la ruta del prefijo \\?\ de Windows si existe
+            if resource_dir.startswith('\\\\?\\'):
+                resource_dir = resource_dir[4:]
+            # Asegurar que el directorio existe
+            os.makedirs(resource_dir, exist_ok=True)
             default_sqlite_path = os.path.join(resource_dir, 'db.sqlite')
         else:
             # Modo desarrollo normal
             default_sqlite_path = os.path.join(basedir, 'db.sqlite')
         
-        SQLALCHEMY_DATABASE_URI = os.getenv('DATABASE_URL', f'sqlite:///{default_sqlite_path}')
+        # Obtener la URI de la base de datos
+        db_uri = os.getenv('DATABASE_URL', f'sqlite:///{default_sqlite_path}')
+        
+        # Limpiar la ruta de la base de datos del prefijo \\?\ si existe (problema en Windows)
+        if db_uri.startswith('sqlite:///'):
+            # Extraer la ruta del archivo
+            db_path = db_uri.replace('sqlite:///', '')
+            
+            # Remover el prefijo \\?\ si existe
+            if db_path.startswith('\\\\?\\'):
+                db_path = db_path[4:]
+            
+            # Asegurar que el directorio existe
+            db_dir = os.path.dirname(db_path)
+            if db_dir:
+                try:
+                    os.makedirs(db_dir, exist_ok=True)
+                except Exception as e:
+                    print(f"Warning: No se pudo crear el directorio de la base de datos: {e}")
+            
+            # Reconstruir la URI con la ruta limpia
+            # Usar barras normales en lugar de barras invertidas para SQLite
+            db_path_normalized = db_path.replace('\\', '/')
+            SQLALCHEMY_DATABASE_URI = f'sqlite:///{db_path_normalized}'
+        else:
+            SQLALCHEMY_DATABASE_URI = db_uri
 
     # Engine options: set a reasonable timeout (seconds) and allow check_same_thread
     # to be controlled by SQLAlchemy/SQLite driver. Individual PRAGMAs are applied
