@@ -192,7 +192,7 @@ export async function generarContratoPersonalizado(
     const contratos = (configData.contratos as { contado?: any; credito?: any }) || {};
     contratoConfig = contratos[tipoContrato];
   } catch (error) {
-    console.error('Error al obtener configuración de contratos:', error);
+    // Error al obtener configuración de contratos, usar valores por defecto
   }
 
   // Si no hay contrato personalizado, usar contrato por defecto
@@ -362,15 +362,6 @@ export async function generarContratoPersonalizado(
   // Verificar que el contenedor tenga contenido
   const hasContent = container.innerHTML.trim().length > 0;
   const hasText = container.textContent && container.textContent.trim().length > 0;
-  
-  if (process.env.NODE_ENV === 'development') {
-    console.log('Contenedor HTML generado:');
-    console.log('- Tiene HTML:', hasContent);
-    console.log('- Tiene texto:', hasText);
-    console.log('- Longitud HTML:', container.innerHTML.length);
-    console.log('- Longitud texto:', container.textContent?.length || 0);
-    console.log('- Primeros 500 caracteres:', container.innerHTML.substring(0, 500));
-  }
 
   if (!hasContent || !hasText) {
     if (container.parentNode) {
@@ -393,10 +384,6 @@ export async function generarContratoPersonalizado(
       windowWidth: container.scrollWidth,
       windowHeight: container.scrollHeight
     });
-
-    if (process.env.NODE_ENV === 'development') {
-      console.log('Canvas generado:', canvas.width, 'x', canvas.height);
-    }
 
     // Crear PDF con jsPDF
     const pdf = new jsPDF({
@@ -480,8 +467,7 @@ export async function generarContratoPersonalizado(
     // Retornar el número de contrato usado
     return numeroContrato;
   } catch (error) {
-    console.error('Error al generar PDF:', error);
-    // Limpiar en caso de error
+    // Error al generar PDF
     if (container.parentNode) {
       document.body.removeChild(container);
     }

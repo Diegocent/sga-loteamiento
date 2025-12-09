@@ -286,7 +286,10 @@ def create_venta(current_user):
         cliente_id=cliente_id,
         vendedor_id=vendedor_id,
         precio=precio,
-        descuento_porcentaje=data.get('descuento_porcentaje', 0),
+        descuento_porcentaje=data.get('descuento_porcentaje', 0),  # Mantener para compatibilidad
+        descuento_monto=data.get('descuento_monto', data.get('descuento', 0)),  # Nuevo campo para monto
+        anticipo=data.get('anticipo', 0),  # Anticipo pagado
+        refuerzo=data.get('refuerzo', 0),  # Refuerzo pagado
         iva_porcentaje=data.get('iva_porcentaje', 10),
         forma_pago=data.get('forma_pago', 'Credito'),
         plan_comision_id=plan_comision_id,
@@ -310,18 +313,34 @@ def create_venta(current_user):
     except Exception:
         venta.cantidad_cuotas = cantidad_cuotas
 
-    descuento = (venta.precio or 0) * ((venta.descuento_porcentaje or 0) / 100)
-    base = (venta.precio or 0) - descuento
+    # Descuento ahora es monto directo (no porcentaje)
+    descuento = venta.descuento_monto or (venta.descuento_porcentaje or 0)  # Usar monto si existe, sino porcentaje (compatibilidad)
+    
+    # Punto 15: Incluir IVA como parte del precio del lote (no sumar después)
+    # El precio ya incluye IVA, así que la base es el precio sin IVA
+    precio_sin_iva = (venta.precio or 0) / (1 + (venta.iva_porcentaje or 10) / 100)
+    base = precio_sin_iva - descuento
+    
+    # Calcular IVA sobre la base (70% exenta, 30% con IVA 5%) - Punto 13
+    base_exenta = base * 0.70  # 70% exenta
+    base_gravada = base * 0.30  # 30% con IVA 5%
+    iva_base = base_gravada * 0.05  # IVA 5% sobre el 30%
+    
+    # Anticipo y refuerzo con cálculo de IVA - Punto 22
+    anticipo = venta.anticipo or 0
+    refuerzo = venta.refuerzo or 0
+    iva_anticipo = anticipo * 0.05 if anticipo > 0 else 0  # IVA 5% sobre anticipo
+    iva_refuerzo = refuerzo * 0.05 if refuerzo > 0 else 0  # IVA 5% sobre refuerzo
 
     # Intereses totales sobre la base (si no viene detalle desde frontend)
     porcentaje_interes = float(venta.porcentaje_interes or 0)
     total_interes = base * (porcentaje_interes / 100)
 
-    # IVA sobre intereses (opcional)
+    # IVA sobre intereses (opcional) - siempre 10%
     total_iva_sobre_interes = 0
     try:
         if venta.iva_interes:
-            total_iva_sobre_interes = total_interes * ((venta.iva_porcentaje or 0) / 100)
+            total_iva_sobre_interes = total_interes * 0.10  # Siempre 10% sobre intereses
     except Exception:
         total_iva_sobre_interes = 0
 
@@ -332,7 +351,8 @@ def create_venta(current_user):
         total_iva_sobre_interes = sum(c['iva'] for c in cuotas_desde_front)
         venta.precio_neto = sum(c['total'] for c in cuotas_desde_front)
     else:
-        venta.precio_neto = base + total_interes + (total_iva_sobre_interes or 0)
+        # Precio neto = base + IVA base + anticipo + refuerzo + IVA anticipo/refuerzo + intereses + IVA intereses
+        venta.precio_neto = base + iva_base + anticipo + refuerzo + iva_anticipo + iva_refuerzo + total_interes + (total_iva_sobre_interes or 0)
 
     # Calcular importe comisión (sobre el precio neto)
     if venta.comision_porcentaje:
@@ -647,7 +667,7 @@ def update_venta(current_user, id):
     
     # Actualizar campos permitidos
     campos_permitidos = [
-        'cliente_id', 'vendedor_id', 'precio', 'descuento_porcentaje',
+        'cliente_id', 'vendedor_id', 'precio', 'descuento_porcentaje', 'descuento_monto', 'anticipo', 'refuerzo',
         'iva_porcentaje', 'precio_neto', 'forma_pago', 'plan_comision_id',
         'comision_porcentaje', 'importe_comision', 'cuotas_comision',
         'tipo_libreta', 'cobrar_interes', 'porcentaje_interes', 'iva_interes',

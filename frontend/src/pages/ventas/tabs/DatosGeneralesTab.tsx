@@ -53,9 +53,9 @@ export function DatosGeneralesTab({
   const calcularPrecioNeto = () => {
     let base = Number(precio) || 0
 
-    // Aplicar descuento si corresponde
+    // Aplicar descuento si corresponde (ahora es monto directo, no porcentaje)
     if (aplicarDescuento && descuento) {
-      base = base - (base * Number(descuento)) / 100
+      base = base - Number(descuento)
     }
 
     // Calcular intereses sobre la base
@@ -369,7 +369,7 @@ export function DatosGeneralesTab({
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="descuento">Descuento (%)</Label>
+              <Label htmlFor="descuento">Descuento (Monto)</Label>
               <div className="flex items-center gap-2">
                 <Checkbox
                   id="aplicarDescuento"
@@ -383,7 +383,7 @@ export function DatosGeneralesTab({
                 {readOnly ? (
                   <Input
                     id="descuento"
-                    value={formatNumber(watch("descuento") || 0)}
+                    value={formatCurrency(watch("descuento") || 0)}
                     disabled={!aplicarDescuento || readOnly}
                   />
                 ) : (

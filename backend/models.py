@@ -345,7 +345,10 @@ class Venta(db.Model):
     cliente_id = db.Column(db.Integer, db.ForeignKey('clientes.id'), nullable=False)
     vendedor_id = db.Column(db.Integer, db.ForeignKey('vendedores.id'))
     precio = db.Column(db.Float, nullable=False)
-    descuento_porcentaje = db.Column(db.Float, default=0)
+    descuento_porcentaje = db.Column(db.Float, default=0)  # Mantener para compatibilidad, pero ahora almacena monto
+    descuento_monto = db.Column(db.Float, default=0)  # Nuevo campo para monto de descuento
+    anticipo = db.Column(db.Float, default=0)  # Anticipo pagado al momento de la venta
+    refuerzo = db.Column(db.Float, default=0)  # Refuerzo pagado al momento de la venta
     iva_porcentaje = db.Column(db.Integer, default=10)
     precio_neto = db.Column(db.Float)
     forma_pago = db.Column(db.String(20), default='Credito')

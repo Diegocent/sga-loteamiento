@@ -108,7 +108,7 @@ const navigation = [
   { name: "Gestión Comercial", href: "/ventas", icon: ShoppingCart, keywords: ["ventas", "comercial", "venta", "lote", "lotes"] },
   { name: "Tesorería", href: "/cobranzas", icon: Wallet, keywords: ["cobranzas", "tesorería", "pago", "pagos", "cuota", "cuotas"] },
   { name: "Cierre de Caja", href: "/cierre-caja", icon: DollarSign, keywords: ["cierre", "caja", "planilla"] },
-  { name: "Catálogos", href: "/catalogos", icon: Database, keywords: ["catálogos", "catalogos", "cliente", "clientes", "vendedor", "vendedores", "fracción", "fracciones", "manzana", "manzanas"] },
+  { name: "Base de Datos", href: "/catalogos", icon: Database, keywords: ["base de datos", "base datos", "catalogos", "catálogos", "cliente", "clientes", "vendedor", "vendedores", "fracción", "fracciones", "manzana", "manzanas"] },
   { name: "Reportes", href: "/reportes", icon: FileText, keywords: ["reportes", "reporte", "estado", "cuenta", "comisión"] },
   { name: "Configuración", href: "/configuracion", icon: Settings, keywords: ["configuración", "configuracion", "config", "ajustes"] },
 ];

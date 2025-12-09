@@ -1,5 +1,6 @@
 "use client";
 
+import { useState, useEffect } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -66,6 +67,55 @@ export function FraccionesTab({ catalogos, permisos }: FraccionesTabProps) {
     showNotification,
   } = catalogos;
 
+  // Calcular superficie total automáticamente
+  const [superficieTotal, setSuperficieTotal] = useState<number>(0);
+
+  useEffect(() => {
+    const calcularSuperficieTotal = () => {
+      const superficieLotes = Number((document.getElementById("superficieLotes") as HTMLInputElement)?.value || 0);
+      const superficieCalles = Number((document.getElementById("superficieCalles") as HTMLInputElement)?.value || 0);
+      const superficiePlaza = Number((document.getElementById("superficiePlaza") as HTMLInputElement)?.value || 0);
+      const total = superficieLotes + superficieCalles + superficiePlaza;
+      setSuperficieTotal(total);
+      const superficieTotalEl = document.getElementById("superficieTotal") as HTMLInputElement;
+      if (superficieTotalEl) {
+        superficieTotalEl.value = total.toString();
+      }
+    };
+
+    // Calcular al cargar
+    calcularSuperficieTotal();
+
+    // Agregar listeners a los campos de superficie
+    const superficieLotesEl = document.getElementById("superficieLotes");
+    const superficieCallesEl = document.getElementById("superficieCalles");
+    const superficiePlazaEl = document.getElementById("superficiePlaza");
+
+    const handleChange = () => calcularSuperficieTotal();
+
+    if (superficieLotesEl) {
+      superficieLotesEl.addEventListener("input", handleChange);
+    }
+    if (superficieCallesEl) {
+      superficieCallesEl.addEventListener("input", handleChange);
+    }
+    if (superficiePlazaEl) {
+      superficiePlazaEl.addEventListener("input", handleChange);
+    }
+
+    return () => {
+      if (superficieLotesEl) {
+        superficieLotesEl.removeEventListener("input", handleChange);
+      }
+      if (superficieCallesEl) {
+        superficieCallesEl.removeEventListener("input", handleChange);
+      }
+      if (superficiePlazaEl) {
+        superficiePlazaEl.removeEventListener("input", handleChange);
+      }
+    };
+  }, [showForm.fracciones]);
+
   const handleSave = async () => {
     const payload = {
       numero: (document.getElementById("numeroFraccion") as HTMLInputElement).value,
@@ -89,17 +139,54 @@ export function FraccionesTab({ catalogos, permisos }: FraccionesTabProps) {
     };
 
     const updateFraccionFn = async () => {
-      await apiService.updateFraccion(currentRecord.id, payload);
       try {
-        const resp = await apiService.getFracciones();
-        const normalize = (r: any) => (r && r.data ? r.data : r || []);
-        setFracciones(normalize(resp));
-      } catch (refreshErr) {
-        // ignore refresh err
+        await apiService.updateFraccion(currentRecord.id, payload);
+        try {
+          const resp = await apiService.getFracciones();
+          const normalize = (r: any) => (r && r.data ? r.data : r || []);
+          setFracciones(normalize(resp));
+        } catch (refreshErr) {
+          // ignore refresh err
+        }
+        setShowForm((s) => ({ ...s, fracciones: false }));
+        setFormMode("create");
+        showNotification("success", "Fracción actualizada correctamente", "Proceso Completado");
+      } catch (err: any) {
+        const body = err && err.body ? err.body : null;
+        if (body && body.errors) {
+          // No cerrar el formulario cuando hay errores de validación
+          const errorFields = Object.keys(body.errors);
+          let errorMessages: string[] = [];
+          errorFields.forEach((field) => {
+            const fieldMsg = body.errors[field];
+            const message = Array.isArray(fieldMsg) ? fieldMsg.join(", ") : String(fieldMsg);
+            errorMessages.push(message);
+            // Marcar el campo con error visualmente
+            const fieldIdMap: Record<string, string> = {
+              numero: "numeroFraccion",
+              nombre: "nombreFraccion",
+            };
+            const fieldId = fieldIdMap[field];
+            if (fieldId) {
+              const fieldEl = document.getElementById(fieldId);
+              if (fieldEl) {
+                fieldEl.classList.add("border-red-500", "border-2");
+                setTimeout(() => {
+                  fieldEl.classList.remove("border-red-500", "border-2");
+                }, 5000);
+                fieldEl.addEventListener("input", () => {
+                  fieldEl.classList.remove("border-red-500", "border-2");
+                }, { once: true });
+              }
+            }
+          });
+          const message = errorMessages.join("; ");
+          showNotification("error", message, "Error al actualizar");
+        } else {
+          showNotification("error", "Error al actualizar la fracción");
+        }
+        throw err; // Re-lanzar para que no se cierre el formulario
       }
-      setShowForm((s) => ({ ...s, fracciones: false }));
-      setFormMode("create");
-      showNotification("success", "Fracción actualizada correctamente", "Proceso Completado");
     };
 
     const createFraccionFn = async () => {
@@ -157,11 +244,11 @@ export function FraccionesTab({ catalogos, permisos }: FraccionesTabProps) {
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <Label htmlFor="numeroFraccion">Número *</Label>
-                  <Input id="numeroFraccion" placeholder="1" />
+                  <Input id="numeroFraccion" placeholder="Ej: 1, 2, 3..." />
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="nombreFraccion">Nombre *</Label>
-                  <Input id="nombreFraccion" placeholder="Fracción Norte" />
+                  <Input id="nombreFraccion" placeholder="Ej: Fracción Norte, Fracción Sur..." />
                 </div>
               </div>
 
@@ -222,21 +309,21 @@ export function FraccionesTab({ catalogos, permisos }: FraccionesTabProps) {
               <div className="grid grid-cols-3 gap-4">
                 <div className="space-y-2">
                   <Label htmlFor="numeroFinca">N° de Finca</Label>
-                  <Input id="numeroFinca" placeholder="12345" />
+                  <Input id="numeroFinca" placeholder="Ej: 12345" />
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="numeroPadron">N° de Padrón</Label>
-                  <Input id="numeroPadron" placeholder="67890" />
+                  <Input id="numeroPadron" placeholder="Ej: 67890" />
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="numeroManzanas">N° de Manzanas</Label>
-                  <Input id="numeroManzanas" type="number" placeholder="10" />
+                  <Input id="numeroManzanas" type="number" placeholder="Ej: 10" />
                 </div>
               </div>
 
               <div className="space-y-2">
                 <Label htmlFor="numeroLotes">N° de Lotes</Label>
-                <Input id="numeroLotes" type="number" placeholder="120" />
+                <Input id="numeroLotes" type="number" placeholder="Ej: 120" />
               </div>
             </CardContent>
           </Card>
@@ -249,29 +336,29 @@ export function FraccionesTab({ catalogos, permisos }: FraccionesTabProps) {
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <Label htmlFor="superficieLotes">Superficie Lotes (m²)</Label>
-                  <Input id="superficieLotes" type="number" placeholder="40000" />
+                  <Input id="superficieLotes" type="number" placeholder="Ej: 40000" />
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="superficieCalles">Superficie Calles (m²)</Label>
-                  <Input id="superficieCalles" type="number" placeholder="8000" />
+                  <Input id="superficieCalles" type="number" placeholder="Ej: 8000" />
                 </div>
               </div>
 
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <Label htmlFor="superficiePlaza">Superficie Plaza (m²)</Label>
-                  <Input id="superficiePlaza" type="number" placeholder="2000" />
+                  <Input id="superficiePlaza" type="number" placeholder="Ej: 2000" />
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="superficieTotal">Superficie Total (m²)</Label>
-                  <Input id="superficieTotal" type="number" disabled value="50000" />
+                  <Input id="superficieTotal" type="number" disabled value={superficieTotal || 0} />
                 </div>
               </div>
 
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <Label htmlFor="resolucionMunicipal">Resolución Municipal N°</Label>
-                  <Input id="resolucionMunicipal" placeholder="RM-2024-001" />
+                  <Input id="resolucionMunicipal" placeholder="Ej: RM-2024-001" />
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="fechaResolucion">Fecha Resolución</Label>
@@ -288,7 +375,7 @@ export function FraccionesTab({ catalogos, permisos }: FraccionesTabProps) {
             <CardContent className="space-y-4">
               <div className="space-y-2">
                 <Label htmlFor="propietarios">Propietarios</Label>
-                <Input id="propietarios" placeholder="Nombres de propietarios" />
+                <Input id="propietarios" placeholder="Ej: Juan Pérez, María González" />
               </div>
 
               <div className="flex gap-4">
@@ -315,11 +402,11 @@ export function FraccionesTab({ catalogos, permisos }: FraccionesTabProps) {
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <Label htmlFor="porcentajeComision">% Comisión</Label>
-                  <Input id="porcentajeComision" type="number" placeholder="5" />
+                  <Input id="porcentajeComision" type="number" placeholder="Ej: 5" />
                 </div>
                 <div className="space-y-2">
-                  <Label htmlFor="cuotasComision">Cuotas</Label>
-                  <Input id="cuotasComision" placeholder="1,2,3-6,10" />
+                  <Label htmlFor="cuotasComision">Cuotas (separadas por -)</Label>
+                  <Input id="cuotasComision" placeholder="Ej: 1-3, 5-10 (separar por -)" />
                 </div>
               </div>
 

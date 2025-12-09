@@ -104,8 +104,6 @@ function reemplazarVariables(texto: string, datosVenta: any, numeroContrato: str
   
   // Determinar El/La según sexo (más robusto)
   const sexoCliente = String(cliente.sexo || "M").toUpperCase().trim();
-  // Debug: verificar qué valor se está recibiendo
-  console.log("Sexo del cliente recibido:", cliente.sexo, "-> Normalizado:", sexoCliente);
   const esFemenino = sexoCliente === "F" || 
                      sexoCliente === "FEMENINO" || 
                      sexoCliente === "FEMALE" || 
@@ -113,7 +111,6 @@ function reemplazarVariables(texto: string, datosVenta: any, numeroContrato: str
                      sexoCliente === "FEMENINA" ||
                      sexoCliente.includes("FEMENINO") ||
                      sexoCliente.includes("FEMALE");
-  console.log("Es femenino?", esFemenino, "-> Comprador:", esFemenino ? "LA COMPRADORA" : "EL COMPRADOR");
   const articulo = esFemenino ? "La" : "El";
   const articuloMin = esFemenino ? "la" : "el";
   const comprador = esFemenino ? "LA COMPRADORA" : "EL COMPRADOR";
@@ -155,11 +152,6 @@ function reemplazarVariables(texto: string, datosVenta: any, numeroContrato: str
   }
   const limitesTexto = limites.length > 0 ? limites.join(", ") : "[Límites y linderos]";
   
-  // Debug: verificar si el texto contiene la variable
-  if (texto.includes("{COMPRADOR/COMPRADORA}")) {
-    console.log("Texto contiene {COMPRADOR/COMPRADORA}, comprador será:", comprador);
-  }
-  
   return texto
     .replace(/\{cliente_nombre\}/g, cliente.nombre || "")
     .replace(/\{cliente_apellido\}/g, cliente.apellido || "")
@@ -173,10 +165,7 @@ function reemplazarVariables(texto: string, datosVenta: any, numeroContrato: str
     // IMPORTANTE: Reemplazar {COMPRADOR/COMPRADORA} ANTES de los reemplazos literales
     // para evitar que los reemplazos literales sobrescriban el valor correcto
     // Solo reemplazar variables con llaves, NO textos literales
-    .replace(/\{COMPRADOR\/COMPRADORA\}/g, () => {
-      console.log("Reemplazando {COMPRADOR/COMPRADORA} con:", comprador);
-      return comprador;
-    })
+    .replace(/\{COMPRADOR\/COMPRADORA\}/g, comprador)
     .replace(/\{comprador\/compradora\}/g, compradorMin)
     .replace(/\{EL_COMPRADOR\}/g, comprador)
     .replace(/\{LA_COMPRADORA\}/g, comprador)
@@ -809,7 +798,6 @@ export async function generarContratoPersonalizadoReactPDF(
     contratoConfig = contratos[tipoContrato];
     // Obtener tamaño del logo desde la configuración
     const tamañoLogoConfig = (configData as any).tamaño_logo;
-    console.log('Tamaño logo config recibido:', tamañoLogoConfig, 'tipo:', typeof tamañoLogoConfig);
     if (tamañoLogoConfig) {
       // Si es un string, intentar parsearlo
       if (typeof tamañoLogoConfig === 'string') {
@@ -848,7 +836,7 @@ export async function generarContratoPersonalizadoReactPDF(
             tamañoLogo = { ancho: Number(parsed.ancho), alto: Number(parsed.alto) };
           }
         } catch (e) {
-          console.error('Error al parsear tamaño_logo:', e, 'valor:', tamañoLogoConfig);
+          // Error al parsear tamaño_logo, usar valores por defecto
         }
       } else if (typeof tamañoLogoConfig === 'object' && tamañoLogoConfig !== null) {
         // Si ya es un objeto, usar directamente
@@ -860,9 +848,8 @@ export async function generarContratoPersonalizadoReactPDF(
         tamañoLogo = { ancho: tamañoLogoConfig, alto: tamañoLogoConfig };
       }
     }
-    console.log('Tamaño logo final:', tamañoLogo);
   } catch (error) {
-    console.error('Error al obtener configuración de contratos:', error);
+    // Error al obtener configuración de contratos, usar valores por defecto
   }
 
   // Si no hay contrato personalizado, usar contrato por defecto

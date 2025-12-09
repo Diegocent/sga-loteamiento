@@ -100,15 +100,9 @@ export function EditorContratos() {
         const hayCambiosLogo = anchoLogo !== initialAnchoLogo || altoLogo !== initialAltoLogo;
         const hayCambios = hayCambiosContratos || hayCambiosLogo;
         
-        // Debug: solo en desarrollo
-        if (process.env.NODE_ENV === 'development' && hayCambios) {
-          console.log("Cambios detectados en contratos o logo");
-        }
-        
         setHasChanges(hayCambios);
       } catch (error) {
         // Si hay error en la comparación, mantener el estado actual
-        console.error("Error al comparar contratos:", error);
       }
     } else if (!initialContratos && !loading) {
       // Si no hay estado inicial pero ya terminó de cargar, verificar solo el logo
@@ -161,7 +155,6 @@ export function EditorContratos() {
       
       // Cargar tamaño del logo (ancho y alto)
       const tamañoLogoConfig = (configData as any).tamaño_logo || { ancho: 80, alto: 80 };
-      console.log('Editor: tamaño_logo recibido:', tamañoLogoConfig, 'tipo:', typeof tamañoLogoConfig);
       
       let ancho = 80;
       let alto = 80;
@@ -188,7 +181,7 @@ export function EditorContratos() {
             alto = Number(parsed.alto) || 80;
           }
         } catch (e) {
-          console.error('Error al parsear tamaño_logo en editor:', e, 'valor:', tamañoLogoConfig);
+          // Error al parsear tamaño_logo, usar valores por defecto
         }
       } else if (typeof tamañoLogoConfig === 'object' && tamañoLogoConfig !== null) {
         ancho = Number(tamañoLogoConfig.ancho) || 80;
@@ -536,14 +529,18 @@ export function EditorContratos() {
 
         {/* Espacio para Firmas - No editable */}
         <div className="mt-12 pt-8 border-t">
-          <div className="grid grid-cols-2 gap-8">
+          <div className="grid grid-cols-3 gap-8">
             <div className="text-center">
               <div className="border-b border-gray-400 pb-2 mb-2"></div>
               <p className="font-semibold">EL VENDEDOR</p>
             </div>
             <div className="text-center">
               <div className="border-b border-gray-400 pb-2 mb-2"></div>
-              <p className="font-semibold">LA COMPRADORA</p>
+              <p className="font-semibold">LA ADMINISTRADORA</p>
+            </div>
+            <div className="text-center">
+              <div className="border-b border-gray-400 pb-2 mb-2"></div>
+              <p className="font-semibold">{'{COMPRADOR/COMPRADORA}'}</p>
             </div>
           </div>
         </div>

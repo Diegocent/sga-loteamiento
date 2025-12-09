@@ -146,7 +146,8 @@ export function VentaForm({ mode, ventaData, onClose, onSave }: VentaFormProps) 
         fechaResolucion: fraccionData?.fecha_resolucion || loteData?.fecha_resolucion || "",
         vendedor_id: ventaCompleta.vendedor_id?.toString() || "",
         precio: ventaCompleta.precio || 0,
-        descuento_porcentaje: ventaCompleta.descuento_porcentaje || 0,
+        descuento_porcentaje: ventaCompleta.descuento_porcentaje || 0,  // Mantener para compatibilidad
+        descuento_monto: ventaCompleta.descuento_monto || ventaCompleta.descuento_porcentaje || 0,  // Usar monto si existe
         iva_porcentaje: ventaCompleta.iva_porcentaje || 10,
         forma_pago: ventaCompleta.forma_pago === "Credito" ? "Crédito" : (ventaCompleta.forma_pago || "Crédito"),
         tipo_libreta: ventaCompleta.tipo_libreta || "Individual",
@@ -174,7 +175,7 @@ export function VentaForm({ mode, ventaData, onClose, onSave }: VentaFormProps) 
 
       // Establecer valores en react-hook-form usando ventaCompleta
       setValue("precio", ventaCompleta.precio || 0)
-      setValue("descuento", ventaCompleta.descuento_porcentaje || 0)
+      setValue("descuento", ventaCompleta.descuento_monto || ventaCompleta.descuento_porcentaje || 0)
       setValue("ivasCuotas", ventaCompleta.iva_porcentaje || 10)
       setValue("formaPago", ventaCompleta.forma_pago === "Credito" ? "Crédito" : (ventaCompleta.forma_pago || "Crédito"))
       setValue("tipoLibreta", ventaCompleta.tipo_libreta || "Individual")
@@ -229,7 +230,8 @@ export function VentaForm({ mode, ventaData, onClose, onSave }: VentaFormProps) 
         cliente_id: datosCliente.id,
         vendedor_id: datosGenerales.vendedor_id ? Number.parseInt(datosGenerales.vendedor_id) : undefined,
         precio: Number(watch("precio")) || 0,
-        descuento_porcentaje: Number(watch("descuento")) || 0,
+        descuento_porcentaje: 0,  // Ya no se usa porcentaje
+        descuento_monto: Number(watch("descuento")) || 0,  // Ahora es monto directo
         iva_porcentaje: Number(watch("ivasCuotas")) || 10,
         forma_pago: watch("formaPago") === "Crédito" ? "Credito" : "Contado",
         tipo_libreta: watch("tipoLibreta") || "Individual",
@@ -301,6 +303,11 @@ export function VentaForm({ mode, ventaData, onClose, onSave }: VentaFormProps) 
       // Obtener datos de los estados locales
       const cliente = datosCliente.cliente || datosCliente || {};
       
+      // Asegurar que el sexo se cargue correctamente desde el cliente
+      // Si el cliente viene de la venta, puede estar en ventaData.cliente
+      const clienteCompleto = ventaData?.cliente || cliente || {};
+      const sexoCliente = clienteCompleto.sexo || cliente.sexo || datosCliente.sexo || "M";
+      
       // Obtener datos del lote desde ventaData o datosGenerales
       const loteCompleto = ventaData?.lote || datosGenerales.lote || {};
       
@@ -316,13 +323,13 @@ export function VentaForm({ mode, ventaData, onClose, onSave }: VentaFormProps) 
         cantidad_cuotas: valores.cantidad_cuotas || ventaData?.cantidad_cuotas || 0,
         cuotas: ventaData?.cuotas || [],
         cliente: {
-          nombre: cliente.nombre || "",
-          apellido: cliente.apellido || "",
-          ci: cliente.ci || cliente.cedula || "",
-          sexo: cliente.sexo || "M",
-          estado_civil: cliente.estado_civil || "",
-          direccion: cliente.direccion_particular || cliente.direccion || "",
-          telefono: cliente.telefono_particular || cliente.telefono || cliente.telefono_movil || "",
+          nombre: clienteCompleto.nombre || cliente.nombre || "",
+          apellido: clienteCompleto.apellido || cliente.apellido || "",
+          ci: clienteCompleto.ci || clienteCompleto.cedula || cliente.ci || cliente.cedula || "",
+          sexo: sexoCliente,
+          estado_civil: clienteCompleto.estado_civil || cliente.estado_civil || "",
+          direccion: clienteCompleto.direccion_particular || clienteCompleto.direccion || cliente.direccion_particular || cliente.direccion || "",
+          telefono: clienteCompleto.telefono_particular || clienteCompleto.telefono || clienteCompleto.telefono_movil || cliente.telefono_particular || cliente.telefono || cliente.telefono_movil || "",
         },
         lote: {
           numero: loteCompleto.numero || loteCompleto.lote || datosGenerales.loteNumero || "",

@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect } from "react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -19,7 +20,59 @@ interface NumeradoresTabProps {
   onConfigChange: (updates: Partial<NumeradoresTabProps["config"]>) => void;
 }
 
+// Función para calcular el próximo número de factura
+function calcularProximoNumeroFactura(numeroActual: string): string {
+  if (!numeroActual) return "";
+  const partes = numeroActual.split('-');
+  if (partes.length >= 3) {
+    try {
+      const numeroSecuencial = parseInt(partes[partes.length - 1]);
+      if (!isNaN(numeroSecuencial)) {
+        const nuevoNumero = numeroSecuencial + 1;
+        partes[partes.length - 1] = String(nuevoNumero).padStart(7, '0');
+        return partes.join('-');
+      }
+    } catch (e) {
+      // Si falla, retornar el número actual
+    }
+  }
+  return numeroActual;
+}
+
+// Función para calcular el próximo número de contrato
+function calcularProximoNumeroContrato(numeroActual: string): string {
+  if (!numeroActual) return "";
+  try {
+    const numeroSecuencial = parseInt(numeroActual);
+    if (!isNaN(numeroSecuencial)) {
+      const nuevoNumero = numeroSecuencial + 1;
+      return String(nuevoNumero).padStart(numeroActual.length, '0');
+    }
+  } catch (e) {
+    // Si falla, retornar el número actual
+  }
+  return numeroActual;
+}
+
 export function NumeradoresTab({ config, onConfigChange }: NumeradoresTabProps) {
+  // Calcular próximo número automáticamente cuando cambia el número actual
+  useEffect(() => {
+    if (config.numero_factura_actual) {
+      const proximo = calcularProximoNumeroFactura(config.numero_factura_actual);
+      if (proximo !== config.proximo_numero) {
+        onConfigChange({ proximo_numero: proximo });
+      }
+    }
+  }, [config.numero_factura_actual]);
+
+  useEffect(() => {
+    if (config.numero_contrato_actual) {
+      const proximo = calcularProximoNumeroContrato(config.numero_contrato_actual);
+      if (proximo !== config.proximo_numero_contrato) {
+        onConfigChange({ proximo_numero_contrato: proximo });
+      }
+    }
+  }, [config.numero_contrato_actual]);
   return (
     <Card>
       <CardHeader>

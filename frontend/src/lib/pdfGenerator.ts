@@ -3,6 +3,7 @@ import autoTable from "jspdf-autotable";
 import { formatCurrency } from "./utils";
 import type { CierreCaja, Pago } from "@/types";
 import { format } from "date-fns";
+import { logger } from "./logger";
 
 // Datos de la empresa
 const EMPRESA = {
@@ -82,14 +83,399 @@ function addFooter(doc: jsPDF) {
   // Footer removido - no se agrega nada
 }
 
+// Función helper para detectar si estamos en Tauri
+async function detectTauri(): Promise<boolean> {
+  try {
+    if (typeof window === 'undefined') return false;
+    
+    // PRIMERO: Verificar hostname y protocolo (más confiable para Tauri 2.0)
+    // En Tauri 2.0, el hostname suele ser 'tauri.localhost'
+    if (window.location.hostname === 'tauri.localhost' || 
+        window.location.protocol === 'tauri:') {
+      logger.debug('Tauri detectado mediante hostname/protocolo', { 
+        hostname: window.location.hostname, 
+        protocol: window.location.protocol 
+      });
+      return true;
+    }
+    
+    // SEGUNDO: Verificar __TAURI__ (común en versiones antiguas)
+    if ((window as any).__TAURI__) {
+      logger.debug('Tauri detectado mediante __TAURI__');
+      return true;
+    }
+    
+    // TERCERO: Verificar __TAURI_METADATA__ (Tauri 2.0+)
+    if ((window as any).__TAURI_METADATA__) {
+      logger.debug('Tauri detectado mediante __TAURI_METADATA__');
+      return true;
+    }
+    
+    // CUARTO: Verificar user agent
+    if (navigator.userAgent.includes('Tauri')) {
+      logger.debug('Tauri detectado mediante userAgent');
+      return true;
+    }
+    
+    // Intentar importar una API de Tauri para verificar (más confiable)
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      // Si llegamos aquí, las APIs están disponibles
+      logger.debug('Tauri detectado mediante importación exitosa de APIs');
+      return true;
+    } catch (e) {
+      logger.debug('No se pudo importar APIs de Tauri', { error: e });
+      return false;
+    }
+  } catch (error: any) {
+    logger.debug('Error al detectar Tauri', { error: error?.message });
+    return false;
+  }
+}
+
 // Función helper para previsualizar el PDF (sin descarga automática)
-function previewAndSavePDF(doc: jsPDF, filename: string) {
-  // Solo abrir en nueva ventana para previsualizar
-  const pdfBlob = doc.output('blob');
-  const pdfUrl = URL.createObjectURL(pdfBlob);
-  window.open(pdfUrl, '_blank');
+async function previewAndSavePDF(doc: jsPDF, filename: string) {
+  logger.info(`Iniciando generación de PDF: ${filename}`);
   
-  // NO descargar automáticamente - el usuario puede descargar desde la previsualización
+  try {
+    // Verificar si estamos en Tauri de forma más robusta
+    const isTauri = await detectTauri();
+    logger.debug(`Entorno detectado: ${isTauri ? 'Tauri' : 'Web'}`, { 
+      filename,
+      hostname: typeof window !== 'undefined' ? window.location.hostname : 'undefined',
+      protocol: typeof window !== 'undefined' ? window.location.protocol : 'undefined',
+      hasTAURI: !!(typeof window !== 'undefined' && (window as any).__TAURI__),
+      hasMETADATA: !!(typeof window !== 'undefined' && (window as any).__TAURI_METADATA__),
+      userAgent: typeof navigator !== 'undefined' ? navigator.userAgent.substring(0, 50) : 'undefined'
+    });
+    
+    // Generar el blob del PDF
+    logger.debug('Generando blob del PDF...');
+    const pdfBlob = doc.output('blob');
+    logger.info(`PDF generado exitosamente, tamaño: ${pdfBlob.size} bytes`, { filename, size: pdfBlob.size });
+    
+    // En Tauri, crear una ventana de previsualización con el PDF
+    if (isTauri) {
+      try {
+        logger.debug('Creando ventana de previsualización en Tauri...');
+        
+        const { WebviewWindow } = await import('@tauri-apps/api/webviewWindow');
+        
+        // Convertir blob a base64 para mostrarlo directamente en el HTML
+        // NO guardamos archivos temporales - todo se maneja en memoria
+        const arrayBuffer = await pdfBlob.arrayBuffer();
+        const uint8Array = new Uint8Array(arrayBuffer);
+        const base64 = btoa(String.fromCharCode(...uint8Array));
+        const pdfDataUrl = `data:application/pdf;base64,${base64}`;
+        
+        logger.debug('PDF convertido a base64, creando HTML...', { 
+          base64Length: base64.length 
+        });
+        
+        // Crear HTML para la previsualización del PDF
+        // Usar blob URL creado desde base64 dentro del HTML
+        const htmlContent = `
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <title>Previsualización: ${filename}</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      background: #f5f5f5;
+      overflow: hidden;
+    }
+    .toolbar {
+      background: white;
+      padding: 12px 16px;
+      border-bottom: 1px solid #e0e0e0;
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+      flex-shrink: 0;
+    }
+    .toolbar button {
+      padding: 8px 16px;
+      border: 1px solid #d0d0d0;
+      background: white;
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 14px;
+      transition: all 0.2s;
+    }
+    .toolbar button:hover {
+      background: #f0f0f0;
+      border-color: #0891b2;
+    }
+    .toolbar button.primary {
+      background: #0891b2;
+      color: white;
+      border-color: #0891b2;
+    }
+    .toolbar button.primary:hover {
+      background: #06b6d4;
+    }
+    .toolbar .filename {
+      flex: 1;
+      font-weight: 500;
+      color: #333;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .pdf-container {
+      flex: 1;
+      overflow: auto;
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+      padding: 20px;
+      background: #525252;
+    }
+    iframe {
+      border: none;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+      background: white;
+      width: 100%;
+      height: 100%;
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <div class="filename">${filename}</div>
+    <button onclick="window.printPDF()">🖨️ Imprimir</button>
+    <button class="primary" onclick="window.downloadPDF()">💾 Guardar</button>
+    <button onclick="window.closeWindow()">✕ Cerrar</button>
+  </div>
+  <div class="pdf-container">
+    <iframe id="pdfFrame" src="${pdfDataUrl}" width="100%" height="100%"></iframe>
+  </div>
+  <script>
+    const filename = ${JSON.stringify(filename)};
+    const pdfBase64 = ${JSON.stringify(base64)};
+    
+    window.printPDF = () => {
+      const frame = document.getElementById('pdfFrame');
+      if (frame && frame.contentWindow) {
+        frame.contentWindow.print();
+      } else {
+        window.print();
+      }
+    };
+    
+    window.downloadPDF = async () => {
+      try {
+        const { invoke } = await import('@tauri-apps/api/core');
+        const { save } = await import('@tauri-apps/plugin-dialog');
+        
+        // Mostrar diálogo de guardado
+        const filePath = await save({
+          defaultPath: filename,
+          filters: [{
+            name: 'PDF',
+            extensions: ['pdf']
+          }]
+        });
+        
+        if (filePath) {
+          // Guardar el PDF usando el base64 que ya tenemos en memoria
+          await invoke('plugin:fs|write_file', {
+            path: filePath,
+            contents: pdfBase64,
+            options: { encoding: 'base64' }
+          });
+          
+          alert('✓ PDF guardado exitosamente\\n' + filePath);
+        }
+      } catch (error) {
+        console.error('Error al guardar PDF:', error);
+        alert('✗ Error al guardar PDF: ' + (error?.message || error));
+      }
+    };
+    
+    window.closeWindow = async () => {
+      try {
+        const { getCurrentWindow } = await import('@tauri-apps/api/window');
+        const currentWindow = getCurrentWindow();
+        await currentWindow.close();
+      } catch (error) {
+        console.error('Error al cerrar ventana:', error);
+        window.close();
+      }
+    };
+    
+  </script>
+</body>
+</html>`;
+        
+        // Usar data URL directamente para evitar problemas de permisos con archivos
+        // Convertir HTML a data URL
+        const htmlDataUrl = 'data:text/html;charset=utf-8,' + encodeURIComponent(htmlContent);
+        
+        logger.debug('Creando WebviewWindow con data URL...', { 
+          htmlDataUrlLength: htmlDataUrl.length 
+        });
+        
+        // Crear ventana desde data URL (no requiere permisos de archivos)
+        // Usar un ID único para la ventana
+        const windowId = `pdf-preview-${Date.now()}`;
+        
+        logger.debug('Creando WebviewWindow...', { windowId, htmlDataUrlLength: htmlDataUrl.length });
+        
+        const webview = new WebviewWindow(windowId, {
+          url: htmlDataUrl,
+          title: `Previsualización: ${filename}`,
+          width: 1000,
+          height: 800,
+          center: true,
+          resizable: true,
+          minimizable: true,
+          maximizable: true,
+          closable: true,
+          decorations: true,
+          transparent: false,
+          alwaysOnTop: false,
+          visible: true // Asegurar que la ventana sea visible
+        });
+        
+        logger.debug('WebviewWindow creado, esperando eventos...', { windowId });
+        
+        // Esperar a que la ventana esté lista y asegurarse de que sea visible
+        webview.once('tauri://created', async () => {
+          logger.debug('Evento tauri://created recibido, mostrando ventana...', { windowId });
+          try {
+            const window = await webview.getWindow();
+            await window.show();
+            await window.setFocus();
+            logger.info('✓ Ventana mostrada y enfocada exitosamente', { windowId });
+          } catch (e: any) {
+            logger.error('Error al mostrar ventana después de created', { windowId, error: e?.message, stack: e?.stack });
+          }
+        });
+        
+        // También escuchar el evento de error
+        webview.once('tauri://error', (error) => {
+          logger.error('Error al crear ventana', { windowId, error });
+        });
+        
+        // Intentar mostrar inmediatamente (puede que la ventana ya esté lista)
+        try {
+          // Esperar un poco para que la ventana se cree
+          await new Promise(resolve => setTimeout(resolve, 100));
+          const window = await webview.getWindow();
+          await window.show();
+          await window.setFocus();
+          logger.debug('Ventana mostrada inmediatamente', { windowId });
+        } catch (e: any) {
+          logger.debug('No se pudo mostrar ventana inmediatamente, esperando evento created', { windowId, error: e?.message });
+        }
+        
+        logger.info(`✓ Ventana de previsualización creada para: ${filename}`, { filename });
+        
+        return;
+      } catch (error: any) {
+        logger.error(`Error al crear ventana de previsualización en Tauri: ${error?.message || error}`, { 
+          filename, 
+          error: error?.toString(),
+          stack: error?.stack 
+        });
+        // No continuar con método web si estamos en Tauri, solo mostrar error
+        throw error;
+      }
+    }
+    
+    // Método para Web: crear URL del blob y abrir/descargar
+    logger.debug('Usando método web para abrir PDF...');
+    const pdfUrl = URL.createObjectURL(pdfBlob);
+    logger.debug(`URL del blob creada: ${pdfUrl.substring(0, 50)}...`);
+    
+    // Si detectamos que estamos en Tauri pero el método anterior falló, 
+    // intentar crear ventana de Tauri directamente como último recurso
+    if (window.location.hostname === 'tauri.localhost' || 
+        window.location.protocol === 'tauri:' ||
+        navigator.userAgent.includes('Tauri')) {
+      logger.warn('Detección falló pero parece estar en Tauri, intentando crear ventana directamente...');
+      try {
+        const { WebviewWindow } = await import('@tauri-apps/api/webviewWindow');
+        const { invoke } = await import('@tauri-apps/api/core');
+        const { path } = await import('@tauri-apps/api/path');
+        
+        // Guardar PDF temporal
+        const tempDir = await path.tempDir();
+        const tempFilePath = await path.join(tempDir, `preview_${Date.now()}_${filename}`);
+        const arrayBuffer = await pdfBlob.arrayBuffer();
+        const uint8Array = new Uint8Array(arrayBuffer);
+        const base64 = btoa(String.fromCharCode(...uint8Array));
+        
+        await invoke('plugin:fs|write_file', {
+          path: tempFilePath,
+          contents: base64,
+          options: { encoding: 'base64' }
+        });
+        
+        // Crear ventana simple con el PDF
+        const webview = new WebviewWindow(`pdf-preview-${Date.now()}`, {
+          url: pdfUrl,
+          title: `Previsualización: ${filename}`,
+          width: 1000,
+          height: 800,
+          center: true,
+        });
+        
+        logger.info('✓ Ventana de Tauri creada como último recurso', { filename });
+        return;
+      } catch (fallbackError: any) {
+        logger.error('Error en fallback de Tauri', { error: fallbackError?.message });
+        // Continuar con método web normal
+      }
+    }
+    
+    // Intentar abrir en nueva ventana
+    logger.debug('Intentando abrir PDF en nueva ventana...');
+    const newWindow = window.open(pdfUrl, '_blank');
+    
+    if (newWindow) {
+      logger.info(`PDF abierto exitosamente en nueva ventana`, { filename });
+      
+      // Limpiar URL después de un tiempo
+      setTimeout(() => {
+        URL.revokeObjectURL(pdfUrl);
+        logger.debug('URL del blob revocada');
+      }, 1000);
+    } else {
+      logger.warn(`No se pudo abrir ventana nueva (posible bloqueador de popups)`, { filename });
+      
+      // Intentar descarga directa como fallback
+      logger.debug('Intentando descarga directa como fallback...');
+      const link = document.createElement('a');
+      link.href = pdfUrl;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      logger.info(`PDF descargado directamente como fallback`, { filename });
+      
+      // Limpiar URL después de un tiempo
+      setTimeout(() => {
+        URL.revokeObjectURL(pdfUrl);
+        logger.debug('URL del blob revocada');
+      }, 1000);
+    }
+  } catch (error: any) {
+    logger.error(`Error al generar/abrir PDF: ${error.message}`, { 
+      filename, 
+      error: error.toString(),
+      stack: error.stack 
+    });
+    throw error;
+  }
 }
 
 // Función helper para obtener estilos de totales en gamas de grises
@@ -355,57 +741,73 @@ export async function generarReporteSaldoPorFraccion(datos: any) {
 
 // Generar comparativo: cobranza ideal vs cobranza real
 export async function generarComparativoCobranza(datos: any) {
-  const doc = new jsPDF();
+  const doc = new jsPDF("landscape");
 
-  let yPos = await addHeader(doc, "Comparativo de Cobranzas (Ideal vs Real)");
+  let yPos = await addHeader(doc, "Comparativo de Cobranzas (Ideal vs Real) por Fracción");
 
   doc.setFontSize(10);
   doc.text(`Desde: ${datos.desde || "-"}`, 20, yPos);
   doc.text(`Hasta: ${datos.hasta || "-"}`, 120, yPos);
-  yPos += 8;
+  yPos += 10;
 
-  const rows = (datos.comparativo || []).map((r: any) => {
-    const diff = (r.cobranzaReal || 0) - (r.cobranzaIdeal || 0);
-    return [
-      r.mes,
-      formatCurrency(r.cobranzaIdeal || 0),
-      formatCurrency(r.cobranzaReal || 0),
-      formatCurrency(diff),
-    ];
-  });
+  // Agrupar por fracción
+  for (const fraccionData of datos.comparativo || []) {
+    if (yPos > 250) {
+      doc.addPage();
+      yPos = 20;
+    }
 
-  autoTable(doc, {
-    startY: yPos,
-    head: [["Mes", "Cobranza Ideal", "Cobranza Real", "Diferencia"]],
-    body: rows,
-    theme: "grid",
-    headStyles: { fillColor: [200, 200, 200], textColor: [0, 0, 0], fontStyle: "bold" },
-    styles: { fontSize: 9 },
-    columnStyles: {
-      1: { halign: "right" },
-      2: { halign: "right" },
-      3: { halign: "right" },
-    },
-  });
+    doc.setFont("helvetica", "bold");
+    doc.text(`Fracción: ${fraccionData.fraccionNumero} ${fraccionData.fraccion}`, 20, yPos);
+    yPos += 7;
+    doc.setFont("helvetica", "normal");
 
-  // Totales y porcentaje
-  const totalIdeal = (datos.comparativo || []).reduce(
-    (s: number, r: any) => s + (r.cobranzaIdeal || 0),
-    0
-  );
-  const totalReal = (datos.comparativo || []).reduce(
-    (s: number, r: any) => s + (r.cobranzaReal || 0),
-    0
-  );
-  const totalDiff = totalReal - totalIdeal;
+    const rows = (fraccionData.meses || []).map((r: any) => {
+      const diff = (r.cobranzaReal || 0) - (r.cobranzaIdeal || 0);
+      return [
+        r.mes,
+        formatCurrency(r.cobranzaIdeal || 0),
+        formatCurrency(r.cobranzaReal || 0),
+        formatCurrency(diff),
+      ];
+    });
 
-  const finalY2 = (doc as any).lastAutoTable
-    ? (doc as any).lastAutoTable.finalY || yPos
-    : yPos;
-  doc.setFont("helvetica", "bold");
-  doc.text(`Total Ideal: ${formatCurrency(totalIdeal)}`, 20, finalY2 + 10);
-  doc.text(`Total Real: ${formatCurrency(totalReal)}`, 80, finalY2 + 10);
-  doc.text(`Diferencia: ${formatCurrency(totalDiff)}`, 150, finalY2 + 10);
+    autoTable(doc, {
+      startY: yPos,
+      head: [["Mes", "Cobranza Ideal", "Cobranza Real", "Diferencia"]],
+      body: rows,
+      theme: "grid",
+      headStyles: { fillColor: [200, 200, 200], textColor: [0, 0, 0], fontStyle: "bold" },
+      styles: { fontSize: 8 },
+      columnStyles: {
+        1: { halign: "right" },
+        2: { halign: "right" },
+        3: { halign: "right" },
+      },
+    });
+
+    // Totales por fracción
+    const totalIdeal = (fraccionData.meses || []).reduce(
+      (s: number, r: any) => s + (r.cobranzaIdeal || 0),
+      0
+    );
+    const totalReal = (fraccionData.meses || []).reduce(
+      (s: number, r: any) => s + (r.cobranzaReal || 0),
+      0
+    );
+    const totalDiff = totalReal - totalIdeal;
+
+    const finalY = (doc as any).lastAutoTable
+      ? (doc as any).lastAutoTable.finalY || yPos
+      : yPos;
+    doc.setFont("helvetica", "bold");
+    doc.text(`Total Ideal: ${formatCurrency(totalIdeal)}`, 20, finalY + 10);
+    doc.text(`Total Real: ${formatCurrency(totalReal)}`, 100, finalY + 10);
+    doc.text(`Diferencia: ${formatCurrency(totalDiff)}`, 180, finalY + 10);
+    doc.setFont("helvetica", "normal");
+    
+    yPos = finalY + 20;
+  }
 
   addFooter(doc);
   previewAndSavePDF(doc, `Comparativo_Cobranza_${format(new Date(), "ddMMyyyy")}.pdf`);
@@ -652,8 +1054,6 @@ export async function generarClientesAtrasados(datos: any) {
     head: [
       [
         "Manzana, Lote y Titular",
-        "Dirección",
-        "Teléfono",
         "Meses Vencidos",
         "Última Cuota",
         "Fec. Ult. Pago",
@@ -668,8 +1068,6 @@ export async function generarClientesAtrasados(datos: any) {
     ],
     body: clientes.map((c: any) => [
       `${c.manzana || ""}, ${c.lote || ""}\n${c.cliente || c.titular || ""}`,
-      c.direccion || c.direccionParticular || "-",
-      c.telefono || c.telefonoParticular || c.telefonoMovil || "-",
       c.mesesVencidos || c.mesesAtrasados || "0",
       c.ultimaCuota || c.ultPagada || "-",
       c.fecUltPago || c.fechaUltimoPago || "-",
@@ -1212,9 +1610,12 @@ export async function generarPlanillaCajaReporte(datos: any) {
   doc.setFont("helvetica", "bold");
   doc.text("Resumen:", 20, finalY + 10);
   doc.setFont("helvetica", "normal");
-  doc.text(`Total Importe: ${formatCurrency(datos.resumen?.total_cobrado || 0)}`, 20, finalY + 18);
+  doc.text(`Total Importe: ${formatCurrency(datos.resumen?.total_cobrado || datos.resumen?.totalCapital || 0)}`, 20, finalY + 18);
   doc.text(`Total Interés: ${formatCurrency(datos.resumen?.total_interes || 0)}`, 20, finalY + 26);
-  doc.text(`Total General: ${formatCurrency((datos.resumen?.total_cobrado || 0) + (datos.resumen?.total_interes || 0))}`, 20, finalY + 34);
+  doc.text(`Total IVA: ${formatCurrency(datos.resumen?.totalIva || 0)}`, 20, finalY + 34);
+  doc.setFont("helvetica", "bold");
+  doc.text(`Total General: ${formatCurrency(datos.resumen?.total_cobrado || datos.resumen?.totalGeneral || 0)}`, 20, finalY + 42);
+  doc.setFont("helvetica", "normal");
 
   addFooter(doc);
   previewAndSavePDF(doc, `Planilla_Caja_${datos.fecha || format(new Date(), "ddMMyyyy")}.pdf`);
@@ -1364,18 +1765,25 @@ export async function generarRendicionPropietario(datos: any) {
     doc.setFont("helvetica", "bold");
     doc.text("Resumen:", 20, finalY + 10);
     doc.setFont("helvetica", "normal");
-    doc.text(`Neto a rendir: ${formatCurrency(rendicion.totalNeto || 0)}`, 20, finalY + 18);
-    
-    const deducciones = rendicion.deducciones || {};
-    doc.text(`Deducciones legales:`, 20, finalY + 26);
-    doc.text(`  IVA s/Comisión: ${formatCurrency(deducciones.ivaComision || 0)}`, 30, finalY + 34);
-    doc.text(`  Res. Nº 5Ley 6380 2.4%: ${formatCurrency(deducciones.resolucion6380 || 0)}`, 30, finalY + 42);
-    doc.text(`Total Deducciones: ${formatCurrency(deducciones.totalDeducciones || 0)}`, 20, finalY + 50);
+    doc.text(`Total Importe: ${formatCurrency(rendicion.totalImporte || 0)}`, 20, finalY + 18);
+    doc.text(`Total Interés: ${formatCurrency(rendicion.totalInteres || 0)}`, 20, finalY + 26);
+    doc.text(`Total General: ${formatCurrency(rendicion.totalGeneral || 0)}`, 20, finalY + 34);
+    doc.text(`Total IVA Interés: ${formatCurrency(rendicion.totalIvaInteres || 0)}`, 20, finalY + 42);
+    doc.text(`Total Comisión: ${formatCurrency(rendicion.totalComision || 0)}`, 20, finalY + 50);
     doc.setFont("helvetica", "bold");
-    doc.text(`Total a rendir: ${formatCurrency(deducciones.netoRendir || 0)}`, 20, finalY + 58);
+    doc.text(`Neto a rendir: ${formatCurrency(rendicion.totalNeto || 0)}`, 20, finalY + 58);
     doc.setFont("helvetica", "normal");
     
-    yPos = finalY + 70;
+    const deducciones = rendicion.deducciones || {};
+    doc.text(`Deducciones legales:`, 20, finalY + 66);
+    doc.text(`  IVA s/Comisión: ${formatCurrency(deducciones.ivaComision || 0)}`, 30, finalY + 74);
+    doc.text(`  Res. Nº 5Ley 6380 2.4%: ${formatCurrency(deducciones.resolucion6380 || 0)}`, 30, finalY + 82);
+    doc.text(`Total Deducciones: ${formatCurrency(deducciones.totalDeducciones || 0)}`, 20, finalY + 90);
+    doc.setFont("helvetica", "bold");
+    doc.text(`Total a rendir: ${formatCurrency(deducciones.netoRendir || 0)}`, 20, finalY + 98);
+    doc.setFont("helvetica", "normal");
+    
+    yPos = finalY + 110;
   }
 
   addFooter(doc);

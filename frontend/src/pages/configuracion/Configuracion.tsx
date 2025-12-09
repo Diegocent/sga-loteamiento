@@ -100,7 +100,7 @@ export function Configuracion() {
     { id: "ventas", nombre: "Gestión Comercial" },
     { id: "cobranzas", nombre: "Tesorería" },
     { id: "cierre-caja", nombre: "Cierre de Caja" },
-    { id: "catalogos", nombre: "Catálogos" },
+    { id: "catalogos", nombre: "Base de Datos" },
     { id: "reportes", nombre: "Reportes" },
     { id: "configuracion", nombre: "Configuración" },
   ];

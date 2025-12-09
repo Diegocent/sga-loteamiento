@@ -201,7 +201,6 @@ export function CierreCaja() {
         const cierresBackend = (await apiService.getCierres()) as any[];
         setCierresData(cierresBackend || []);
       } catch (error) {
-        console.error("Error al cargar datos:", error);
         setCierresData([]);
       } finally {
         setLoading(false);
@@ -261,13 +260,12 @@ export function CierreCaja() {
             totalInteres: pendientesResp.total_intereses || 0,
           });
         } catch (error) {
-          console.error("Error al recargar datos:", error);
+          // Error al recargar datos
         }
       }, 500);
 
       setTimeout(() => setMostrarExito(false), 5000);
     } catch (error: any) {
-      console.error("Error al ejecutar el cierre de caja:", error);
       const errorMessage = error?.message || error?.response?.data?.error || "Error al ejecutar el cierre de caja";
       showNotification("error", errorMessage);
     } finally {
@@ -315,7 +313,6 @@ export function CierreCaja() {
       await generarPlanillaCaja(cierreMapeado, cobranzasMapeadas);
       marcarComoImpreso(cierre.id);
     } catch (error: any) {
-      console.error("Error al obtener la planilla:", error);
       showNotification("error", `Error al obtener la planilla: ${error?.message || "Error desconocido"}`);
     }
   };

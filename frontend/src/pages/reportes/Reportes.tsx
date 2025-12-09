@@ -36,21 +36,25 @@ import {
   generarCobranzasPeriodo,
   generarLotesDisponibles,
   generarPlanillaCajaReporte,
-  generarCobranzasRealizadas,
-  generarConsultaVencimientos,
   generarRendicionPropietario,
-  generarPresupuestoCobranza,
   generarClientesPorFraccion,
-  generarConsultaFracciones,
   generarCuadroAnualIngresos,
-  generarDocumentosCobrar,
 } from "@/lib/pdfGenerator";
 import { apiService } from "@/services/api"
+import { logger } from "@/lib/logger"
+import { LogViewer } from "@/components/LogViewer"
 
 export function Reportes() {
   const { tienePermiso } = usePermisos();
   const [tipoReporte, setTipoReporte] = useState("");
   const [loading, setLoading] = useState(false);
+  
+  // Inicializar logger al cargar el componente
+  useEffect(() => {
+    logger.info('Componente Reportes cargado', { 
+      isTauri: typeof window !== 'undefined' && !!(window as any).__TAURI__ 
+    });
+  }, []);
 
   // Verificar permisos
   const puedeListar = tienePermiso("reportes", "listar");
@@ -156,9 +160,12 @@ export function Reportes() {
       return null;
     }
 
+    logger.info('Iniciando carga de datos del reporte', { tipoReporte });
     setLoading(true);
     try {
       let data: any = null;
+      
+      logger.debug('Ejecutando switch para tipo de reporte', { tipoReporte });
       
       switch (tipoReporte) {
         case "estado-cuenta":
@@ -254,7 +261,9 @@ export function Reportes() {
           }
           data = await apiService.getRegistroLotes(
             clienteIdReg,
-            filtrosGenerales.fraccion ? parseInt(filtrosGenerales.fraccion) : undefined
+            filtrosGenerales.fraccion ? parseInt(filtrosGenerales.fraccion) : undefined,
+            undefined,
+            undefined
           );
           break;
         case "ventas-periodo":
@@ -300,56 +309,19 @@ export function Reportes() {
         case "planilla-caja":
           data = await apiService.getPlanillaCaja(filtrosGenerales.fechaDesde || undefined);
           break;
-        case "cobranzas-realizadas":
-          if (!filtrosGenerales.fechaDesde || !filtrosGenerales.fechaHasta) {
-            showNotification("error", "Debe seleccionar fechas desde y hasta");
-            return null;
-          }
-          data = await apiService.getCobranzasRealizadas(
-            filtrosGenerales.fechaDesde,
-            filtrosGenerales.fechaHasta,
-            filtrosGenerales.fraccion ? parseInt(filtrosGenerales.fraccion) : undefined
-          );
-          break;
-        case "consulta-vencimientos":
-          const dataVencimientos = await apiService.getConsultaVencimientos(
-            filtrosGenerales.fraccion ? parseInt(filtrosGenerales.fraccion) : undefined,
-            undefined,
-            undefined,
-            filtrosEspecificos.vencidosHasta || undefined
-          );
-          // Asegurar que los datos tengan el formato correcto
-          data = {
-            vencimientos: dataVencimientos.vencimientos || [],
-            vencidosHasta: dataVencimientos.vencidosHasta || filtrosEspecificos.vencidosHasta || new Date().toISOString().split('T')[0],
-            resumen: dataVencimientos.resumen || {
-              cantidadCuotas: 0,
-              totalImporte: 0,
-              totalIva: 0,
-              totalInteres: 0,
-              totalGeneral: 0
-            }
-          };
-          break;
         case "rendicion-propietario":
           if (!filtrosGenerales.fechaDesde || !filtrosGenerales.fechaHasta) {
             showNotification("error", "Debe seleccionar fechas desde y hasta");
             return null;
           }
+          if (!filtrosGenerales.fraccion) {
+            showNotification("error", "Debe seleccionar una fracción");
+            return null;
+          }
           data = await apiService.getRendicionPropietario(
             filtrosGenerales.fechaDesde,
             filtrosGenerales.fechaHasta,
-            filtrosGenerales.fraccion ? parseInt(filtrosGenerales.fraccion) : undefined
-          );
-          break;
-        case "presupuesto-cobranza":
-          // El mes se puede obtener de fechaDesde o usar el mes actual
-          const mesPresupuesto = filtrosGenerales.fechaDesde 
-            ? filtrosGenerales.fechaDesde.substring(0, 7) 
-            : new Date().toISOString().substring(0, 7);
-          data = await apiService.getPresupuestoCobranza(
-            mesPresupuesto,
-            filtrosGenerales.fraccion ? parseInt(filtrosGenerales.fraccion) : undefined
+            parseInt(filtrosGenerales.fraccion)
           );
           break;
         case "clientes-por-fraccion":
@@ -357,21 +329,13 @@ export function Reportes() {
             filtrosGenerales.fraccion ? parseInt(filtrosGenerales.fraccion) : undefined
           );
           break;
-        case "consulta-fracciones":
-          data = await apiService.getConsultaFracciones();
-          break;
         case "cuadro-anual-ingresos":
           const anio = filtrosGenerales.fechaDesde 
             ? parseInt(filtrosGenerales.fechaDesde.substring(0, 4))
             : new Date().getFullYear();
           data = await apiService.getCuadroAnualIngresos(
             anio,
-            filtrosGenerales.fraccion ? parseInt(filtrosGenerales.fraccion) : undefined
-          );
-          break;
-        case "documentos-cobrar":
-          data = await apiService.getDocumentosCobrar(
-            filtrosEspecificos.vencidosHasta || undefined
+            undefined  // Sin filtro de fracción - todo lo cobrado por mes
           );
           break;
         default:
@@ -379,25 +343,54 @@ export function Reportes() {
           return null;
       }
       
+      logger.info('Datos del reporte cargados exitosamente', { 
+        tipoReporte, 
+        hasData: !!data,
+        dataType: data ? typeof data : 'null'
+      });
+      
       return data;
-    } catch (error) {
-      showNotification("error", "Error al cargar datos del reporte");
+    } catch (error: any) {
+      logger.error('Error al cargar datos del reporte', { 
+        tipoReporte, 
+        error: error.message,
+        stack: error.stack 
+      });
+      showNotification("error", `Error al cargar datos del reporte: ${error.message || 'Error desconocido'}`);
       return null;
     } finally {
       setLoading(false);
+      logger.debug('Finalizada carga de datos del reporte', { tipoReporte });
     }
   };
 
   const generarReporte = async () => {
+    logger.info('Iniciando generación de reporte', { tipoReporte, filtrosGenerales, filtrosEspecificos });
+    
     // Generar reporte directamente muestra el PDF
+    logger.debug('Cargando datos del reporte...');
     const data = await cargarDatosReporte();
-    if (!data) return;
+    
+    if (!data) {
+      logger.warn('No se pudieron cargar los datos del reporte', { tipoReporte });
+      return;
+    }
+    
+    logger.info('Datos del reporte cargados exitosamente', { 
+      tipoReporte, 
+      dataKeys: Object.keys(data),
+      dataSize: JSON.stringify(data).length 
+    });
     
     await generarReporteConDatos(data, false);
   };
 
   const generarReporteConDatos = async (data: any, imprimir: boolean = false) => {
+    logger.info('Generando reporte con datos', { tipoReporte, imprimir, dataKeys: Object.keys(data) });
+    
     try {
+      logger.debug(`Ejecutando generador de PDF para: ${tipoReporte}`);
+      
       switch (tipoReporte) {
         case "estado-cuenta":
           await generarEstadoCuenta(data);
@@ -435,41 +428,35 @@ export function Reportes() {
         case "planilla-caja":
           await generarPlanillaCajaReporte(data);
           break;
-        case "cobranzas-realizadas":
-          await generarCobranzasRealizadas(data);
-          break;
-        case "consulta-vencimientos":
-          await generarConsultaVencimientos(data);
-          break;
         case "rendicion-propietario":
           await generarRendicionPropietario(data);
-          break;
-        case "presupuesto-cobranza":
-          await generarPresupuestoCobranza(data);
           break;
         case "clientes-por-fraccion":
           await generarClientesPorFraccion(data);
           break;
-        case "consulta-fracciones":
-          await generarConsultaFracciones(data);
-          break;
         case "cuadro-anual-ingresos":
           await generarCuadroAnualIngresos(data);
           break;
-        case "documentos-cobrar":
-          await generarDocumentosCobrar(data);
-          break;
         default:
+          logger.error('Tipo de reporte no implementado', { tipoReporte });
           alert("Seleccione un tipo de reporte");
       }
-    } catch (error) {
-      alert("Error al generar el reporte");
+      
+      logger.info('Reporte generado exitosamente', { tipoReporte });
+    } catch (error: any) {
+      logger.error('Error al generar el reporte', { 
+        tipoReporte, 
+        error: error.message,
+        stack: error.stack 
+      });
+      alert(`Error al generar el reporte: ${error.message || 'Error desconocido'}`);
     }
   };
 
 
   return (
     <div className="space-y-6">
+      <LogViewer />
       {notification.type && (
         <div className="fixed top-4 right-4 z-50 w-full max-w-sm px-4">
           <Alert
@@ -549,29 +536,14 @@ export function Reportes() {
                 <SelectItem value="planilla-caja">
                   Planilla de Caja
                 </SelectItem>
-                <SelectItem value="cobranzas-realizadas">
-                  Cobranzas Realizadas
-                </SelectItem>
-                <SelectItem value="consulta-vencimientos">
-                  Consulta de Vencimientos
-                </SelectItem>
                 <SelectItem value="rendicion-propietario">
                   Planilla General de Rendición al Propietario
-                </SelectItem>
-                <SelectItem value="presupuesto-cobranza">
-                  Presupuesto de Cobranza
                 </SelectItem>
                 <SelectItem value="clientes-por-fraccion">
                   Clientes por Fracción
                 </SelectItem>
-                <SelectItem value="consulta-fracciones">
-                  Consulta de Fracciones
-                </SelectItem>
                 <SelectItem value="cuadro-anual-ingresos">
                   Cuadro Anual de Ingresos
-                </SelectItem>
-                <SelectItem value="documentos-cobrar">
-                  Documentos a cobrar
                 </SelectItem>
               </SelectContent>
             </Select>
@@ -696,6 +668,34 @@ export function Reportes() {
         </Card>
       )}
 
+      {tipoReporte === "registro-lotes" && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Parámetros: Registro de Lotes por Cliente</CardTitle>
+            <CardDescription>
+              Configuración para registro de lotes por cliente
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="clienteRegistroLotes">Cliente *</Label>
+              <Select value={filtrosEspecificos.clienteEstado} onValueChange={(val) => setFiltrosEspecificos({...filtrosEspecificos, clienteEstado: val})}>
+                <SelectTrigger id="clienteRegistroLotes">
+                  <SelectValue placeholder="Seleccionar cliente" />
+                </SelectTrigger>
+                <SelectContent>
+                  {clientesList.map((cliente) => (
+                    <SelectItem key={cliente.id} value={`${cliente.nombre} ${cliente.apellido}`}>
+                      {cliente.nombre} {cliente.apellido}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
       {tipoReporte === "clientes-reclamo" && (
         <Card>
           <CardHeader>
@@ -722,7 +722,7 @@ export function Reportes() {
                   <SelectValue placeholder="Todas las fracciones" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="">Todas</SelectItem>
+                  <SelectItem value="todas">Todas</SelectItem>
                   {fraccionesList.map((fraccion) => (
                     <SelectItem key={fraccion.id} value={fraccion.id.toString()}>
                       {fraccion.numero} - {fraccion.nombre || ''}
@@ -795,28 +795,6 @@ export function Reportes() {
                   Incluir comisiones pendientes
                 </Label>
               </div>
-            </div>
-          </CardContent>
-        </Card>
-      )}
-
-      {(tipoReporte === "consulta-vencimientos" || tipoReporte === "documentos-cobrar") && (
-        <Card>
-          <CardHeader>
-            <CardTitle>Parámetros: {tipoReporte === "consulta-vencimientos" ? "Consulta de Vencimientos" : "Documentos a cobrar"}</CardTitle>
-            <CardDescription>
-              Configuración para {tipoReporte === "consulta-vencimientos" ? "consulta de vencimientos" : "documentos pendientes"}
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="vencidosHastaVenc">Vencidos hasta</Label>
-              <Input 
-                id="vencidosHastaVenc" 
-                type="date" 
-                value={filtrosEspecificos.vencidosHasta}
-                onChange={(e) => setFiltrosEspecificos({...filtrosEspecificos, vencidosHasta: e.target.value})}
-              />
             </div>
           </CardContent>
         </Card>

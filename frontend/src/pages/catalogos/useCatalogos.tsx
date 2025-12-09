@@ -220,6 +220,20 @@ export function useCatalogos(): CatalogosContextValue {
         break;
       }
       case "lotes": {
+        // Los lotes se manejan con loteDraft, no con populateFormFields
+        // Pero necesitamos cargar los linderos en los inputs
+        if (record.lindero_norte !== undefined) {
+          setElValue("linderoNorte", record.lindero_norte ?? "", disabled);
+        }
+        if (record.lindero_sur !== undefined) {
+          setElValue("linderoSur", record.lindero_sur ?? "", disabled);
+        }
+        if (record.lindero_este !== undefined) {
+          setElValue("linderoEste", record.lindero_este ?? "", disabled);
+        }
+        if (record.lindero_oeste !== undefined) {
+          setElValue("linderoOeste", record.lindero_oeste ?? "", disabled);
+        }
         break;
       }
       case "clientes": {
@@ -296,6 +310,11 @@ export function useCatalogos(): CatalogosContextValue {
           setUsuarioActivo(true);
         }
         setElValue("usuarioActivo", record.activo ?? true, disabled);
+        // No cargar password por seguridad - siempre dejar vacío
+        const passwordEl = document.getElementById("passwordUsuario");
+        if (passwordEl) {
+          (passwordEl as HTMLInputElement).value = "";
+        }
         break;
       }
     }
@@ -653,7 +672,8 @@ export function useCatalogos(): CatalogosContextValue {
           break;
       }
 
-      setShowForm((s) => ({ ...s, [tab]: false }));
+      // Solo cerrar el formulario si no hay errores
+      // setShowForm((s) => ({ ...s, [tab]: false })); - Movido después de verificar errores
 
       const normalizeResp = (r: any) => (r && r.data ? r.data : r || []);
 
@@ -736,16 +756,43 @@ export function useCatalogos(): CatalogosContextValue {
             break;
           }
         }
+        // Solo cerrar el formulario si todo fue exitoso
+        setShowForm((s) => ({ ...s, [tab]: false }));
         showNotification("success", "El registro se inserto con exito", "Proceso Completado");
       } catch (refreshErr) {
+        // Solo cerrar el formulario si todo fue exitoso
+        setShowForm((s) => ({ ...s, [tab]: false }));
         showNotification("success", "El registro se inserto con exito");
       }
     } catch (err: any) {
       const body = err && err.body ? err.body : null;
       if (body && body.errors) {
-        const firstField = Object.keys(body.errors)[0];
-        const fieldMsg = body.errors[firstField];
-        const message = Array.isArray(fieldMsg) ? fieldMsg.join(", ") : String(fieldMsg);
+        // No cerrar el formulario cuando hay errores de validación
+        // Marcar campos con error
+        const errorFields = Object.keys(body.errors);
+        let errorMessages: string[] = [];
+        errorFields.forEach((field) => {
+          const fieldMsg = body.errors[field];
+          const message = Array.isArray(fieldMsg) ? fieldMsg.join(", ") : String(fieldMsg);
+          errorMessages.push(message);
+          // Marcar el campo con error visualmente
+          const fieldId = getFieldIdForTab(tab, field);
+          if (fieldId) {
+            const fieldEl = document.getElementById(fieldId);
+            if (fieldEl) {
+              fieldEl.classList.add("border-red-500", "border-2");
+              // Remover el error después de 5 segundos o cuando el usuario empiece a escribir
+              setTimeout(() => {
+                fieldEl.classList.remove("border-red-500", "border-2");
+              }, 5000);
+              // Remover error cuando el usuario empiece a escribir
+              fieldEl.addEventListener("input", () => {
+                fieldEl.classList.remove("border-red-500", "border-2");
+              }, { once: true });
+            }
+          }
+        });
+        const message = errorMessages.join("; ");
         showNotification("error", message, "Error al insertar");
       } else if (body && body.error) {
         showNotification("error", String(body.error), "Error al insertar");
@@ -753,7 +800,45 @@ export function useCatalogos(): CatalogosContextValue {
         const msg = err && err.message ? err.message : String(err);
         showNotification("error", `Error al insertar: ${msg}`, "Error al insertar");
       }
+      // No cerrar el formulario cuando hay errores
     }
+  };
+
+  // Helper para obtener el ID del campo según el tab y el nombre del campo
+  const getFieldIdForTab = (tab: TabName, field: string): string | null => {
+    const fieldMap: Record<string, Record<string, string>> = {
+      fracciones: {
+        numero: "numeroFraccion",
+        nombre: "nombreFraccion",
+      },
+      lotes: {
+        fraccion_id: "fraccionLote",
+        numero: "numeroLote",
+      },
+      clientes: {
+        nombre: "nombreCliente",
+        apellido: "apellidoCliente",
+        cedula: "ciCliente",
+      },
+      vendedores: {
+        nombre: "nombreVendedor",
+        cedula: "ciVendedor",
+      },
+      cobradores: {
+        nombre: "nombreCobrador",
+        cedula: "ciCobrador",
+      },
+      comisiones: {
+        codigo: "codigoPlan",
+        descripcion: "descripcionPlan",
+      },
+      usuarios: {
+        usuario: "usuarioLogin",
+        nombre: "nombreUsuario",
+        password: "passwordUsuario",
+      },
+    };
+    return fieldMap[tab]?.[field] || null;
   };
 
   // Load data on mount

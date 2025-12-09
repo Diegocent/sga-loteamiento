@@ -34,7 +34,7 @@ export function BusquedaRapida({ onBusquedaExitosa, showNotification }: Busqueda
         const fraccionesTemp = await apiService.getFracciones()
         setFracciones(fraccionesTemp as any[])
       } catch (error) {
-        console.error("Error al cargar fracciones:", error)
+        // Error al cargar fracciones
       }
     }
     obtenerFracciones()
@@ -51,7 +51,7 @@ export function BusquedaRapida({ onBusquedaExitosa, showNotification }: Busqueda
           )
           setLotes(lotesFiltrados)
         } catch (error) {
-          console.error("Error al cargar lotes:", error)
+          // Error al cargar lotes
         }
       } else {
         setLotes([])
@@ -93,7 +93,14 @@ export function BusquedaRapida({ onBusquedaExitosa, showNotification }: Busqueda
         return
       }
 
-      const manzanaNum = Number.parseInt(loteObj.manzana || "0")
+      // Manejar manzana que puede tener letras (ej: "1A", "B2", etc.)
+      const manzanaStr = String(loteObj.manzana || "0").trim()
+      // Intentar parsear como número, si falla usar el string directamente
+      let manzanaNum: number | string = Number.parseInt(manzanaStr)
+      if (Number.isNaN(manzanaNum)) {
+        // Si tiene letras, usar el string completo
+        manzanaNum = manzanaStr
+      }
       // El backend espera el ID del lote, no el número
       const loteId = loteObj.id
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { useState, useEffect } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -19,6 +20,7 @@ import { Save, Plus } from "lucide-react";
 import { apiService } from "@/services/api";
 import { getLotesColumns } from "../columns";
 import type { CatalogosContextValue } from "../types";
+import { formatCurrency } from "@/lib/utils";
 
 interface LotesTabProps {
   catalogos: CatalogosContextValue;
@@ -52,6 +54,35 @@ export function LotesTab({ catalogos, permisos }: LotesTabProps) {
     getLotesColumnsFor,
     showNotification,
   } = catalogos;
+
+  // Calcular superficie automáticamente cuando cambian frente y fondo
+  useEffect(() => {
+    const calcularSuperficie = () => {
+      const frente = Number(loteDraft.frente || 0);
+      const fondo = Number(loteDraft.fondo || 0);
+      const ladoA = Number(loteDraft.ladoA || loteDraft.lado_a || 0);
+      const ladoB = Number(loteDraft.ladoB || loteDraft.lado_b || 0);
+      
+      let superficie = 0;
+      if (frente > 0 && fondo > 0 && ladoA > 0 && ladoB > 0) {
+        // Calcular como trapecio: promedio de lados paralelos por altura
+        const alturaPromedio = (ladoA + ladoB) / 2;
+        const basePromedio = (frente + fondo) / 2;
+        superficie = basePromedio * alturaPromedio;
+      } else if (frente > 0 && fondo > 0) {
+        // Si no hay lados A y B, usar solo frente * fondo
+        superficie = frente * fondo;
+      }
+      
+      if (superficie > 0) {
+        setLoteDraft((s) => ({ ...s, superficie: superficie.toString() }));
+      }
+    };
+
+    if (showForm.lotes && (loteDraft.frente || loteDraft.fondo)) {
+      calcularSuperficie();
+    }
+  }, [loteDraft.frente, loteDraft.fondo, loteDraft.ladoA, loteDraft.lado_a, loteDraft.ladoB, loteDraft.lado_b, showForm.lotes]);
 
   const handleSave = async () => {
     try {
@@ -183,7 +214,7 @@ export function LotesTab({ catalogos, permisos }: LotesTabProps) {
                         value={loteDraft.manzana || ""}
                         onChange={(e) => setLoteDraft((s) => ({ ...s, manzana: e.target.value }))}
                         disabled={formMode === "view"}
-                        placeholder="1"
+                        placeholder="Ej: 1, 1A, B2..."
                       />
                     </div>
                   </div>
@@ -196,7 +227,7 @@ export function LotesTab({ catalogos, permisos }: LotesTabProps) {
                         value={loteDraft.numero || ""}
                         onChange={(e) => setLoteDraft((s) => ({ ...s, numero: e.target.value }))}
                         disabled={formMode === "view"}
-                        placeholder="1"
+                        placeholder="Ej: 1, 2, 3..."
                       />
                     </div>
                     <div className="space-y-2">
@@ -204,9 +235,23 @@ export function LotesTab({ catalogos, permisos }: LotesTabProps) {
                       <Input
                         id="cuentaCatastral"
                         value={loteDraft.cuenta_catastral || ""}
-                        onChange={(e) => setLoteDraft((s) => ({ ...s, cuenta_catastral: e.target.value }))}
+                        onChange={(e) => {
+                          let value = e.target.value.replace(/\D/g, ''); // Solo números
+                          // Formato: 00-0000-00
+                          if (value.length > 0) {
+                            if (value.length <= 2) {
+                              value = value;
+                            } else if (value.length <= 6) {
+                              value = value.slice(0, 2) + '-' + value.slice(2);
+                            } else {
+                              value = value.slice(0, 2) + '-' + value.slice(2, 6) + '-' + value.slice(6, 8);
+                            }
+                          }
+                          setLoteDraft((s) => ({ ...s, cuenta_catastral: value }));
+                        }}
                         disabled={formMode === "view"}
-                        placeholder="12345"
+                        placeholder="00-0000-00"
+                        maxLength={10}
                       />
                     </div>
                   </div>
@@ -214,14 +259,21 @@ export function LotesTab({ catalogos, permisos }: LotesTabProps) {
                   <div className="grid grid-cols-2 gap-4">
                     <div className="space-y-2">
                       <Label htmlFor="precioLote">Precio</Label>
-                      <Input
-                        id="precioLote"
-                        type="number"
-                        value={loteDraft.precio || ""}
-                        onChange={(e) => setLoteDraft((s) => ({ ...s, precio: e.target.value }))}
-                        disabled={formMode === "view"}
-                        placeholder="0"
-                      />
+                      {formMode === "view" ? (
+                        <Input
+                          id="precioLote"
+                          value={loteDraft.precio ? formatCurrency(Number(loteDraft.precio)) : "0"}
+                          readOnly
+                        />
+                      ) : (
+                        <Input
+                          id="precioLote"
+                          type="number"
+                          value={loteDraft.precio || ""}
+                          onChange={(e) => setLoteDraft((s) => ({ ...s, precio: e.target.value }))}
+                          placeholder="0"
+                        />
+                      )}
                     </div>
                     <div className="space-y-2">
                       <Label htmlFor="estadoLote">Estado</Label>
@@ -344,6 +396,8 @@ export function LotesTab({ catalogos, permisos }: LotesTabProps) {
                       <Label htmlFor="linderoNorte">Lindero Norte</Label>
                       <Input
                         id="linderoNorte"
+                        value={loteDraft.lindero_norte || ""}
+                        onChange={(e) => setLoteDraft((s) => ({ ...s, lindero_norte: e.target.value }))}
                         disabled={formMode === "view"}
                         placeholder="Norte"
                       />
@@ -352,6 +406,8 @@ export function LotesTab({ catalogos, permisos }: LotesTabProps) {
                       <Label htmlFor="linderoSur">Lindero Sur</Label>
                       <Input
                         id="linderoSur"
+                        value={loteDraft.lindero_sur || ""}
+                        onChange={(e) => setLoteDraft((s) => ({ ...s, lindero_sur: e.target.value }))}
                         disabled={formMode === "view"}
                         placeholder="Sur"
                       />
@@ -363,6 +419,8 @@ export function LotesTab({ catalogos, permisos }: LotesTabProps) {
                       <Label htmlFor="linderoEste">Lindero Este</Label>
                       <Input
                         id="linderoEste"
+                        value={loteDraft.lindero_este || ""}
+                        onChange={(e) => setLoteDraft((s) => ({ ...s, lindero_este: e.target.value }))}
                         disabled={formMode === "view"}
                         placeholder="Este"
                       />
@@ -371,6 +429,8 @@ export function LotesTab({ catalogos, permisos }: LotesTabProps) {
                       <Label htmlFor="linderoOeste">Lindero Oeste</Label>
                       <Input
                         id="linderoOeste"
+                        value={loteDraft.lindero_oeste || ""}
+                        onChange={(e) => setLoteDraft((s) => ({ ...s, lindero_oeste: e.target.value }))}
                         disabled={formMode === "view"}
                         placeholder="Oeste"
                       />

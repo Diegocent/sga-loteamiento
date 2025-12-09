@@ -4,6 +4,15 @@ from auth import token_required
 from datetime import datetime, date, timedelta
 from sqlalchemy import func, and_, or_
 import re
+import logging
+
+# Configurar logging para reportes
+logging.basicConfig(
+    level=logging.INFO,
+    format='[%(asctime)s] [%(levelname)s] [REPORTES] %(message)s',
+    datefmt='%Y-%m-%d %H:%M:%S'
+)
+logger = logging.getLogger(__name__)
 
 reportes_bp = Blueprint('reportes', __name__, url_prefix='/api/reportes')
 
@@ -11,11 +20,16 @@ reportes_bp = Blueprint('reportes', __name__, url_prefix='/api/reportes')
 @token_required
 def estado_cuenta(current_user):
     """GET /api/reportes/estado-cuenta - Genera reporte de estado de cuenta"""
+    logger.info(f'[ESTADO-CUENTA] Solicitud recibida - Usuario: {current_user.nombre}')
+    
     cliente_id = request.args.get('cliente_id', type=int)
     venta_id = request.args.get('venta_id', type=int)
     incluir = request.args.get('incluir', 'todas')  # todas, pendientes, pagadas
     
+    logger.debug(f'[ESTADO-CUENTA] Parámetros: cliente_id={cliente_id}, venta_id={venta_id}, incluir={incluir}')
+    
     if not cliente_id:
+        logger.warning(f'[ESTADO-CUENTA] Cliente requerido no proporcionado')
         return jsonify({'error': 'Cliente requerido'}), 400
     
     cliente = Cliente.query.get_or_404(cliente_id)
@@ -198,6 +212,8 @@ def estado_cuenta(current_user):
     # Ordenar cuotas por número
     cuotas_data.sort(key=lambda x: x['numero'])
     
+    logger.info(f'[ESTADO-CUENTA] Reporte generado exitosamente - Cuotas: {len(cuotas_data)}, Total adeudado: {total_adeudado}, Total pagado: {total_pagado}')
+    
     return jsonify({
         'cliente': {
             'nombre': f"{cliente.nombre} {cliente.apellido}"
@@ -280,8 +296,8 @@ def clientes_atrasados(current_user):
             intereses = sum(c.interes or 0 for c in cuotas_atrasadas)
             # Calcular IVA sobre intereses si aplica
             iva_intereses = 0
-            if venta.iva_interes and venta.iva_porcentaje:
-                iva_intereses = intereses * (venta.iva_porcentaje / 100)
+            if venta.iva_interes and intereses > 0:
+                iva_intereses = intereses * 0.10  # Siempre 10%
             total_deuda = importe_cuotas + iva_cuotas + intereses + iva_intereses
             
             clientes_dict[cliente.id] = {
@@ -341,6 +357,8 @@ def comision_vendedores(current_user):
         
         ventas_data = []
         total_vendedor = 0
+        total_comision_venta = 0  # Comisión total por venta
+        total_comision_cuotas = 0  # Comisión por cuotas pagadas
         
         for venta in ventas:
             lote = venta.lote
@@ -348,13 +366,58 @@ def comision_vendedores(current_user):
             if lote and lote.manzana and lote.manzana.fraccion:
                 fraccion_nombre = lote.manzana.fraccion.nombre or str(lote.manzana.fraccion.numero)
             
-            # Obtener cuotas pagadas para calcular comisiones
+            # Punto 14: Separar comisiones por venta y comisiones de vendedor
+            # Comisión por venta: importe_comision de la venta (comisión total)
+            comision_venta = venta.importe_comision or 0
+            total_comision_venta += comision_venta
+            
+            # Obtener cuotas pagadas para calcular comisiones de vendedor
             cuotas_pagadas = Cuota.query.join(Cobranza, Cuota.id == Cobranza.cuota_id).filter(
                 Cuota.venta_id == venta.id,
                 Cuota.estado == 'Pagada'
             ).all()
             
+            # Obtener cuotas_comision de la fracción si existe
+            cuotas_comision_fraccion = None
+            if lote and lote.manzana and lote.manzana.fraccion:
+                fraccion_obj = lote.manzana.fraccion
+                cuotas_comision_fraccion = fraccion_obj.cuotas_comision
+            
+            # Función para verificar si un número de cuota está en el rango
+            def cuota_en_rango(numero_cuota, rangos_str):
+                if not rangos_str or not rangos_str.strip():
+                    return True  # Si no hay restricción, todas las cuotas aplican
+                
+                try:
+                    # Parsear rangos: "1-3, 5-10" -> [(1,3), (5,10)]
+                    rangos = []
+                    partes = rangos_str.split(',')
+                    for parte in partes:
+                        parte = parte.strip()
+                        if '-' in parte:
+                            inicio, fin = parte.split('-')
+                            rangos.append((int(inicio.strip()), int(fin.strip())))
+                        else:
+                            # Si es un solo número, tratarlo como rango de 1 número
+                            num = int(parte.strip())
+                            rangos.append((num, num))
+                    
+                    # Verificar si el número de cuota está en algún rango
+                    for inicio, fin in rangos:
+                        if inicio <= numero_cuota <= fin:
+                            return True
+                    return False
+                except:
+                    # Si hay error al parsear, aplicar a todas las cuotas
+                    return True
+            
+            # Comisión de vendedor: calculada sobre cuotas pagadas
+            comision_cuotas_venta = 0
             for cuota in cuotas_pagadas:
+                # Verificar si esta cuota está en el rango de comisiones de la fracción
+                if not cuota_en_rango(cuota.numero_cuota, cuotas_comision_fraccion):
+                    continue  # Saltar esta cuota si no está en el rango
+                
                 cobranza = Cobranza.query.filter_by(cuota_id=cuota.id).first()
                 if cobranza:
                     # Calcular comisión sobre esta cuota
@@ -370,21 +433,27 @@ def comision_vendedores(current_user):
                         'porcentaje': venta.comision_porcentaje or 0,
                         'importe': cuota.capital or 0,
                         'fechaPago': cobranza.fecha_cobro.strftime('%d/%m/%Y'),
-                        'comision': comision_cuota
+                        'comision': comision_cuota,
+                        'comisionVenta': comision_venta,  # Comisión total por venta
+                        'comisionCuotas': comision_cuota  # Comisión por esta cuota
                     })
-                    total_vendedor += comision_cuota
+                    comision_cuotas_venta += comision_cuota
+                    total_comision_cuotas += comision_cuota
+            
+            total_vendedor += comision_cuotas_venta  # Sumar comisiones de cuotas
         
-        if ventas_data or total_vendedor > 0:
+        if ventas_data or total_vendedor > 0 or total_comision_venta > 0:
             comisiones_data.append({
                 'vendedor': vendedor.nombre,
                 'fraccion': '',
                 'manzana': '',
                 'ventas': ventas_data,
                 'totalFraccion': 0,
-                'totalVendedor': total_vendedor,
-                'totalGeneral': total_vendedor
+                'totalVendedor': total_vendedor,  # Comisiones de vendedor (por cuotas)
+                'totalComisionVenta': total_comision_venta,  # Comisiones por venta
+                'totalGeneral': total_vendedor + total_comision_venta  # Total general
             })
-            total_general += total_vendedor
+            total_general += total_vendedor + total_comision_venta
     
     # Actualizar total general en todos los registros
     for item in comisiones_data:
@@ -485,6 +554,10 @@ def saldo_fraccion(current_user):
     for lote in lotes:
         venta_activa = Venta.query.filter_by(lote_id=lote.id, estado='Vendido').first()
         
+        # Verificar si el lote está libre
+        estado_lote = (lote.estado or '').strip()
+        es_libre = estado_lote.lower() == 'libre' or estado_lote == ''
+        
         if venta_activa:
             # Contar cuotas no pagadas
             cuotas_no_pagadas = Cuota.query.filter_by(
@@ -501,10 +574,17 @@ def saldo_fraccion(current_user):
             monto_recaudar = sum(c.saldo or c.total or 0 for c in cuotas_pendientes)
             
             cliente_nombre = f"{venta_activa.cliente.nombre} {venta_activa.cliente.apellido}" if venta_activa.cliente else ''
+            precio_total = venta_activa.precio_neto or venta_activa.precio or 0
         else:
             cuotas_no_pagadas = 0
-            monto_recaudar = 0
             cliente_nombre = ''
+            precio_total = lote.precio or 0
+            
+            # Si el lote está libre, el monto a recaudar es el precio total del lote
+            if es_libre:
+                monto_recaudar = precio_total
+            else:
+                monto_recaudar = 0
         
         lotes_data.append({
             'manzana': lote.manzana.numero if lote.manzana else '',
@@ -513,7 +593,7 @@ def saldo_fraccion(current_user):
             'cliente': cliente_nombre,
             'cuotasNoPagadas': cuotas_no_pagadas,
             'montoARecaudar': monto_recaudar,
-            'precioTotal': venta_activa.precio_neto if venta_activa else 0
+            'precioTotal': precio_total
         })
     
     return jsonify({
@@ -525,7 +605,7 @@ def saldo_fraccion(current_user):
 @reportes_bp.route('/comparativo-cobranza', methods=['GET'])
 @token_required
 def comparativo_cobranza(current_user):
-    """GET /api/reportes/comparativo-cobranza - Comparativo de cobranza ideal vs real"""
+    """GET /api/reportes/comparativo-cobranza - Comparativo de cobranza ideal vs real por fracción"""
     fecha_desde = request.args.get('fecha_desde', type=str)
     fecha_hasta = request.args.get('fecha_hasta', type=str)
     
@@ -541,42 +621,86 @@ def comparativo_cobranza(current_user):
     # Obtener todas las ventas activas
     ventas = Venta.query.filter_by(estado='Vendido').all()
     
-    comparativo = []
-    meses = {}
+    # Estructura: {fraccion_id: {mes_key: {cobranzaIdeal, cobranzaReal}}}
+    fracciones_dict = {}
     
-    # Agrupar por mes
-    current = desde
-    while current <= hasta:
-        mes_key = current.strftime('%Y-%m')
-        if mes_key not in meses:
-            meses[mes_key] = {
-                'mes': current.strftime('%b/%Y'),
-                'cobranzaIdeal': 0,
-                'cobranzaReal': 0
-            }
-        current += timedelta(days=32)
-        current = current.replace(day=1)
-    
-    # Calcular cobranza ideal (cuotas que deberían haberse pagado)
+    # Calcular cobranza ideal (cuotas que deberían haberse pagado) agrupado por fracción
     for venta in ventas:
+        lote = venta.lote
+        if not lote or not lote.manzana or not lote.manzana.fraccion:
+            continue
+        
+        fraccion = lote.manzana.fraccion
+        fraccion_id = fraccion.id
+        fraccion_nombre = fraccion.nombre or str(fraccion.numero)
+        
+        if fraccion_id not in fracciones_dict:
+            fracciones_dict[fraccion_id] = {
+                'fraccion': fraccion_nombre,
+                'fraccionNumero': fraccion.numero,
+                'meses': {}
+            }
+        
         for cuota in venta.cuotas:
             if cuota.fecha_vencimiento >= desde and cuota.fecha_vencimiento <= hasta:
                 mes_key = cuota.fecha_vencimiento.strftime('%Y-%m')
-                if mes_key in meses:
-                    meses[mes_key]['cobranzaIdeal'] += cuota.total or 0
+                if mes_key not in fracciones_dict[fraccion_id]['meses']:
+                    fracciones_dict[fraccion_id]['meses'][mes_key] = {
+                        'mes': cuota.fecha_vencimiento.strftime('%b/%Y'),
+                        'cobranzaIdeal': 0,
+                        'cobranzaReal': 0
+                    }
+                fracciones_dict[fraccion_id]['meses'][mes_key]['cobranzaIdeal'] += cuota.total or 0
     
-    # Calcular cobranza real (cobranzas registradas)
+    # Calcular cobranza real (cobranzas registradas) agrupado por fracción
     cobranzas = Cobranza.query.filter(
         Cobranza.fecha_cobro >= desde,
         Cobranza.fecha_cobro <= hasta
     ).all()
     
     for cobranza in cobranzas:
+        cuota = cobranza.cuota if hasattr(cobranza, 'cuota') else Cuota.query.get(cobranza.cuota_id)
+        if not cuota:
+            continue
+        
+        venta = cuota.venta
+        lote = venta.lote if venta else None
+        
+        if not lote or not lote.manzana or not lote.manzana.fraccion:
+            continue
+        
+        fraccion_id = lote.manzana.fraccion.id
+        fraccion_nombre = lote.manzana.fraccion.nombre or str(lote.manzana.fraccion.numero)
+        
+        if fraccion_id not in fracciones_dict:
+            fracciones_dict[fraccion_id] = {
+                'fraccion': fraccion_nombre,
+                'fraccionNumero': lote.manzana.fraccion.numero,
+                'meses': {}
+            }
+        
         mes_key = cobranza.fecha_cobro.strftime('%Y-%m')
-        if mes_key in meses:
-            meses[mes_key]['cobranzaReal'] += cobranza.total_cobrado or 0
+        if mes_key not in fracciones_dict[fraccion_id]['meses']:
+            fracciones_dict[fraccion_id]['meses'][mes_key] = {
+                'mes': cobranza.fecha_cobro.strftime('%b/%Y'),
+                'cobranzaIdeal': 0,
+                'cobranzaReal': 0
+            }
+        fracciones_dict[fraccion_id]['meses'][mes_key]['cobranzaReal'] += cobranza.total_cobrado or 0
     
-    comparativo = list(meses.values())
+    # Convertir a lista de fracciones con sus meses
+    comparativo = []
+    for fraccion_id, data in fracciones_dict.items():
+        meses_list = list(data['meses'].values())
+        meses_list.sort(key=lambda x: x['mes'])
+        comparativo.append({
+            'fraccion': data['fraccion'],
+            'fraccionNumero': data['fraccionNumero'],
+            'meses': meses_list
+        })
+    
+    # Ordenar por número de fracción
+    comparativo.sort(key=lambda x: x['fraccionNumero'])
     
     return jsonify({
         'desde': desde.isoformat(),
@@ -655,8 +779,8 @@ def clientes_reclamo(current_user):
             iva_cuotas = sum(c.iva or 0 for c in cuotas_atrasadas)
             intereses = sum(c.interes or 0 for c in cuotas_atrasadas)
             iva_intereses = 0
-            if venta.iva_interes and venta.iva_porcentaje:
-                iva_intereses = intereses * (venta.iva_porcentaje / 100)
+            if venta.iva_interes and intereses > 0:
+                iva_intereses = intereses * 0.10  # Siempre 10%
             total_deuda = importe_cuotas + iva_cuotas + intereses + iva_intereses
             
             clientes_dict[cliente.id] = {
@@ -1228,10 +1352,10 @@ def rendicion_propietario(current_user):
         if fraccion.comision_administracion:
             comision = total_cobrado * (fraccion.comision_administracion / 100)
         
-        # Calcular IVA sobre interés si aplica
+        # Calcular IVA sobre interés - SIEMPRE 10% del monto de intereses
         iva_interes = 0
-        if venta.iva_interes and venta.iva_porcentaje:
-            iva_interes = interes * (venta.iva_porcentaje / 100)
+        if venta.iva_interes and interes > 0:
+            iva_interes = interes * 0.10  # Siempre 10%
         
         # Neto = Total - IVA Interés - Comisión
         neto = total_cobrado - iva_interes - comision
@@ -1440,20 +1564,14 @@ def consulta_fracciones(current_user):
 def cuadro_anual_ingresos(current_user):
     """GET /api/reportes/cuadro-anual-ingresos - Cuadro anual de ingresos"""
     anio = request.args.get('anio', type=int)
-    fraccion_id = request.args.get('fraccion_id', type=int)
     
     if not anio:
         anio = date.today().year
     
-    # Obtener todas las cobranzas del año
-    query = Cobranza.query.filter(
+    # Obtener TODAS las cobranzas del año (sin filtros de fracción)
+    cobranzas = Cobranza.query.filter(
         func.extract('year', Cobranza.fecha_cobro) == anio
-    )
-    
-    if fraccion_id:
-        query = query.join(Cuota).join(Venta).join(Lote).join(Manzana).filter(Manzana.fraccion_id == fraccion_id)
-    
-    cobranzas = query.all()
+    ).all()
     
     # Agrupar por mes
     ingresos_por_mes = {}

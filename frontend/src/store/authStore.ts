@@ -55,20 +55,8 @@ export const useAuthStore = create<AuthState>()(
             set({ user: usuarioNormalizado, isAuthenticated: true });
             return true;
           }
-          console.error("Login failed: No token in response", resp);
           return false;
         } catch (err: any) {
-          console.error("Login error:", err);
-          // Log más detalles del error
-          if (err.message) {
-            console.error("Error message:", err.message);
-          }
-          if (err.status) {
-            console.error("HTTP status:", err.status);
-          }
-          if (err.body) {
-            console.error("Error body:", err.body);
-          }
           return false;
         }
       },

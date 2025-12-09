@@ -39,7 +39,6 @@ export function Login() {
         setError("Usuario o contraseña incorrectos. Verifique sus credenciales.");
       }
     } catch (err: any) {
-      console.error("Error en login:", err);
       const errorMessage = err?.message || err?.body?.error || "Error al iniciar sesión. Verifique que el servidor esté corriendo.";
       setError(errorMessage);
     } finally {

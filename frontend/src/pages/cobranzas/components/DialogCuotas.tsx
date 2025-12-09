@@ -180,7 +180,6 @@ export function DialogCuotas({ ventaData, clienteData, cuotasSeleccionadas, onSe
         setCuotas([])
       }
     } catch (error) {
-      console.error("Error al cargar cuotas:", error)
       setCuotas([])
     } finally {
       setLoading(false)

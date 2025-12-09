@@ -78,13 +78,15 @@ export function FormularioCobranza({ onCancel, onSuccess, showNotification }: Fo
 
     const conceptoParts = cuotasUnicas.map((c) => {
       let monthName = ""
+      let year = ""
       if (c.fecha_vencimiento) {
         const date = new Date(c.fecha_vencimiento)
         const monthIndex = date.getMonth()
         const raw = monthNames[monthIndex] || ""
         monthName = raw ? raw.charAt(0).toUpperCase() + raw.slice(1) : ""
+        year = date.getFullYear().toString()
       }
-      return `nro ${c.numero_cuota} - mes ${monthName}`
+      return `nro ${c.numero_cuota} - mes ${monthName} ${year}`
     })
 
     setDatosPago((prev) => ({
@@ -246,9 +248,12 @@ export function FormularioCobranza({ onCancel, onSuccess, showNotification }: Fo
           const interes = Number(cuota.interes) || 0
           const iva = Number(cuota.iva) || 0
           
-          // Calcular IVA 5% y 10% (asumiendo que el IVA es 10% por defecto)
-          // Si necesitas diferenciar, puedes ajustar esta lógica
-          const iva10 = iva
+          // Calcular IVA 5% y 10%
+          // El interés siempre va en columna 10% (punto 25)
+          // IVA sobre capital: puede ser 5% o 10% según la venta
+          const ivaCapital = iva
+          const ivaInteres = interes > 0 ? interes * 0.10 : 0  // IVA sobre interés siempre 10%
+          const iva10 = ivaCapital + ivaInteres  // Total IVA 10% (capital + interés)
           const iva5 = 0
           const exentas = 0
           
@@ -258,7 +263,7 @@ export function FormularioCobranza({ onCancel, onSuccess, showNotification }: Fo
             precioUnitario: capital + interes + iva,
             exentas: exentas,
             iva5: iva5,
-            iva10: iva10
+            iva10: iva10  // Interés va en columna 10%
           }
         })
 

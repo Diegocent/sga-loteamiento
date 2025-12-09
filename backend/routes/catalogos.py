@@ -50,6 +50,17 @@ def create_fraccion(current_user):
     """POST /api/catalogos/fracciones - Crea nueva fracción"""
     data = request.get_json()
     numero = data.get('numero')
+    nombre = data.get('nombre')
+
+    # Validar campos obligatorios
+    errors = {}
+    if not numero or (isinstance(numero, str) and not numero.strip()):
+        errors['numero'] = 'El número de fracción es obligatorio'
+    if not nombre or (isinstance(nombre, str) and not nombre.strip()):
+        errors['nombre'] = 'El nombre de fracción es obligatorio'
+    
+    if errors:
+        return jsonify({'errors': errors}), 400
 
     # If a fraccion with the same numero exists, treat POST as upsert -> perform update
     if numero is not None:
@@ -137,6 +148,18 @@ def update_fraccion(current_user, id):
     """PUT /api/catalogos/fracciones/<id> - Actualiza fracción"""
     fraccion = Fraccion.query.get_or_404(id)
     data = request.get_json()
+    
+    # Validar campos obligatorios
+    errors = {}
+    numero = data.get('numero', fraccion.numero)
+    nombre = data.get('nombre', fraccion.nombre)
+    if not numero or (isinstance(numero, str) and not numero.strip()):
+        errors['numero'] = 'El número de fracción es obligatorio'
+    if not nombre or (isinstance(nombre, str) and not nombre.strip()):
+        errors['nombre'] = 'El nombre de fracción es obligatorio'
+    
+    if errors:
+        return jsonify({'errors': errors}), 400
     
     for key, value in data.items():
         if not hasattr(fraccion, key):
@@ -960,6 +983,11 @@ def create_usuario(current_user):
     """POST /api/catalogos/usuarios - Crea nuevo usuario"""
     data = request.get_json()
     
+    # Validar que el password no esté vacío
+    password = data.get('password')
+    if not password or (isinstance(password, str) and not password.strip()):
+        return jsonify({'errors': {'password': 'La contraseña es obligatoria'}}), 400
+    
     usuario = Usuario(
         usuario=data.get('usuario'),
         nombre=data.get('nombre'),
@@ -967,7 +995,7 @@ def create_usuario(current_user):
         nivel_acceso=data.get('nivel_acceso', 4),
         activo=data.get('activo', True)
     )
-    usuario.set_password(data.get('password'))
+    usuario.set_password(password)
     
     db.session.add(usuario)
     db.session.commit()
@@ -982,11 +1010,14 @@ def update_usuario(current_user, id):
     data = request.get_json()
     errors = {}
 
-    # password: validate length if provided
+    # password: solo actualizar si se proporciona y no está vacío
     if 'password' in data:
-        pw = data.get('password')
-        if not pw or len(str(pw)) < 6:
-            errors['password'] = 'La contraseña debe tener al menos 6 caracteres'
+        password = data.get('password')
+        if password and isinstance(password, str) and password.strip():
+            if len(password.strip()) < 6:
+                errors['password'] = 'La contraseña debe tener al menos 6 caracteres'
+            else:
+                usuario.set_password(password)
 
     # usuario (login) should not be changed via update — reject attempts explicitly
     if 'usuario' in data:

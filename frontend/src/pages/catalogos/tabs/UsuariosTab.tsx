@@ -18,6 +18,7 @@ import { Save, Plus } from "lucide-react";
 import { apiService } from "@/services/api";
 import { usuariosColumns } from "../columns";
 import type { CatalogosContextValue } from "../types";
+import { useAuthStore } from "@/store/authStore";
 
 interface UsuariosTabProps {
   catalogos: CatalogosContextValue;
@@ -31,6 +32,10 @@ interface UsuariosTabProps {
 }
 
 export function UsuariosTab({ catalogos, permisos }: UsuariosTabProps) {
+  const { user } = useAuthStore();
+  const nivelAcceso = user?.nivelAcceso || (user as any)?.nivel_acceso || 4;
+  const isAdmin = nivelAcceso === 1;
+  
   const {
     showForm,
     usuarios,
@@ -55,13 +60,19 @@ export function UsuariosTab({ catalogos, permisos }: UsuariosTabProps) {
   } = catalogos;
 
   const handleSave = async () => {
-    const payload = {
+    const password = (document.getElementById("passwordUsuario") as HTMLInputElement)?.value || "";
+    const payload: any = {
       usuario: (document.getElementById("usuarioLogin") as HTMLInputElement).value,
       nombre: (document.getElementById("nombreUsuario") as HTMLInputElement).value,
       iniciales: (document.getElementById("inicialesUsuario") as HTMLInputElement).value,
       nivel_acceso: Number(usuarioNivelAcceso || getValue("nivelAcceso") || 4),
       activo: usuarioActivo,
     };
+    
+    // Solo incluir password si se está creando o si es admin editando
+    if (formMode === "create" || (formMode === "edit" && isAdmin && password)) {
+      payload.password = password;
+    }
 
     const updateUsuarioFn = async () => {
       await apiService.updateUsuario(currentRecord.id, payload);
@@ -184,6 +195,26 @@ export function UsuariosTab({ catalogos, permisos }: UsuariosTabProps) {
                 />
                 <Label htmlFor="usuarioActivo">Activo</Label>
               </div>
+
+              {/* Campo de contraseña: siempre visible al crear, solo admin puede editar */}
+              {(formMode === "create" || (formMode === "edit" && isAdmin)) && (
+                <div className="space-y-2">
+                  <Label htmlFor="passwordUsuario">
+                    Contraseña {formMode === "create" ? "*" : ""}
+                  </Label>
+                  <Input
+                    id="passwordUsuario"
+                    type="password"
+                    placeholder={formMode === "create" ? "Ingrese la contraseña" : "Dejar vacío para no cambiar"}
+                    disabled={formMode === "view"}
+                  />
+                  {formMode === "edit" && (
+                    <p className="text-sm text-muted-foreground">
+                      Dejar vacío para mantener la contraseña actual
+                    </p>
+                  )}
+                </div>
+              )}
             </CardContent>
           </Card>
 

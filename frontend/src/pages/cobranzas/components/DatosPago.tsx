@@ -57,7 +57,6 @@ export function DatosPago({
           onDatosPagoChange({ ...datosPago, cobrador_id: "oficina" })
         }
       } catch (error) {
-        console.error("Error al cargar cobradores:", error)
         // Si hay error, al menos mostrar "Oficina"
         const oficinaOption = { id: "oficina", nombre: "Oficina", codigo: "0" }
         setCobradores([oficinaOption])

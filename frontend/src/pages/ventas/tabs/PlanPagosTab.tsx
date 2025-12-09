@@ -83,10 +83,10 @@ export function PlanPagosTab({ data, onChange, datosFinancieros, readOnly = fals
 
     // Solo generar si tenemos los 3 campos y datos financieros
     if (cantidadCuotas && cantidadCuotas > 0 && fechaInicio && diaVencimiento && datosFinancieros && !readOnly) {
-      // Calcular precio base (con descuento si aplica)
+      // Calcular precio base (con descuento si aplica - ahora es monto directo)
       let precioBase = datosFinancieros.precio || 0
       if (datosFinancieros.aplicarDescuento && datosFinancieros.descuento) {
-        precioBase = precioBase - (precioBase * datosFinancieros.descuento / 100)
+        precioBase = precioBase - Number(datosFinancieros.descuento)
       }
 
       // Capital por cuota

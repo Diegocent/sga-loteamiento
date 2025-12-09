@@ -209,8 +209,14 @@ def create_cobranza(current_user):
     # Actualizar cuota
     cuota = Cuota.query.get(cobranza.cuota_id)
     if cuota:
-        cuota.estado = 'Pagada'
-        cobranza.nuevo_saldo = 0
+        # Verificar que el saldo sea 0 o muy cercano antes de marcar como pagada
+        nuevo_saldo = cuota.saldo if cuota.saldo is not None else cuota.total
+        nuevo_saldo = max(0, (nuevo_saldo or 0) - (cobranza.importe_cuota or 0))
+        cuota.saldo = nuevo_saldo
+        if nuevo_saldo <= 0.01:
+            cuota.estado = 'Pagada'
+            cuota.saldo = 0
+        cobranza.nuevo_saldo = nuevo_saldo
     
     db.session.add(cobranza)
     db.session.commit()
@@ -222,15 +228,24 @@ def create_cobranza(current_user):
 def get_cuotas_vencidas(current_user):
     """GET /api/cobranzas/cuotas-vencidas - Obtiene cuotas pendientes y venta activa"""
     fraccion_id = request.args.get('fraccion_id', type=int)
-    manzana_num = request.args.get('manzana', type=int)
+    manzana_param = request.args.get('manzana')
     lote_num = request.args.get('lote', type=int)
     
-    if not (fraccion_id and manzana_num and lote_num):
+    if not (fraccion_id and manzana_param and lote_num):
         return jsonify({'error': 'Fracción, manzana y lote requeridos'}), 400
     
     from models import Manzana, Lote
     
-    manzana = Manzana.query.filter_by(fraccion_id=fraccion_id, numero=manzana_num).first()
+    # Manejar manzana que puede ser número o string (ej: "1A", "B2")
+    # Intentar convertir a int, si falla usar el string directamente
+    try:
+        manzana_num = int(manzana_param)
+        manzana = Manzana.query.filter_by(fraccion_id=fraccion_id, numero=manzana_num).first()
+    except (ValueError, TypeError):
+        # Si tiene letras, buscar por string
+        manzana = Manzana.query.filter_by(fraccion_id=fraccion_id).filter(
+            Manzana.numero == str(manzana_param)
+        ).first()
     if not manzana:
         return jsonify({'error': 'Manzana no encontrada'}), 404
     
@@ -339,8 +354,19 @@ def registrar_cobranzas_multiples(current_user):
 
             # Obtener los valores a cobrar (lo que realmente se está pagando)
             capital = float(cuota_info.get('capital') if cuota_info.get('capital') is not None else cuota.capital or 0)
-            interes = float(cuota_info.get('interes') if cuota_info.get('interes') is not None else cuota.interes or 0)
             iva = float(cuota_info.get('iva') if cuota_info.get('iva') is not None else cuota.iva or 0)
+            
+            # Intereses solo moratorios: calcular sobre capital con IVA solo si la cuota está vencida
+            interes = 0
+            if cuota.fecha_vencimiento and fecha_cobro > cuota.fecha_vencimiento:
+                # Cuota vencida: calcular interés moratorio sobre (capital + iva)
+                venta = cuota.venta
+                if venta and venta.porcentaje_interes and venta.cobrar_interes:
+                    base_interes = capital + iva  # Calcular sobre capital con IVA
+                    interes = base_interes * (venta.porcentaje_interes / 100)
+            else:
+                # Si el frontend envía interés explícitamente, usarlo (para compatibilidad)
+                interes = float(cuota_info.get('interes') if cuota_info.get('interes') is not None else 0)
             otros_cargos = float(cuota_info.get('otros_cargos') or 0)
             descuento_capital = float(cuota_info.get('descuento_capital') or 0)
             descuento_interes = float(cuota_info.get('descuento_interes') or 0)
