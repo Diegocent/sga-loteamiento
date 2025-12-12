@@ -4,6 +4,27 @@ from datetime import datetime, date
 from models import db, Fraccion, Manzana, Lote, Cliente, Vendedor, Cobrador, TipoComision, Usuario, Pais, Interes, Venta, Cobranza, CierreCaja
 from auth import token_required, admin_required, supervisor_required
 
+def ensure_unique_initials(model_class, initials, exclude_id=None):
+    """Helper: Ensure initials are unique for the given model.
+    If duplicates exist, appends a number (e.g., LV -> LV1 -> LV2).
+    """
+    if not initials:
+        return initials
+    
+    base_initials = initials
+    counter = 1
+    
+    while True:
+        query = model_class.query.filter_by(iniciales=initials)
+        if exclude_id:
+            query = query.filter(model_class.id != exclude_id)
+            
+        if not query.first():
+            return initials
+            
+        initials = f"{base_initials}{counter}"
+        counter += 1
+
 catalogos_bp = Blueprint('catalogos', __name__, url_prefix='/api/catalogos')
 
 
@@ -62,44 +83,11 @@ def create_fraccion(current_user):
     if errors:
         return jsonify({'errors': errors}), 400
 
-    # If a fraccion with the same numero exists, treat POST as upsert -> perform update
+    # If a fraccion with the same numero exists, return error
     if numero is not None:
         existing = Fraccion.query.filter_by(numero=numero).first()
         if existing:
-            # update fields from payload
-            try:
-                existing.nombre = data.get('nombre', existing.nombre)
-                existing.distrito = data.get('distrito', existing.distrito)
-                existing.departamento = data.get('departamento', existing.departamento)
-                existing.numero_finca = data.get('numero_finca', existing.numero_finca)
-                existing.numero_padron = data.get('numero_padron', existing.numero_padron)
-                existing.cantidad_manzanas = data.get('cantidad_manzanas', existing.cantidad_manzanas)
-                existing.cantidad_lotes = data.get('cantidad_lotes', existing.cantidad_lotes)
-                existing.superficie_lotes = data.get('superficie_lotes', existing.superficie_lotes)
-                existing.superficie_calles = data.get('superficie_calles', existing.superficie_calles)
-                existing.superficie_plaza = data.get('superficie_plaza', existing.superficie_plaza)
-                existing.resolucion_municipal = data.get('resolucion_municipal', existing.resolucion_municipal)
-                # Coerce fecha_resolucion to a Python date object (SQLite Date accepts date objects)
-                parsed = _parse_date(data.get('fecha_resolucion', existing.fecha_resolucion))
-                if parsed is not None:
-                    existing.fecha_resolucion = parsed
-                else:
-                    # if payload explicitly sent empty string or null, set None
-                    if data.get('fecha_resolucion') in (None, ""):
-                        existing.fecha_resolucion = None
-                existing.propietarios = data.get('propietarios', existing.propietarios)
-                existing.comision_administracion = data.get('comision_administracion', existing.comision_administracion)
-                existing.comision_venta = data.get('comision_venta', existing.comision_venta)
-                existing.cuotas_comision = data.get('cuotas_comision', existing.cuotas_comision)
-                existing.notas = data.get('notas', existing.notas)
-                db.session.commit()
-                return jsonify(existing.to_dict()), 200
-            except IntegrityError as ie:
-                db.session.rollback()
-                return jsonify({'errors': {'numero': 'Número de fracción en conflicto'}}), 400
-            except Exception as e:
-                db.session.rollback()
-                return jsonify({'error': 'Error al actualizar fracción', 'detail': str(e)}), 500
+            return jsonify({'errors': {'numero': 'Número de fracción ya existe'}}), 400
 
     # Otherwise create a new record
     fraccion = Fraccion(
@@ -157,6 +145,11 @@ def update_fraccion(current_user, id):
         errors['numero'] = 'El número de fracción es obligatorio'
     if not nombre or (isinstance(nombre, str) and not nombre.strip()):
         errors['nombre'] = 'El nombre de fracción es obligatorio'
+    
+    # Check unique numero if changed
+    if numero != fraccion.numero:
+        if Fraccion.query.filter_by(numero=numero).first():
+            errors['numero'] = 'Número de fracción ya existe'
     
     if errors:
         return jsonify({'errors': errors}), 400
@@ -245,6 +238,10 @@ def create_lote(current_user):
         manzana = Manzana(fraccion_id=fraccion_id, numero=manzana_num)
         db.session.add(manzana)
         db.session.commit()
+
+    # Check for duplicate Lote in this Manzana
+    if Lote.query.filter_by(manzana_id=manzana.id, numero=data.get('numero')).first():
+        return jsonify({'error': 'Ya existe un lote con este número en la manzana seleccionada'}), 400
 
     lote = Lote(
         manzana_id=manzana.id,
@@ -352,6 +349,16 @@ def update_lote(current_user, id):
 
         lote.manzana_id = manzana.id
 
+    # Check for duplicate Lote if numero or manzana changed
+    new_numero = data.get('numero', lote.numero)
+    new_manzana_id = lote.manzana_id
+    
+    # Only check if something relevant changed
+    if new_numero != lote.numero or manzana_num is not None:
+        existing = Lote.query.filter_by(manzana_id=new_manzana_id, numero=new_numero).first()
+        if existing and existing.id != lote.id:
+            return jsonify({'error': 'Ya existe un lote con este número en la manzana seleccionada'}), 400
+
     # If only fraccion_id provided (no manzana change), we don't change manzana_id automatically
     # (changing fraccion without specifying manzana could leave lote in inconsistent state).
 
@@ -407,6 +414,12 @@ def create_cliente(current_user):
     # Normalize fecha_nacimiento if provided
     fecha_nac = _parse_date(data.get('fecha_nacimiento'))
 
+    # Check unique cedula
+    cedula = data.get('cedula')
+    if cedula:
+        if Cliente.query.filter_by(cedula=cedula).first():
+            return jsonify({'errors': {'cedula': 'Cédula ya registrada'}}), 400
+
     # Allow 'pais' to be sent as id or name. If id provided, resolve to name.
     pais_val = data.get('pais')
     pais_name = None
@@ -430,6 +443,7 @@ def create_cliente(current_user):
         pais=pais_name or data.get('pais'),
         estado_civil=data.get('estado_civil'),
         sexo=data.get('sexo'),
+        ciudad=data.get('ciudad'),
         titulo=data.get('titulo'),
         direccion_particular=data.get('direccion_particular'),
         telefono_particular=data.get('telefono_particular'),
@@ -548,6 +562,13 @@ def update_cliente(current_user, id):
     cliente = Cliente.query.get_or_404(id)
     data = request.get_json()
     
+    # Check unique cedula if changed
+    if 'cedula' in data:
+        new_cedula = data.get('cedula')
+        if new_cedula and new_cedula != cliente.cedula:
+            if Cliente.query.filter_by(cedula=new_cedula).first():
+                return jsonify({'errors': {'cedula': 'Cédula ya registrada'}}), 400
+    
     for key, value in data.items():
         if not hasattr(cliente, key):
             continue
@@ -620,7 +641,7 @@ def create_vendedor(current_user):
         cedula=cedula,
         direccion=data.get('direccion'),
         telefono=data.get('telefono'),
-        iniciales=data.get('iniciales'),
+        iniciales=ensure_unique_initials(Vendedor, data.get('iniciales')),
         activo=data.get('activo', True)
     )
 
@@ -666,8 +687,17 @@ def update_vendedor(current_user, id):
     vendedor = Vendedor.query.get_or_404(id)
     data = request.get_json()
 
+    # Check unique cedula if changed
+    if 'cedula' in data:
+        new_cedula = data.get('cedula')
+        if new_cedula and new_cedula != vendedor.cedula:
+            if Vendedor.query.filter_by(cedula=new_cedula).first():
+                return jsonify({'errors': {'cedula': 'Cédula ya registrada'}}), 400
+
     for key, value in data.items():
         if hasattr(vendedor, key):
+            if key == 'iniciales':
+                value = ensure_unique_initials(Vendedor, value, exclude_id=id)
             setattr(vendedor, key, value)
 
     db.session.commit()
@@ -711,7 +741,8 @@ def create_cobrador(current_user):
         cedula=cedula,
         direccion=data.get('direccion'),
         telefono=data.get('telefono'),
-        iniciales=data.get('iniciales'),
+
+        iniciales=ensure_unique_initials(Cobrador, data.get('iniciales')),
         activo=data.get('activo', True)
     )
 
@@ -757,8 +788,17 @@ def update_cobrador(current_user, id):
     cobrador = Cobrador.query.get_or_404(id)
     data = request.get_json()
 
+    # Check unique cedula if changed
+    if 'cedula' in data:
+        new_cedula = data.get('cedula')
+        if new_cedula and new_cedula != cobrador.cedula:
+            if Cobrador.query.filter_by(cedula=new_cedula).first():
+                return jsonify({'errors': {'cedula': 'Cédula ya registrada'}}), 400
+
     for key, value in data.items():
         if hasattr(cobrador, key):
+            if key == 'iniciales':
+                value = ensure_unique_initials(Cobrador, value, exclude_id=id)
             setattr(cobrador, key, value)
 
     db.session.commit()
@@ -807,6 +847,11 @@ def create_tipo_comision(current_user):
     fecha_desde_raw = data.get('fecha_desde')
     provided_codigo = data.get('codigo')
 
+    # Check unique codigo
+    if provided_codigo:
+        if TipoComision.query.filter_by(codigo=provided_codigo).first():
+            errors['codigo'] = 'Código de comisión ya existe'
+
     # descripcion: optional but trim if provided
     if descripcion is not None and not str(descripcion).strip():
         errors['descripcion'] = 'Descripcion no puede estar vacía'
@@ -820,14 +865,13 @@ def create_tipo_comision(current_user):
         except Exception:
             errors['porcentaje'] = 'Porcentaje debe ser un número'
 
-    # cuotas: optional but if present coerce to int
+    # cuotas: string con formato "1-2-3" o "1,2,3" o vacío
+    # Ya no intentamos convertir a entero, se guarda como string
     if cuotas is None or cuotas == '':
         cuotas_val = None
     else:
-        try:
-            cuotas_val = int(cuotas)
-        except Exception:
-            errors['cuotas'] = 'Cuotas debe ser un entero'
+        # Guardar como string, el formato puede ser "1-2-3" para cuotas individuales
+        cuotas_val = str(cuotas).strip()
 
     # fecha_desde: accept ISO date string YYYY-MM-DD or a date object
     fecha_desde_val = None
@@ -898,16 +942,14 @@ def update_tipo_comision(current_user, id):
     else:
         pct_val = tipo.porcentaje
 
-    # cuotas: must be integer if provided
+    # cuotas: string con formato "1-2-3" o "1,2,3"
     if 'cuotas' in data:
         c = data.get('cuotas')
         if c in (None, ""):
             cuotas_val = None
         else:
-            try:
-                cuotas_val = int(c)
-            except Exception:
-                errors['cuotas'] = 'Cuotas debe ser un entero'
+            # Guardar como string, el formato puede ser "1-2-3" para cuotas individuales
+            cuotas_val = str(c).strip()
     else:
         cuotas_val = tipo.cuotas
 
@@ -984,14 +1026,20 @@ def create_usuario(current_user):
     data = request.get_json()
     
     # Validar que el password no esté vacío
-    password = data.get('password')
     if not password or (isinstance(password, str) and not password.strip()):
         return jsonify({'errors': {'password': 'La contraseña es obligatoria'}}), 400
     
+    # Check unique cedula
+    cedula = data.get('cedula')
+    if cedula:
+        if Usuario.query.filter_by(cedula=cedula).first():
+            return jsonify({'errors': {'cedula': 'Cédula ya registrada'}}), 400
+
     usuario = Usuario(
         usuario=data.get('usuario'),
         nombre=data.get('nombre'),
-        iniciales=data.get('iniciales'),
+        cedula=cedula,
+        iniciales=ensure_unique_initials(Usuario, data.get('iniciales')),
         nivel_acceso=data.get('nivel_acceso', 4),
         activo=data.get('activo', True)
     )
@@ -1009,6 +1057,13 @@ def update_usuario(current_user, id):
     usuario = Usuario.query.get_or_404(id)
     data = request.get_json()
     errors = {}
+
+    # Check unique cedula if changed
+    if 'cedula' in data:
+        new_cedula = data.get('cedula')
+        if new_cedula and new_cedula != usuario.cedula:
+            if Usuario.query.filter_by(cedula=new_cedula).first():
+                errors['cedula'] = 'Cédula ya registrada'
 
     # password: solo actualizar si se proporciona y no está vacío
     if 'password' in data:
@@ -1034,10 +1089,7 @@ def update_usuario(current_user, id):
             errors['nivel_acceso'] = 'Nivel de acceso debe ser un número entero'
 
     # iniciales: optional string, max length 3
-    if 'iniciales' in data:
-        ini = data.get('iniciales')
-        if ini is not None and len(str(ini)) > 3:
-            errors['iniciales'] = 'Iniciales no puede tener más de 3 caracteres'
+
 
     # activo: coerce to boolean if provided
     if 'activo' in data:
@@ -1062,6 +1114,10 @@ def update_usuario(current_user, id):
                         setattr(usuario, key, int(value))
                     elif key == 'activo':
                         setattr(usuario, key, bool(value))
+                    elif key == 'iniciales':
+                        setattr(usuario, key, ensure_unique_initials(Usuario, value, exclude_id=id))
+                    elif key == 'cedula':
+                        setattr(usuario, key, value)
                     else:
                         setattr(usuario, key, value)
                 except Exception:

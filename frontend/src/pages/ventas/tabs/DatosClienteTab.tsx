@@ -258,11 +258,11 @@ export function DatosClienteTab({ data, onChange, readOnly = false }: DatosClien
 
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
-                  <Label>Nombre *</Label>
+                  <Label>Nombre <span className="text-red-500">*</span></Label>
                   <Input value={data.nombre || ""} readOnly />
                 </div>
                 <div className="space-y-2">
-                  <Label>Apellido *</Label>
+                  <Label>Apellido <span className="text-red-500">*</span></Label>
                   <Input value={data.apellido || ""} readOnly />
                 </div>
               </div>
@@ -285,7 +285,14 @@ export function DatosClienteTab({ data, onChange, readOnly = false }: DatosClien
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <Label>Sexo</Label>
-                  <RadioGroup value={(data.sexo || "").toLowerCase() || "masculino"} disabled>
+                  <RadioGroup
+                    value={(() => {
+                      const s = (data.sexo || "").toLowerCase();
+                      if (s === "f" || s === "femenino") return "femenino";
+                      return "masculino";
+                    })()}
+                    disabled
+                  >
                     <div className="flex items-center space-x-2">
                       <RadioGroupItem value="masculino" id="masculino" />
                       <Label htmlFor="masculino">Masculino</Label>
@@ -362,7 +369,7 @@ export function DatosClienteTab({ data, onChange, readOnly = false }: DatosClien
               <CardContent className="space-y-4">
                 <div className="grid grid-cols-3 gap-4">
                   <div className="space-y-2">
-                    <Label htmlFor="modalNombreCliente">Nombre *</Label>
+                    <Label htmlFor="modalNombreCliente">Nombre <span className="text-red-500">*</span></Label>
                     <Input
                       id="modalNombreCliente"
                       placeholder="Juan"
@@ -380,7 +387,7 @@ export function DatosClienteTab({ data, onChange, readOnly = false }: DatosClien
                     />
                   </div>
                   <div className="space-y-2">
-                    <Label htmlFor="modalCiCliente">C.I. Nº *</Label>
+                    <Label htmlFor="modalCiCliente">C.I. Nº <span className="text-red-500">*</span></Label>
                     <Input
                       id="modalCiCliente"
                       placeholder="1.234.567"

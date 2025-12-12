@@ -389,24 +389,46 @@ def comision_vendedores(current_user):
                     return True  # Si no hay restricción, todas las cuotas aplican
                 
                 try:
-                    # Parsear rangos: "1-3, 5-10" -> [(1,3), (5,10)]
-                    rangos = []
-                    partes = rangos_str.split(',')
-                    for parte in partes:
-                        parte = parte.strip()
-                        if '-' in parte:
-                            inicio, fin = parte.split('-')
-                            rangos.append((int(inicio.strip()), int(fin.strip())))
-                        else:
-                            # Si es un solo número, tratarlo como rango de 1 número
-                            num = int(parte.strip())
-                            rangos.append((num, num))
+                    # Soportar múltiples formatos:
+                    # Formato 1: "1-2-3" (cuotas individuales separadas por guión)
+                    # Formato 2: "1,2,3" (cuotas individuales separadas por coma)
+                    # Formato 3: "1-3" (rango de cuotas del 1 al 3)
+                    # Formato 4: "1,2,5-8,10" (mixto con comas)
                     
-                    # Verificar si el número de cuota está en algún rango
-                    for inicio, fin in rangos:
-                        if inicio <= numero_cuota <= fin:
-                            return True
-                    return False
+                    cuotas_permitidas = set()
+                    
+                    # Detectar si es formato de guiones múltiples (cuotas individuales)
+                    # Contar guiones: si hay más de 1 guión, son cuotas individuales
+                    if rangos_str.count('-') > 1 and ',' not in rangos_str:
+                        # Formato "1-2-3" - cuotas individuales separadas por guión
+                        partes = rangos_str.split('-')
+                        for parte in partes:
+                            parte = parte.strip()
+                            if parte:
+                                cuotas_permitidas.add(int(parte))
+                    elif ',' in rangos_str:
+                        # Formato con comas: "1,2,3" o "1-3,5-8"
+                        partes = rangos_str.split(',')
+                        for parte in partes:
+                            parte = parte.strip()
+                            if '-' in parte:
+                                # Es un rango
+                                inicio, fin = parte.split('-')
+                                for i in range(int(inicio.strip()), int(fin.strip()) + 1):
+                                    cuotas_permitidas.add(i)
+                            else:
+                                # Es un número individual
+                                cuotas_permitidas.add(int(parte))
+                    elif '-' in rangos_str:
+                        # Formato "1-3" - un solo rango
+                        inicio, fin = rangos_str.split('-')
+                        for i in range(int(inicio.strip()), int(fin.strip()) + 1):
+                            cuotas_permitidas.add(i)
+                    else:
+                        # Un solo número
+                        cuotas_permitidas.add(int(rangos_str.strip()))
+                    
+                    return numero_cuota in cuotas_permitidas
                 except:
                     # Si hay error al parsear, aplicar a todas las cuotas
                     return True

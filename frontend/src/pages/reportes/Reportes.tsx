@@ -496,7 +496,7 @@ export function Reportes() {
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="space-y-2">
-            <Label htmlFor="tipoReporte">Tipo de Reporte *</Label>
+            <Label htmlFor="tipoReporte">Tipo de Reporte <span className="text-red-500">*</span></Label>
             <Select value={tipoReporte} onValueChange={setTipoReporte}>
               <SelectTrigger id="tipoReporte">
                 <SelectValue placeholder="Seleccionar tipo de reporte" />
@@ -632,7 +632,7 @@ export function Reportes() {
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="space-y-2">
-              <Label htmlFor="clienteEstado">Cliente *</Label>
+              <Label htmlFor="clienteEstado">Cliente <span className="text-red-500">*</span></Label>
               <Select value={filtrosEspecificos.clienteEstado} onValueChange={(val) => setFiltrosEspecificos({...filtrosEspecificos, clienteEstado: val})}>
                 <SelectTrigger id="clienteEstado">
                   <SelectValue placeholder="Seleccionar cliente" />
@@ -678,7 +678,7 @@ export function Reportes() {
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="space-y-2">
-              <Label htmlFor="clienteRegistroLotes">Cliente *</Label>
+              <Label htmlFor="clienteRegistroLotes">Cliente <span className="text-red-500">*</span></Label>
               <Select value={filtrosEspecificos.clienteEstado} onValueChange={(val) => setFiltrosEspecificos({...filtrosEspecificos, clienteEstado: val})}>
                 <SelectTrigger id="clienteRegistroLotes">
                   <SelectValue placeholder="Seleccionar cliente" />

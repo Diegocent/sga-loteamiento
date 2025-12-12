@@ -115,205 +115,80 @@ export function useCatalogos(): CatalogosContextValue {
     window.setTimeout(() => setNotification({ type: null, message: "" }), 4000);
   };
 
-  // Helper functions
-  const getEl = (id: string) => document.getElementById(id) as any | null;
+  // Helper para obtener valores - mantenido por compatibilidad pero los tabs ya no lo usan
   const getValue = (id: string) => {
-    const el = getEl(id);
-    if (!el) return "";
-    if ("value" in el) return (el as any).value;
-    try {
-      if ((el as any).dataset && (el as any).dataset.value !== undefined) {
-        return (el as any).dataset.value ?? "";
-      }
-    } catch (e) {}
-    return el.textContent ?? "";
-  };
-  const getNumber = (id: string) => {
-    const v = getValue(id);
-    const n = Number(v);
-    return Number.isFinite(n) ? n : 0;
-  };
-  const getChecked = (id: string) => {
-    const el = getEl(id);
-    if (!el) return false;
-    if ("checked" in el) return Boolean((el as any).checked);
-    return false;
+    // Esta función ya no debería usarse, los tabs manejan sus propios estados
+    return "";
   };
 
-  const setElValue = (id: string, value: any, disable?: boolean) => {
-    const el = getEl(id);
-    if (!el) return;
-    try {
-      if ("value" in el) {
-        (el as any).value = value ?? "";
-      } else {
-        try {
-          (el as any).dataset = (el as any).dataset || {};
-          (el as any).dataset.value = value ?? "";
-        } catch (e) {}
-        try {
-          const textChild = el.querySelector && el.querySelector('span');
-          if (textChild && 'textContent' in textChild) {
-            textChild.textContent = value ?? "";
-          } else if ('textContent' in el) {
-            el.textContent = value ?? "";
-          }
-        } catch (e) {}
-      }
-      if ("checked" in el) (el as any).checked = Boolean(value);
-      if (typeof disable === "boolean") (el as any).disabled = disable;
-    } catch (e) {}
-  };
-
+  // Función para establecer estados React cuando se ve/edita un registro
+  // Los inputs ahora son controlados por cada Tab via useEffect
+  // Esta función solo establece estados React que los tabs necesitan
   const populateFormFields = (
     tab: TabName,
     record: any,
-    mode: "view" | "edit" | "create"
+    _mode: "view" | "edit" | "create"
   ) => {
     if (!record) return;
-    const disabled = mode === "view";
 
     switch (tab) {
       case "fracciones": {
-        setElValue("numeroFraccion", record.numero ?? record.id ?? "", disabled);
-        setElValue("nombreFraccion", record.nombre ?? "", disabled);
+        // Establecer estados React para Selects controlados
         try {
           const depVal = (record.departamento || "") as string;
           const depKey = Object.keys(DISTRITOS_POR_DEPARTAMENTO).find((k) => k.toLowerCase() === String(depVal).trim().toLowerCase());
           const options = depKey ? DISTRITOS_POR_DEPARTAMENTO[depKey] : [];
           setDistritoOptions(options);
-          const distritoVal = record.distrito ?? "";
-          if (distritoVal && options.find((d) => d.toLowerCase() === String(distritoVal).trim().toLowerCase())) {
-            setFraccionDistrito(distritoVal);
-          } else {
-            setFraccionDistrito(distritoVal ?? "");
-          }
-          setElValue("distrito", record.distrito ?? "", disabled);
-        } catch (e) {
-          setElValue("distrito", record.distrito ?? "", disabled);
-        }
-        setElValue("departamento", record.departamento ?? "", disabled);
-        try {
+          setFraccionDistrito(record.distrito ?? "");
           setFraccionDepartamento(record.departamento ?? "");
-        } catch (e) {}
-        setElValue("numeroFinca", record.numero_finca ?? "", disabled);
-        setElValue("numeroPadron", record.numero_padron ?? "", disabled);
-        setElValue("numeroManzanas", record.cantidad_manzanas ?? record.numeroManzanas ?? "", disabled);
-        setElValue("numeroLotes", record.cantidad_lotes ?? record.numeroLotes ?? "", disabled);
-        setElValue("superficieLotes", record.superficie_lotes ?? "", disabled);
-        setElValue("superficieCalles", record.superficie_calles ?? "", disabled);
-        setElValue("superficiePlaza", record.superficie_plaza ?? "", disabled);
-        setElValue("resolucionMunicipal", record.resolucion_municipal ?? "", disabled);
-        setElValue("fechaResolucion", record.fecha_resolucion ?? "", disabled);
-        setElValue("propietarios", record.propietarios ?? "", disabled);
+        } catch (e) {
+          setFraccionDistrito(record.distrito ?? "");
+          setFraccionDepartamento(record.departamento ?? "");
+        }
         const porAdminVal = record.comision_administracion ?? record.comisionAdministracion ?? false;
         const porVentaVal = record.comision_venta ?? record.comisionVenta ?? false;
-        setElValue("porAdministracion", porAdminVal, disabled);
-        setElValue("porVenta", porVentaVal, disabled);
-        try {
-          setFraccionPorAdministracion(Boolean(porAdminVal));
-          setFraccionPorVenta(Boolean(porVentaVal));
-        } catch (e) {}
-        setElValue("porcentajeComision", record.porcentaje_comision ?? record.porcentajeComision ?? "", disabled);
-        setElValue("cuotasComision", record.cuotas_comision ?? record.cuotasComision ?? "", disabled);
-        setElValue("notasFraccion", record.notas ?? "", disabled);
+        setFraccionPorAdministracion(Boolean(porAdminVal));
+        setFraccionPorVenta(Boolean(porVentaVal));
         break;
       }
       case "lotes": {
-        // Los lotes se manejan con loteDraft, no con populateFormFields
-        // Pero necesitamos cargar los linderos en los inputs
-        if (record.lindero_norte !== undefined) {
-          setElValue("linderoNorte", record.lindero_norte ?? "", disabled);
-        }
-        if (record.lindero_sur !== undefined) {
-          setElValue("linderoSur", record.lindero_sur ?? "", disabled);
-        }
-        if (record.lindero_este !== undefined) {
-          setElValue("linderoEste", record.lindero_este ?? "", disabled);
-        }
-        if (record.lindero_oeste !== undefined) {
-          setElValue("linderoOeste", record.lindero_oeste ?? "", disabled);
-        }
+        // Lotes se maneja completamente con loteDraft
         break;
       }
       case "clientes": {
         setClienteCodigo(record.codigo ?? record.id ?? "");
-        setElValue("nombreCliente", record.nombre ?? "", disabled);
-        setElValue("apellidoCliente", record.apellido ?? "", disabled);
-        setElValue("ciCliente", record.cedula ?? record.ci ?? "", disabled);
-        setElValue("fechaNacimiento", record.fecha_nacimiento ?? record.fechaNacimiento ?? "", disabled);
         try { setClientePais(record.pais ?? ""); } catch (e) {}
         try { setClienteEstadoCivil(record.estado_civil ?? ""); } catch (e) {}
         try { setClienteSexo(record.sexo ?? ""); } catch (e) {}
-        setElValue("paisCliente", record.pais ?? "", disabled);
-        setElValue("estadoCivil", record.estado_civil ?? "", disabled);
-        setElValue("ciudadCliente", record.ciudad ?? "", disabled);
-        setElValue("notasCliente", record.notas ?? "", disabled);
-        setElValue("direccionParticular", record.direccion_particular ?? "", disabled);
-        setElValue("telefonoParticular", record.telefono_particular ?? "", disabled);
-        setElValue("direccionLaboral", record.direccion_laboral ?? "", disabled);
-        setElValue("telefonoLaboral", record.telefono_laboral ?? "", disabled);
-        setElValue("telefonoMovil", record.telefono_movil ?? "", disabled);
-        setElValue("tituloCliente", record.titulo ?? "", disabled);
         break;
       }
       case "vendedores": {
         setVendedorCodigo(record.codigo ?? record.id ?? "");
-        setElValue("nombreVendedor", record.nombre ?? "", disabled);
-        setElValue("ciVendedor", record.cedula ?? record.ci ?? "", disabled);
-        setElValue("telefonoVendedor", record.telefono ?? "", disabled);
-        setElValue("direccionVendedor", record.direccion ?? "", disabled);
-        setElValue("inicialesVendedor", record.iniciales ?? "", disabled);
-        setElValue("vendedorActivo", record.activo ?? true, disabled);
         break;
       }
       case "cobradores": {
         setCobradorCodigo(record.codigo ?? record.id ?? "");
-        setElValue("nombreCobrador", record.nombre ?? "", disabled);
-        setElValue("ciCobrador", record.cedula ?? record.ci ?? "", disabled);
-        setElValue("telefonoCobrador", record.telefono ?? "", disabled);
-        setElValue("direccionCobrador", record.direccion ?? "", disabled);
-        setElValue("inicialesCobrador", record.iniciales ?? "", disabled);
-        setElValue("cobradorActivo", record.activo ?? true, disabled);
         break;
       }
       case "comisiones": {
         setComisionCodigo(record.codigo ?? "");
-        setElValue("codigoPlan", record.codigo ?? "", disabled);
-        setElValue("descripcionPlan", record.descripcion ?? record.descripcion_plan ?? "", disabled);
-        setElValue("porcentajePlan", record.porcentaje ?? record.porcentaje_comision ?? 0, disabled);
-        setElValue("cuotasPlan", record.cuotas ?? record.cuotas_comision ?? "", disabled);
-        setElValue("fechaDesde", record.fecha_desde ?? record.fechaDesde ?? "", disabled);
-        setElValue("planVigente", record.vigente ?? record.activo ?? true, disabled);
         break;
       }
       case "usuarios": {
         try {
-          const code = String(record.id ?? "");
-          setUsuarioCodigo(code);
+          setUsuarioCodigo(String(record.id ?? ""));
         } catch (e) {
           setUsuarioCodigo("");
         }
-        setElValue("usuarioLogin", record.usuario ?? record.user ?? "", disabled);
-        setElValue("nombreUsuario", record.nombre ?? "", disabled);
-        setElValue("inicialesUsuario", record.iniciales ?? "", disabled);
         try {
-          const nivel = String(record.nivel_acceso ?? record.nivelAcceso ?? 4);
-          setUsuarioNivelAcceso(nivel);
+          setUsuarioNivelAcceso(String(record.nivel_acceso ?? record.nivelAcceso ?? 4));
         } catch (e) {
           setUsuarioNivelAcceso("4");
         }
-        setElValue("nivelAcceso", record.nivel_acceso ?? record.nivelAcceso ?? 4, disabled);
         try {
           setUsuarioActivo(Boolean(record.activo ?? true));
         } catch (e) {
           setUsuarioActivo(true);
-        }
-        setElValue("usuarioActivo", record.activo ?? true, disabled);
-        // No cargar password por seguridad - siempre dejar vacío
-        const passwordEl = document.getElementById("passwordUsuario");
-        if (passwordEl) {
-          (passwordEl as HTMLInputElement).value = "";
         }
         break;
       }
@@ -768,29 +643,13 @@ export function useCatalogos(): CatalogosContextValue {
       const body = err && err.body ? err.body : null;
       if (body && body.errors) {
         // No cerrar el formulario cuando hay errores de validación
-        // Marcar campos con error
+        // Los errores visuales son manejados por cada Tab vía su propio estado
         const errorFields = Object.keys(body.errors);
         let errorMessages: string[] = [];
         errorFields.forEach((field) => {
           const fieldMsg = body.errors[field];
           const message = Array.isArray(fieldMsg) ? fieldMsg.join(", ") : String(fieldMsg);
           errorMessages.push(message);
-          // Marcar el campo con error visualmente
-          const fieldId = getFieldIdForTab(tab, field);
-          if (fieldId) {
-            const fieldEl = document.getElementById(fieldId);
-            if (fieldEl) {
-              fieldEl.classList.add("border-red-500", "border-2");
-              // Remover el error después de 5 segundos o cuando el usuario empiece a escribir
-              setTimeout(() => {
-                fieldEl.classList.remove("border-red-500", "border-2");
-              }, 5000);
-              // Remover error cuando el usuario empiece a escribir
-              fieldEl.addEventListener("input", () => {
-                fieldEl.classList.remove("border-red-500", "border-2");
-              }, { once: true });
-            }
-          }
         });
         const message = errorMessages.join("; ");
         showNotification("error", message, "Error al insertar");
@@ -802,43 +661,6 @@ export function useCatalogos(): CatalogosContextValue {
       }
       // No cerrar el formulario cuando hay errores
     }
-  };
-
-  // Helper para obtener el ID del campo según el tab y el nombre del campo
-  const getFieldIdForTab = (tab: TabName, field: string): string | null => {
-    const fieldMap: Record<string, Record<string, string>> = {
-      fracciones: {
-        numero: "numeroFraccion",
-        nombre: "nombreFraccion",
-      },
-      lotes: {
-        fraccion_id: "fraccionLote",
-        numero: "numeroLote",
-      },
-      clientes: {
-        nombre: "nombreCliente",
-        apellido: "apellidoCliente",
-        cedula: "ciCliente",
-      },
-      vendedores: {
-        nombre: "nombreVendedor",
-        cedula: "ciVendedor",
-      },
-      cobradores: {
-        nombre: "nombreCobrador",
-        cedula: "ciCobrador",
-      },
-      comisiones: {
-        codigo: "codigoPlan",
-        descripcion: "descripcionPlan",
-      },
-      usuarios: {
-        usuario: "usuarioLogin",
-        nombre: "nombreUsuario",
-        password: "passwordUsuario",
-      },
-    };
-    return fieldMap[tab]?.[field] || null;
   };
 
   // Load data on mount
@@ -1255,8 +1077,6 @@ export function useCatalogos(): CatalogosContextValue {
     closeDialog,
     // Helpers
     getValue,
-    getNumber,
-    getChecked,
     populateFormFields,
     getColumnsFor,
     getLotesColumnsFor,

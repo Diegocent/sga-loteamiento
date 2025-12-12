@@ -1,5 +1,6 @@
 "use client";
 
+import { useState, useEffect } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,6 +15,7 @@ import {
 import { Checkbox } from "@/components/ui/checkbox";
 import { DataGrid } from "@mui/x-data-grid";
 import { esGridLocale } from "@/lib/gridLocale";
+import { generateInitials } from "@/lib/utils";
 import { Save, Plus } from "lucide-react";
 import { apiService } from "@/services/api";
 import { usuariosColumns } from "../columns";
@@ -35,7 +37,7 @@ export function UsuariosTab({ catalogos, permisos }: UsuariosTabProps) {
   const { user } = useAuthStore();
   const nivelAcceso = user?.nivelAcceso || (user as any)?.nivel_acceso || 4;
   const isAdmin = nivelAcceso === 1;
-  
+
   const {
     showForm,
     usuarios,
@@ -54,24 +56,107 @@ export function UsuariosTab({ catalogos, permisos }: UsuariosTabProps) {
     handleAgregar,
     handleCancelar,
     handleCreate,
-    getValue,
     getColumnsFor,
     showNotification,
   } = catalogos;
 
+  // Estado local para inputs controlados
+  const [formFields, setFormFields] = useState({
+    usuario: "",
+    nombre: "",
+    cedula: "",
+    iniciales: "",
+    password: "",
+  });
+
+  // Helper para actualizar campos
+  const updateFormField = (field: string, value: string) => {
+    setFormFields(prev => {
+      const next = { ...prev, [field]: value };
+      // Auto-generate initials if name changes
+      if (field === "nombre") {
+        const currentInitials = prev.iniciales;
+        const autoInitials = generateInitials(prev.nombre);
+        if (!currentInitials || currentInitials === autoInitials) {
+          next.iniciales = generateInitials(value);
+        }
+      }
+      return next;
+    });
+  };
+
+  // Estado para campos con errores de validación
+  const [fieldErrors, setFieldErrors] = useState<Set<string>>(new Set());
+
+  // Función para limpiar error de un campo específico
+  const clearFieldError = (fieldId: string) => {
+    setFieldErrors(prev => {
+      const newSet = new Set(prev);
+      newSet.delete(fieldId);
+      return newSet;
+    });
+  };
+
+  // Poblar campos cuando se edita un registro existente o resetear al crear
+  useEffect(() => {
+    if (showForm.usuarios) {
+      if ((formMode === "edit" || formMode === "view") && currentRecord) {
+        setFormFields({
+          usuario: currentRecord.usuario || "",
+          nombre: currentRecord.nombre || "",
+          cedula: currentRecord.cedula || "",
+          iniciales: currentRecord.iniciales || "",
+          password: "",
+        });
+        setUsuarioNivelAcceso(String(currentRecord.nivel_acceso ?? currentRecord.nivelAcceso ?? 4));
+        setUsuarioActivo(currentRecord.activo !== undefined ? currentRecord.activo : true);
+      } else if (formMode === "create") {
+        setFormFields({
+          usuario: "",
+          nombre: "",
+          cedula: "",
+          iniciales: "",
+          password: "",
+        });
+        setUsuarioNivelAcceso("4");
+        setUsuarioActivo(true);
+      }
+    }
+  }, [showForm.usuarios, formMode, currentRecord, setUsuarioNivelAcceso, setUsuarioActivo]);
+
   const handleSave = async () => {
-    const password = (document.getElementById("passwordUsuario") as HTMLInputElement)?.value || "";
+    // Validar campos obligatorios
+    const camposObligatorios = [
+      { campo: "Usuario", valor: formFields.usuario, id: "usuarioLogin" },
+      { campo: "Nombre", valor: formFields.nombre, id: "nombreUsuario" },
+    ];
+
+    // Contraseña es obligatoria solo al crear
+    if (formMode === "create") {
+      camposObligatorios.push({ campo: "Contraseña", valor: formFields.password, id: "passwordUsuario" });
+    }
+
+    const errores = camposObligatorios.filter(c => !c.valor || c.valor.toString().trim() === "");
+
+    if (errores.length > 0) {
+      setFieldErrors(new Set(errores.map(e => e.id)));
+      showNotification("error", `Campos obligatorios vacíos: ${errores.map(e => e.campo).join(", ")}`);
+      return;
+    }
+    setFieldErrors(new Set());
+
     const payload: any = {
-      usuario: (document.getElementById("usuarioLogin") as HTMLInputElement).value,
-      nombre: (document.getElementById("nombreUsuario") as HTMLInputElement).value,
-      iniciales: (document.getElementById("inicialesUsuario") as HTMLInputElement).value,
-      nivel_acceso: Number(usuarioNivelAcceso || getValue("nivelAcceso") || 4),
+      usuario: formFields.usuario,
+      nombre: formFields.nombre,
+      cedula: formFields.cedula,
+      iniciales: formFields.iniciales,
+      nivel_acceso: Number(usuarioNivelAcceso || 4),
       activo: usuarioActivo,
     };
-    
+
     // Solo incluir password si se está creando o si es admin editando
-    if (formMode === "create" || (formMode === "edit" && isAdmin && password)) {
-      payload.password = password;
+    if (formMode === "create" || (formMode === "edit" && isAdmin && formFields.password)) {
+      payload.password = formFields.password;
     }
 
     const updateUsuarioFn = async () => {
@@ -152,20 +237,52 @@ export function UsuariosTab({ catalogos, permisos }: UsuariosTabProps) {
               )}
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
-                  <Label htmlFor="usuarioLogin">Usuario *</Label>
-                  <Input id="usuarioLogin" placeholder="jperez" disabled={formMode === "view"} />
+                  <Label htmlFor="usuarioLogin">Usuario <span className="text-red-500">*</span></Label>
+                  <Input
+                    id="usuarioLogin"
+                    placeholder="jperez"
+                    disabled={formMode === "view"}
+                    value={formFields.usuario}
+                    onChange={(e) => { updateFormField("usuario", e.target.value); clearFieldError("usuarioLogin"); }}
+                    className={fieldErrors.has("usuarioLogin") ? "border-red-500 border-2" : ""}
+                  />
                 </div>
                 <div className="space-y-2">
-                  <Label htmlFor="nombreUsuario">Nombre *</Label>
-                  <Input id="nombreUsuario" placeholder="Juan Pérez" disabled={formMode === "view"} />
+                  <Label htmlFor="nombreUsuario">Nombre <span className="text-red-500">*</span></Label>
+                  <Input
+                    id="nombreUsuario"
+                    placeholder="Juan Pérez"
+                    disabled={formMode === "view"}
+                    value={formFields.nombre}
+                    onChange={(e) => { updateFormField("nombre", e.target.value); clearFieldError("nombreUsuario"); }}
+                    className={fieldErrors.has("nombreUsuario") ? "border-red-500 border-2" : ""}
+                  />
                 </div>
               </div>
 
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
-                  <Label htmlFor="inicialesUsuario">Iniciales</Label>
-                  <Input id="inicialesUsuario" placeholder="JP" disabled={formMode === "view"} />
+                  <Label htmlFor="cedulaUsuario">Cédula</Label>
+                  <Input
+                    id="cedulaUsuario"
+                    placeholder="1234567"
+                    disabled={formMode === "view"}
+                    value={formFields.cedula}
+                    onChange={(e) => updateFormField("cedula", e.target.value)}
+                  />
                 </div>
+                <div className="space-y-2">
+                  <Label htmlFor="inicialesUsuario">Iniciales</Label>
+                  <Input
+                    id="inicialesUsuario"
+                    placeholder="JP"
+                    disabled={formMode === "view"}
+                    value={formFields.iniciales}
+                    onChange={(e) => updateFormField("iniciales", e.target.value)}
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <Label htmlFor="nivelAcceso">Nivel de Acceso</Label>
                   <Select
@@ -200,13 +317,16 @@ export function UsuariosTab({ catalogos, permisos }: UsuariosTabProps) {
               {(formMode === "create" || (formMode === "edit" && isAdmin)) && (
                 <div className="space-y-2">
                   <Label htmlFor="passwordUsuario">
-                    Contraseña {formMode === "create" ? "*" : ""}
+                    Contraseña {formMode === "create" ? <span className="text-red-500">*</span> : ""}
                   </Label>
                   <Input
                     id="passwordUsuario"
                     type="password"
                     placeholder={formMode === "create" ? "Ingrese la contraseña" : "Dejar vacío para no cambiar"}
                     disabled={formMode === "view"}
+                    value={formFields.password}
+                    onChange={(e) => { updateFormField("password", e.target.value); clearFieldError("passwordUsuario"); }}
+                    className={fieldErrors.has("passwordUsuario") ? "border-red-500 border-2" : ""}
                   />
                   {formMode === "edit" && (
                     <p className="text-sm text-muted-foreground">
@@ -222,13 +342,16 @@ export function UsuariosTab({ catalogos, permisos }: UsuariosTabProps) {
             <Button variant="outline" onClick={() => handleCancelar("usuarios")}>
               Cancelar
             </Button>
-            <Button onClick={handleSave}>
-              <Save className="mr-2 h-4 w-4" /> Guardar
-            </Button>
+            {formMode !== "view" && (
+              <Button onClick={handleSave}>
+                <Save className="mr-2 h-4 w-4" /> Guardar
+              </Button>
+            )}
           </div>
         </div>
-      )}
-    </div>
+      )
+      }
+    </div >
   );
 }
 

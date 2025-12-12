@@ -1,8 +1,10 @@
 "use client";
 
+import { useState, useEffect } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { NumberInput } from "@/components/ui/number-input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { DataGrid } from "@mui/x-data-grid";
@@ -38,19 +40,85 @@ export function ComisionesTab({ catalogos, permisos }: ComisionesTabProps) {
     handleAgregar,
     handleCancelar,
     handleCreate,
-    getValue,
     getColumnsFor,
     showNotification,
   } = catalogos;
 
+  // Estado local para inputs controlados
+  const [formFields, setFormFields] = useState({
+    codigo: "",
+    descripcion: "",
+    porcentaje: "",
+    cuotas: "",
+    fechaDesde: "",
+    vigente: true,
+  });
+
+  // Helper para actualizar campos
+  const updateFormField = (field: string, value: string | boolean) => {
+    setFormFields(prev => ({ ...prev, [field]: value }));
+  };
+
+  // Estado para campos con errores de validación
+  const [fieldErrors, setFieldErrors] = useState<Set<string>>(new Set());
+
+  // Función para limpiar error de un campo específico
+  const clearFieldError = (fieldId: string) => {
+    setFieldErrors(prev => {
+      const newSet = new Set(prev);
+      newSet.delete(fieldId);
+      return newSet;
+    });
+  };
+
+  // Poblar campos cuando se edita un registro existente
+  // Poblar campos cuando se edita un registro existente o resetear al crear
+  useEffect(() => {
+    if (showForm.comisiones) {
+      if ((formMode === "edit" || formMode === "view") && currentRecord) {
+        setFormFields({
+          codigo: currentRecord.codigo || "",
+          descripcion: currentRecord.descripcion || "",
+          porcentaje: currentRecord.porcentaje != null ? String(currentRecord.porcentaje) : "",
+          cuotas: currentRecord.cuotas || "",
+          fechaDesde: currentRecord.fecha_desde || currentRecord.fechaDesde || "",
+          vigente: currentRecord.vigente !== undefined ? currentRecord.vigente : true,
+        });
+      } else if (formMode === "create") {
+        setFormFields({
+          codigo: "",
+          descripcion: "",
+          porcentaje: "",
+          cuotas: "",
+          fechaDesde: "",
+          vigente: true,
+        });
+      }
+    }
+  }, [showForm.comisiones, formMode, currentRecord]);
+
   const handleSave = async () => {
+    // Validar campos obligatorios
+    const camposObligatorios = [
+      { campo: "Descripción", valor: formFields.descripcion, id: "descripcionPlan" },
+    ];
+
+    const errores = camposObligatorios.filter(c => !c.valor || c.valor.toString().trim() === "");
+
+    if (errores.length > 0) {
+      setFieldErrors(new Set(errores.map(e => e.id)));
+      showNotification("error", `Campos obligatorios vacíos: ${errores.map(e => e.campo).join(", ")}`);
+      return;
+    }
+    setFieldErrors(new Set());
+
     const payload = {
-      codigo: comisionCodigo || getValue("codigoPlan") || "",
-      descripcion: (document.getElementById("descripcionPlan") as HTMLInputElement).value,
-      porcentaje: Number((document.getElementById("porcentajePlan") as HTMLInputElement).value || 0),
-      cuotas: (document.getElementById("cuotasPlan") as HTMLInputElement).value,
-      fecha_desde: getValue("fechaDesde") || null,
-      vigente: (document.getElementById("planVigente") as HTMLInputElement)?.checked ?? true,
+      codigo: comisionCodigo || formFields.codigo || "",
+      descripcion: formFields.descripcion,
+      porcentaje: Number(formFields.porcentaje || 0),
+      cuotas: formFields.cuotas,
+      fecha_desde: formFields.fechaDesde || null,
+      vigente: formFields.vigente,
     };
 
     const updateComisionFn = async () => {
@@ -117,43 +185,70 @@ export function ComisionesTab({ catalogos, permisos }: ComisionesTabProps) {
               <CardTitle>Datos del Plan de Comisión</CardTitle>
             </CardHeader>
             <CardContent className="space-y-4">
-              {comisionCodigo && (
-                <div className="space-y-2">
-                  <Label>Código</Label>
-                  <Input value={comisionCodigo} readOnly className="bg-muted" />
-                </div>
-              )}
+
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <Label htmlFor="codigoPlan">Código</Label>
-                  <Input id="codigoPlan" placeholder="PLAN-001" disabled={formMode === "view"} />
+                  <Input
+                    id="codigoPlan"
+                    placeholder="PLAN-001"
+                    disabled={formMode === "view"}
+                    value={formFields.codigo}
+                    onChange={(e) => updateFormField("codigo", e.target.value)}
+                  />
                 </div>
                 <div className="space-y-2">
-                  <Label htmlFor="descripcionPlan">Descripción *</Label>
-                  <Input id="descripcionPlan" placeholder="Plan Estándar" disabled={formMode === "view"} />
+                  <Label htmlFor="descripcionPlan">Descripción <span className="text-red-500">*</span></Label>
+                  <Input
+                    id="descripcionPlan"
+                    placeholder="Plan Estándar"
+                    disabled={formMode === "view"}
+                    value={formFields.descripcion}
+                    onChange={(e) => { updateFormField("descripcion", e.target.value); clearFieldError("descripcionPlan"); }}
+                    className={fieldErrors.has("descripcionPlan") ? "border-red-500 border-2" : ""}
+                  />
                 </div>
               </div>
 
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <Label htmlFor="porcentajePlan">Porcentaje (%)</Label>
-                  <Input id="porcentajePlan" type="number" placeholder="5" disabled={formMode === "view"} />
+                  <NumberInput
+                    id="porcentajePlan"
+                    placeholder="5"
+                    disabled={formMode === "view"}
+                    value={formFields.porcentaje}
+                    onChange={(value) => updateFormField("porcentaje", value.toString())}
+                  />
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="cuotasPlan">Cuotas</Label>
-                  <Input id="cuotasPlan" placeholder="1,2,3-6,10" disabled={formMode === "view"} />
+                  <Input
+                    id="cuotasPlan"
+                    placeholder="1-2-3 (cuotas individuales)"
+                    disabled={formMode === "view"}
+                    value={formFields.cuotas}
+                    onChange={(e) => updateFormField("cuotas", e.target.value)}
+                  />
                 </div>
               </div>
 
               <div className="space-y-2">
                 <Label htmlFor="fechaDesde">Fecha Desde</Label>
-                <Input id="fechaDesde" type="date" disabled={formMode === "view"} />
+                <Input
+                  id="fechaDesde"
+                  type="date"
+                  disabled={formMode === "view"}
+                  value={formFields.fechaDesde}
+                  onChange={(e) => updateFormField("fechaDesde", e.target.value)}
+                />
               </div>
 
               <div className="flex items-center space-x-2">
                 <Checkbox
                   id="planVigente"
-                  defaultChecked={true}
+                  checked={formFields.vigente}
+                  onCheckedChange={(v) => updateFormField("vigente", Boolean(v))}
                   disabled={formMode === "view"}
                 />
                 <Label htmlFor="planVigente">Vigente</Label>
@@ -165,9 +260,11 @@ export function ComisionesTab({ catalogos, permisos }: ComisionesTabProps) {
             <Button variant="outline" onClick={() => handleCancelar("comisiones")}>
               Cancelar
             </Button>
-            <Button onClick={handleSave}>
-              <Save className="mr-2 h-4 w-4" /> Guardar
-            </Button>
+            {formMode !== "view" && (
+              <Button onClick={handleSave}>
+                <Save className="mr-2 h-4 w-4" /> Guardar
+              </Button>
+            )}
           </div>
         </div>
       )}

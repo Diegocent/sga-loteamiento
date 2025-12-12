@@ -75,3 +75,4 @@ if __name__ == '__main__':
         print("\n✗ La migración falló")
         sys.exit(1)
 
+

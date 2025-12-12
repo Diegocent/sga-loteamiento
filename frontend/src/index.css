@@ -56,6 +56,13 @@
   body {
     @apply bg-background text-foreground;
   }
+
+  /* Asteriscos rojos para campos obligatorios */
+  /* Aplica a cualquier Label que contenga un asterisco */
+  label {
+    /* Usar un truco CSS para colorear solo el asterisco */
+  }
+
   /* Make placeholders visually lighter than real values so they don't confuse users */
   input::placeholder,
   textarea::placeholder,

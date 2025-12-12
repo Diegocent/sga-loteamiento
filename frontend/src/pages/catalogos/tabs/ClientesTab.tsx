@@ -1,5 +1,6 @@
 "use client";
 
+import { useState, useEffect } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -12,6 +13,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { DataGrid } from "@mui/x-data-grid";
 import { esGridLocale } from "@/lib/gridLocale";
 import { Save, Plus } from "lucide-react";
@@ -57,23 +59,133 @@ export function ClientesTab({ catalogos, permisos }: ClientesTabProps) {
     showNotification,
   } = catalogos;
 
+  // Estado local para los campos del formulario (evita pérdida de datos en re-renders)
+  const [formFields, setFormFields] = useState({
+    nombre: "",
+    apellido: "",
+    cedula: "",
+    fechaNacimiento: "",
+    ciudad: "",
+    direccionParticular: "",
+    telefonoParticular: "",
+    direccionLaboral: "",
+    telefonoLaboral: "",
+    telefonoMovil: "",
+    titulo: "",
+    notas: "",
+  });
+
+  const updateFormField = (field: string, value: string) => {
+    setFormFields(prev => ({ ...prev, [field]: value }));
+  };
+
+  // Estado para campos con errores de validación
+  const [fieldErrors, setFieldErrors] = useState<Set<string>>(new Set());
+
+  // Tab activo del formulario
+  const [activeFormTab, setActiveFormTab] = useState<string>("general");
+
+  // Función para limpiar error de un campo específico
+  const clearFieldError = (fieldId: string) => {
+    setFieldErrors(prev => {
+      const newSet = new Set(prev);
+      newSet.delete(fieldId);
+      return newSet;
+    });
+  };
+
+  // Resetear o cargar formulario cuando se abre
+  // Resetear o cargar formulario cuando se abre
+  useEffect(() => {
+    if (showForm.clientes) {
+      if (formMode === "create") {
+        setFormFields({
+          nombre: "",
+          apellido: "",
+          cedula: "",
+          fechaNacimiento: "",
+          ciudad: "",
+          direccionParticular: "",
+          telefonoParticular: "",
+          direccionLaboral: "",
+          telefonoLaboral: "",
+          telefonoMovil: "",
+          titulo: "",
+          notas: "",
+        });
+        setClientePais("");
+        setClienteEstadoCivil("");
+        setClienteSexo("");
+        setActiveFormTab("general");
+      } else if ((formMode === "edit" || formMode === "view") && currentRecord) {
+        setFormFields({
+          nombre: currentRecord.nombre ?? "",
+          apellido: currentRecord.apellido ?? "",
+          cedula: currentRecord.cedula ?? currentRecord.ci ?? "",
+          fechaNacimiento: currentRecord.fecha_nacimiento ?? "",
+          ciudad: currentRecord.ciudad ?? "",
+          direccionParticular: currentRecord.direccion_particular ?? "",
+          telefonoParticular: currentRecord.telefono_particular ?? "",
+          direccionLaboral: currentRecord.direccion_laboral ?? "",
+          telefonoLaboral: currentRecord.telefono_laboral ?? "",
+          telefonoMovil: currentRecord.telefono_movil ?? "",
+          titulo: currentRecord.titulo ?? "",
+          notas: currentRecord.notas ?? "",
+        });
+        setClientePais(currentRecord.pais ?? "");
+        setClienteEstadoCivil(currentRecord.estado_civil ?? "");
+        setClienteSexo(currentRecord.sexo ?? "");
+        setActiveFormTab("general");
+      }
+    }
+  }, [showForm.clientes, formMode, currentRecord, setClientePais, setClienteEstadoCivil, setClienteSexo]);
+
   const handleSave = async () => {
+    // Validar campos obligatorios (Todos los de General)
+    const camposObligatorios = [
+      { campo: "Nombre", valor: formFields.nombre, id: "nombreCliente", tab: "general" },
+      { campo: "Apellido", valor: formFields.apellido, id: "apellidoCliente", tab: "general" },
+      { campo: "C.I.", valor: formFields.cedula, id: "ciCliente", tab: "general" },
+      { campo: "Fecha de Nacimiento", valor: formFields.fechaNacimiento, id: "fechaNacimiento", tab: "general" },
+      { campo: "País", valor: clientePais, id: "paisCliente", tab: "general" },
+      { campo: "Estado Civil", valor: clienteEstadoCivil, id: "estadoCivil", tab: "general" },
+      { campo: "Sexo", valor: clienteSexo, id: "sexoCliente", tab: "general" },
+      { campo: "Ciudad", valor: formFields.ciudad, id: "ciudadCliente", tab: "general" },
+      { campo: "Título", valor: formFields.titulo, id: "tituloCliente", tab: "general" },
+    ];
+
+    const errores = camposObligatorios.filter(c => !c.valor || c.valor.toString().trim() === "");
+
+    if (errores.length > 0) {
+      setFieldErrors(new Set(errores.map(e => e.id)));
+
+      // Cambiar a la pestaña del primer error
+      const primerError = errores[0];
+      if (primerError) {
+        setActiveFormTab(primerError.tab);
+      }
+
+      showNotification("error", `Campos obligatorios vacíos: ${errores.map(e => e.campo).join(", ")}`);
+      return;
+    }
+    setFieldErrors(new Set());
+
     const payload = {
-      nombre: (document.getElementById("nombreCliente") as HTMLInputElement).value,
-      apellido: (document.getElementById("apellidoCliente") as HTMLInputElement).value,
-      cedula: (document.getElementById("ciCliente") as HTMLInputElement).value,
-      fecha_nacimiento: getValue("fechaNacimiento") || null,
-      pais: clientePais || getValue("paisCliente"),
-      estado_civil: clienteEstadoCivil || getValue("estadoCivil"),
-      sexo: clienteSexo || getValue("sexoCliente"),
-      ciudad: (document.getElementById("ciudadCliente") as HTMLInputElement).value,
-      direccion_particular: (document.getElementById("direccionParticular") as HTMLInputElement).value,
-      telefono_particular: (document.getElementById("telefonoParticular") as HTMLInputElement).value,
-      direccion_laboral: (document.getElementById("direccionLaboral") as HTMLInputElement).value,
-      telefono_laboral: (document.getElementById("telefonoLaboral") as HTMLInputElement).value,
-      telefono_movil: (document.getElementById("telefonoMovil") as HTMLInputElement).value,
-      titulo: (document.getElementById("tituloCliente") as HTMLInputElement).value,
-      notas: (document.getElementById("notasCliente") as HTMLInputElement).value,
+      nombre: formFields.nombre.trim(),
+      apellido: formFields.apellido.trim(),
+      cedula: formFields.cedula.trim(),
+      fecha_nacimiento: formFields.fechaNacimiento || null,
+      pais: clientePais,
+      estado_civil: clienteEstadoCivil,
+      sexo: clienteSexo,
+      ciudad: formFields.ciudad.trim(),
+      direccion_particular: formFields.direccionParticular.trim(),
+      telefono_particular: formFields.telefonoParticular.trim(),
+      direccion_laboral: formFields.direccionLaboral.trim(),
+      telefono_laboral: formFields.telefonoLaboral.trim(),
+      telefono_movil: formFields.telefonoMovil.trim(),
+      titulo: formFields.titulo.trim(),
+      notas: formFields.notas.trim(),
     };
 
     const updateClienteFn = async () => {
@@ -146,158 +258,252 @@ export function ClientesTab({ catalogos, permisos }: ClientesTabProps) {
         </Card>
       ) : (
         <div className="space-y-6">
-          <Card>
-            <CardHeader>
-              <CardTitle>Datos Personales</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              {clienteCodigo && (
-                <div className="space-y-2">
-                  <Label>Código</Label>
-                  <Input value={clienteCodigo} readOnly className="bg-muted" />
-                </div>
-              )}
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label htmlFor="nombreCliente">Nombre *</Label>
-                  <Input id="nombreCliente" placeholder="Juan" disabled={formMode === "view"} />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="apellidoCliente">Apellido *</Label>
-                  <Input id="apellidoCliente" placeholder="Pérez" disabled={formMode === "view"} />
-                </div>
-              </div>
+          <Tabs value={activeFormTab} onValueChange={setActiveFormTab}>
+            <TabsList>
+              <TabsTrigger value="general">General</TabsTrigger>
+              <TabsTrigger value="contacto">Contacto</TabsTrigger>
+              <TabsTrigger value="notas">Notas</TabsTrigger>
+            </TabsList>
 
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label htmlFor="ciCliente">C.I. *</Label>
-                  <Input id="ciCliente" placeholder="1234567" disabled={formMode === "view"} />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="fechaNacimiento">Fecha de Nacimiento</Label>
-                  <Input id="fechaNacimiento" type="date" disabled={formMode === "view"} />
-                </div>
-              </div>
+            <TabsContent value="general" className="space-y-4 pt-4">
+              <Card>
+                <CardHeader>
+                  <CardTitle>Datos Personales</CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  {clienteCodigo && (
+                    <div className="space-y-2">
+                      <Label>Código</Label>
+                      <Input value={clienteCodigo} readOnly className="bg-muted" />
+                    </div>
+                  )}
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="space-y-2">
+                      <Label htmlFor="nombreCliente">Nombre <span className="text-red-500">*</span></Label>
+                      <Input
+                        id="nombreCliente"
+                        placeholder="Juan"
+                        disabled={formMode === "view"}
+                        value={formFields.nombre}
+                        onChange={(e) => { updateFormField("nombre", e.target.value); clearFieldError("nombreCliente"); }}
+                        className={fieldErrors.has("nombreCliente") ? "border-red-500 border-2" : ""}
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="apellidoCliente">Apellido <span className="text-red-500">*</span></Label>
+                      <Input
+                        id="apellidoCliente"
+                        placeholder="Pérez"
+                        disabled={formMode === "view"}
+                        value={formFields.apellido}
+                        onChange={(e) => { updateFormField("apellido", e.target.value); clearFieldError("apellidoCliente"); }}
+                        className={fieldErrors.has("apellidoCliente") ? "border-red-500 border-2" : ""}
+                      />
+                    </div>
+                  </div>
 
-              <div className="grid grid-cols-3 gap-4">
-                <div className="space-y-2">
-                  <Label htmlFor="paisCliente">País</Label>
-                  <Select
-                    value={clientePais || ""}
-                    onValueChange={(v) => setClientePais(v)}
-                    disabled={formMode === "view"}
-                  >
-                    <SelectTrigger id="paisCliente">
-                      <SelectValue placeholder="Seleccionar" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {paises.map((p: any) => (
-                        <SelectItem key={p.id || p.nombre} value={p.nombre || p.id}>
-                          {p.nombre}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="estadoCivil">Estado Civil</Label>
-                  <Select
-                    value={clienteEstadoCivil || ""}
-                    onValueChange={(v) => setClienteEstadoCivil(v)}
-                    disabled={formMode === "view"}
-                  >
-                    <SelectTrigger id="estadoCivil">
-                      <SelectValue placeholder="Seleccionar" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="soltero">Soltero</SelectItem>
-                      <SelectItem value="casado">Casado</SelectItem>
-                      <SelectItem value="divorciado">Divorciado</SelectItem>
-                      <SelectItem value="viudo">Viudo</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="sexoCliente">Sexo</Label>
-                  <Select
-                    value={clienteSexo || ""}
-                    onValueChange={(v) => setClienteSexo(v)}
-                    disabled={formMode === "view"}
-                  >
-                    <SelectTrigger id="sexoCliente">
-                      <SelectValue placeholder="Seleccionar" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="M">Masculino</SelectItem>
-                      <SelectItem value="F">Femenino</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="space-y-2">
+                      <Label htmlFor="ciCliente">C.I. <span className="text-red-500">*</span></Label>
+                      <Input
+                        id="ciCliente"
+                        placeholder="1234567"
+                        disabled={formMode === "view"}
+                        value={formFields.cedula}
+                        onChange={(e) => { updateFormField("cedula", e.target.value); clearFieldError("ciCliente"); }}
+                        className={fieldErrors.has("ciCliente") ? "border-red-500 border-2" : ""}
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="fechaNacimiento">Fecha de Nacimiento <span className="text-red-500">*</span></Label>
+                      <Input
+                        id="fechaNacimiento"
+                        type="date"
+                        disabled={formMode === "view"}
+                        value={formFields.fechaNacimiento}
+                        onChange={(e) => { updateFormField("fechaNacimiento", e.target.value); clearFieldError("fechaNacimiento"); }}
+                        className={fieldErrors.has("fechaNacimiento") ? "border-red-500 border-2" : ""}
+                      />
+                    </div>
+                  </div>
 
-              <div className="space-y-2">
-                <Label htmlFor="ciudadCliente">Ciudad</Label>
-                <Input id="ciudadCliente" placeholder="Asunción" disabled={formMode === "view"} />
-              </div>
+                  <div className="grid grid-cols-3 gap-4">
+                    <div className="space-y-2">
+                      <Label htmlFor="paisCliente">País <span className="text-red-500">*</span></Label>
+                      <Select
+                        value={clientePais || ""}
+                        onValueChange={(v) => { setClientePais(v); clearFieldError("paisCliente"); }}
+                        disabled={formMode === "view"}
+                      >
+                        <SelectTrigger id="paisCliente" className={fieldErrors.has("paisCliente") ? "border-red-500 border-2" : ""}>
+                          <SelectValue placeholder="Seleccionar" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {paises.map((p: any) => (
+                            <SelectItem key={p.id || p.nombre} value={p.nombre || p.id}>
+                              {p.nombre}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="estadoCivil">Estado Civil <span className="text-red-500">*</span></Label>
+                      <Select
+                        value={clienteEstadoCivil || ""}
+                        onValueChange={(v) => { setClienteEstadoCivil(v); clearFieldError("estadoCivil"); }}
+                        disabled={formMode === "view"}
+                      >
+                        <SelectTrigger id="estadoCivil" className={fieldErrors.has("estadoCivil") ? "border-red-500 border-2" : ""}>
+                          <SelectValue placeholder="Seleccionar" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="soltero">Soltero</SelectItem>
+                          <SelectItem value="casado">Casado</SelectItem>
+                          <SelectItem value="divorciado">Divorciado</SelectItem>
+                          <SelectItem value="viudo">Viudo</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="sexoCliente">Sexo <span className="text-red-500">*</span></Label>
+                      <Select
+                        value={clienteSexo || ""}
+                        onValueChange={(v) => { setClienteSexo(v); clearFieldError("sexoCliente"); }}
+                        disabled={formMode === "view"}
+                      >
+                        <SelectTrigger id="sexoCliente" className={fieldErrors.has("sexoCliente") ? "border-red-500 border-2" : ""}>
+                          <SelectValue placeholder="Seleccionar" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="M">Masculino</SelectItem>
+                          <SelectItem value="F">Femenino</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
 
-              <div className="space-y-2">
-                <Label htmlFor="tituloCliente">Título</Label>
-                <Input id="tituloCliente" placeholder="Ing." disabled={formMode === "view"} />
-              </div>
-            </CardContent>
-          </Card>
+                  <div className="space-y-2">
+                    <Label htmlFor="ciudadCliente">Ciudad <span className="text-red-500">*</span></Label>
+                    <Input
+                      id="ciudadCliente"
+                      placeholder="Asunción"
+                      disabled={formMode === "view"}
+                      value={formFields.ciudad}
+                      onChange={(e) => { updateFormField("ciudad", e.target.value); clearFieldError("ciudadCliente"); }}
+                      className={fieldErrors.has("ciudadCliente") ? "border-red-500 border-2" : ""}
+                    />
+                  </div>
 
-          <Card>
-            <CardHeader>
-              <CardTitle>Contacto</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="space-y-2">
-                <Label htmlFor="direccionParticular">Dirección Particular</Label>
-                <Input id="direccionParticular" placeholder="Calle y Número" disabled={formMode === "view"} />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="telefonoParticular">Teléfono Particular</Label>
-                <Input id="telefonoParticular" placeholder="021-123456" disabled={formMode === "view"} />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="direccionLaboral">Dirección Laboral</Label>
-                <Input id="direccionLaboral" placeholder="Calle y Número" disabled={formMode === "view"} />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="telefonoLaboral">Teléfono Laboral</Label>
-                <Input id="telefonoLaboral" placeholder="021-123456" disabled={formMode === "view"} />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="telefonoMovil">Teléfono Móvil</Label>
-                <Input id="telefonoMovil" placeholder="0981-123456" disabled={formMode === "view"} />
-              </div>
-            </CardContent>
-          </Card>
+                  <div className="space-y-2">
+                    <Label htmlFor="tituloCliente">Título <span className="text-red-500">*</span></Label>
+                    <Input
+                      id="tituloCliente"
+                      placeholder="Ing."
+                      disabled={formMode === "view"}
+                      value={formFields.titulo}
+                      onChange={(e) => { updateFormField("titulo", e.target.value); clearFieldError("tituloCliente"); }}
+                      className={fieldErrors.has("tituloCliente") ? "border-red-500 border-2" : ""}
+                    />
+                  </div>
+                </CardContent>
+              </Card>
+            </TabsContent>
 
-          <Card>
-            <CardHeader>
-              <CardTitle>Notas</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <div className="space-y-2">
-                <Label htmlFor="notasCliente">Observaciones</Label>
-                <Textarea id="notasCliente" rows={3} placeholder="Observaciones..." disabled={formMode === "view"} />
-              </div>
-            </CardContent>
-          </Card>
+            <TabsContent value="contacto" className="space-y-4 pt-4">
+              <Card>
+                <CardHeader>
+                  <CardTitle>Contacto</CardTitle>
+                </CardHeader>
+                <CardContent className="grid grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <Label htmlFor="direccionParticular">Dirección Particular</Label>
+                    <Input
+                      id="direccionParticular"
+                      placeholder="Calle y Número"
+                      disabled={formMode === "view"}
+                      value={formFields.direccionParticular}
+                      onChange={(e) => updateFormField("direccionParticular", e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="telefonoParticular">Teléfono Particular</Label>
+                    <Input
+                      id="telefonoParticular"
+                      placeholder="021-123456"
+                      disabled={formMode === "view"}
+                      value={formFields.telefonoParticular}
+                      onChange={(e) => updateFormField("telefonoParticular", e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="direccionLaboral">Dirección Laboral</Label>
+                    <Input
+                      id="direccionLaboral"
+                      placeholder="Calle y Número"
+                      disabled={formMode === "view"}
+                      value={formFields.direccionLaboral}
+                      onChange={(e) => updateFormField("direccionLaboral", e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="telefonoLaboral">Teléfono Laboral</Label>
+                    <Input
+                      id="telefonoLaboral"
+                      placeholder="021-123456"
+                      disabled={formMode === "view"}
+                      value={formFields.telefonoLaboral}
+                      onChange={(e) => updateFormField("telefonoLaboral", e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="telefonoMovil">Teléfono Móvil</Label>
+                    <Input
+                      id="telefonoMovil"
+                      placeholder="0981-123456"
+                      disabled={formMode === "view"}
+                      value={formFields.telefonoMovil}
+                      onChange={(e) => updateFormField("telefonoMovil", e.target.value)}
+                    />
+                  </div>
+                </CardContent>
+              </Card>
+            </TabsContent>
+
+            <TabsContent value="notas" className="space-y-4 pt-4">
+              <Card>
+                <CardHeader>
+                  <CardTitle>Notas</CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <div className="space-y-2">
+                    <Label htmlFor="notasCliente">Observaciones</Label>
+                    <Textarea
+                      id="notasCliente"
+                      rows={3}
+                      placeholder="Observaciones..."
+                      disabled={formMode === "view"}
+                      value={formFields.notas}
+                      onChange={(e) => updateFormField("notas", e.target.value)}
+                    />
+                  </div>
+                </CardContent>
+              </Card>
+            </TabsContent>
+          </Tabs>
 
           <div className="flex justify-end gap-2">
             <Button variant="outline" onClick={() => handleCancelar("clientes")}>
               Cancelar
             </Button>
-            <Button onClick={handleSave}>
-              <Save className="mr-2 h-4 w-4" /> Guardar
-            </Button>
+            {formMode !== "view" && (
+              <Button onClick={handleSave}>
+                <Save className="mr-2 h-4 w-4" /> Guardar
+              </Button>
+            )}
           </div>
         </div>
       )}
     </div>
   );
 }
-

@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { NumberInput } from "@/components/ui/number-input";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -14,13 +15,15 @@ import {
 } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Textarea } from "@/components/ui/textarea";
-import { DataGrid, type GridColDef } from "@mui/x-data-grid";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { DataGrid } from "@mui/x-data-grid";
 import { esGridLocale } from "@/lib/gridLocale";
 import { Save, Plus } from "lucide-react";
 import { apiService } from "@/services/api";
 import { DISTRITOS_POR_DEPARTAMENTO, DEPARTAMENTOS_LIST } from "../constants";
 import { fraccionesColumns } from "../columns";
 import type { CatalogosContextValue } from "../types";
+import { formatNumber } from "@/lib/utils";
 
 interface FraccionesTabProps {
   catalogos: CatalogosContextValue;
@@ -36,9 +39,6 @@ interface FraccionesTabProps {
 export function FraccionesTab({ catalogos, permisos }: FraccionesTabProps) {
   // Si no se pasan permisos, asumir que todos están permitidos (compatibilidad)
   const puedeAgregar = permisos?.agregar !== false;
-  const puedeVer = permisos?.ver !== false;
-  const puedeEditar = permisos?.editar !== false;
-  const puedeEliminar = permisos?.eliminar !== false;
   const {
     showForm,
     fracciones,
@@ -62,80 +62,193 @@ export function FraccionesTab({ catalogos, permisos }: FraccionesTabProps) {
     handleAgregar,
     handleCancelar,
     handleCreate,
-    getValue,
     getColumnsFor,
     showNotification,
   } = catalogos;
 
+  // Tab activo del formulario
+  const [activeFormTab, setActiveFormTab] = useState<string>("general");
+
+  // Estado para campos con errores de validación
+  const [fieldErrors, setFieldErrors] = useState<Set<string>>(new Set());
+
+  // Función para limpiar error de un campo específico
+  const clearFieldError = (fieldId: string) => {
+    setFieldErrors(prev => {
+      const newSet = new Set(prev);
+      newSet.delete(fieldId);
+      return newSet;
+    });
+  };
+
+  // Estado local para todos los campos del formulario (evita pérdida de datos en re-renders)
+  const [formFields, setFormFields] = useState({
+    numero: "",
+    nombre: "",
+    numeroFinca: "",
+    numeroPadron: "",
+    numeroManzanas: "",
+    numeroLotes: "",
+    superficieLotes: "",
+    superficieCalles: "",
+    superficiePlaza: "",
+    resolucionMunicipal: "",
+    fechaResolucion: "",
+    propietarios: "",
+    porcentajeComision: "",
+    cuotasComision: "",
+    notas: "",
+  });
+
+  // Función para actualizar campos del formulario
+  const updateFormField = (field: string, value: string) => {
+    setFormFields(prev => ({ ...prev, [field]: value }));
+  };
+
+  // Resetear formulario cuando se abre para crear nuevo
+  // Resetear formulario cuando se abre para crear nuevo
+  useEffect(() => {
+    if (showForm.fracciones) {
+      if (formMode === "create") {
+        setFormFields({
+          numero: "",
+          nombre: "",
+          numeroFinca: "",
+          numeroPadron: "",
+          numeroManzanas: "",
+          numeroLotes: "",
+          superficieLotes: "",
+          superficieCalles: "",
+          superficiePlaza: "",
+          resolucionMunicipal: "",
+          fechaResolucion: "",
+          propietarios: "",
+          porcentajeComision: "",
+          cuotasComision: "",
+          notas: "",
+        });
+        setFraccionDepartamento("");
+        setFraccionDistrito("");
+        setDistritoOptions([]);
+        setFraccionPorAdministracion(false);
+        setFraccionPorVenta(false);
+        setActiveFormTab("general");
+      } else if ((formMode === "edit" || formMode === "view") && currentRecord) {
+        // Cargar datos del registro actual
+        setFormFields({
+          numero: currentRecord.numero ?? "",
+          nombre: currentRecord.nombre ?? "",
+          numeroFinca: currentRecord.numero_finca ?? "",
+          numeroPadron: currentRecord.numero_padron ?? "",
+          numeroManzanas: currentRecord.cantidad_manzanas?.toString() ?? "",
+          numeroLotes: currentRecord.cantidad_lotes?.toString() ?? "",
+          superficieLotes: currentRecord.superficie_lotes?.toString() ?? "",
+          superficieCalles: currentRecord.superficie_calles?.toString() ?? "",
+          superficiePlaza: currentRecord.superficie_plaza?.toString() ?? "",
+          resolucionMunicipal: currentRecord.resolucion_municipal ?? "",
+          fechaResolucion: currentRecord.fecha_resolucion ?? "",
+          propietarios: currentRecord.propietarios ?? "",
+          porcentajeComision: currentRecord.porcentaje_comision?.toString() ?? "",
+          cuotasComision: currentRecord.cuotas_comision ?? "",
+          notas: currentRecord.notas ?? "",
+        });
+        setFraccionDepartamento(currentRecord.departamento ?? "");
+        setFraccionDistrito(currentRecord.distrito ?? "");
+        setFraccionPorAdministracion(currentRecord.comision_administracion ?? false);
+        setFraccionPorVenta(currentRecord.comision_venta ?? false);
+        setActiveFormTab("general");
+      }
+    }
+  }, [showForm.fracciones, formMode, currentRecord, setFraccionDepartamento, setFraccionDistrito, setDistritoOptions, setFraccionPorAdministracion, setFraccionPorVenta]);
+
   // Calcular superficie total automáticamente
   const [superficieTotal, setSuperficieTotal] = useState<number>(0);
 
+  // Calcular superficie total cuando cambian los valores
   useEffect(() => {
-    const calcularSuperficieTotal = () => {
-      const superficieLotes = Number((document.getElementById("superficieLotes") as HTMLInputElement)?.value || 0);
-      const superficieCalles = Number((document.getElementById("superficieCalles") as HTMLInputElement)?.value || 0);
-      const superficiePlaza = Number((document.getElementById("superficiePlaza") as HTMLInputElement)?.value || 0);
-      const total = superficieLotes + superficieCalles + superficiePlaza;
-      setSuperficieTotal(total);
-      const superficieTotalEl = document.getElementById("superficieTotal") as HTMLInputElement;
-      if (superficieTotalEl) {
-        superficieTotalEl.value = total.toString();
-      }
-    };
-
-    // Calcular al cargar
-    calcularSuperficieTotal();
-
-    // Agregar listeners a los campos de superficie
-    const superficieLotesEl = document.getElementById("superficieLotes");
-    const superficieCallesEl = document.getElementById("superficieCalles");
-    const superficiePlazaEl = document.getElementById("superficiePlaza");
-
-    const handleChange = () => calcularSuperficieTotal();
-
-    if (superficieLotesEl) {
-      superficieLotesEl.addEventListener("input", handleChange);
-    }
-    if (superficieCallesEl) {
-      superficieCallesEl.addEventListener("input", handleChange);
-    }
-    if (superficiePlazaEl) {
-      superficiePlazaEl.addEventListener("input", handleChange);
-    }
-
-    return () => {
-      if (superficieLotesEl) {
-        superficieLotesEl.removeEventListener("input", handleChange);
-      }
-      if (superficieCallesEl) {
-        superficieCallesEl.removeEventListener("input", handleChange);
-      }
-      if (superficiePlazaEl) {
-        superficiePlazaEl.removeEventListener("input", handleChange);
-      }
-    };
-  }, [showForm.fracciones]);
+    const lotes = Number(formFields.superficieLotes) || 0;
+    const calles = Number(formFields.superficieCalles) || 0;
+    const plaza = Number(formFields.superficiePlaza) || 0;
+    setSuperficieTotal(lotes + calles + plaza);
+  }, [formFields.superficieLotes, formFields.superficieCalles, formFields.superficiePlaza]);
 
   const handleSave = async () => {
+    // Obtener valores del estado local
+    const numero = formFields.numero.trim();
+    const nombre = formFields.nombre.trim();
+    const departamento = fraccionDepartamento || "";
+    const distrito = fraccionDistrito || "";
+    const numeroFinca = formFields.numeroFinca.trim();
+    const numeroPadron = formFields.numeroPadron.trim();
+    const numeroManzanas = formFields.numeroManzanas.trim();
+    const numeroLotes = formFields.numeroLotes.trim();
+    const superficieLotes = formFields.superficieLotes.trim();
+    const superficieCalles = formFields.superficieCalles.trim();
+    const superficiePlaza = formFields.superficiePlaza.trim();
+    const resolucionMunicipal = formFields.resolucionMunicipal.trim();
+    const fechaResolucion = formFields.fechaResolucion.trim();
+    const propietarios = formFields.propietarios.trim();
+
+    // Validar campos obligatorios
+    const camposObligatorios: { campo: string; valor: string; id: string; tab: string }[] = [
+      // Datos Generales
+      { campo: "Número", valor: numero, id: "numeroFraccion", tab: "general" },
+      { campo: "Nombre", valor: nombre, id: "nombreFraccion", tab: "general" },
+      { campo: "Departamento", valor: departamento, id: "departamento", tab: "general" },
+      { campo: "Distrito", valor: distrito, id: "distrito", tab: "general" },
+      { campo: "N° de Finca", valor: numeroFinca, id: "numeroFinca", tab: "general" },
+      { campo: "N° de Padrón", valor: numeroPadron, id: "numeroPadron", tab: "general" },
+      { campo: "N° de Manzanas", valor: numeroManzanas, id: "numeroManzanas", tab: "general" },
+      { campo: "N° de Lotes", valor: numeroLotes, id: "numeroLotes", tab: "general" },
+      // Superficie
+      { campo: "Superficie Lotes", valor: superficieLotes, id: "superficieLotes", tab: "superficie" },
+      { campo: "Superficie Calles", valor: superficieCalles, id: "superficieCalles", tab: "superficie" },
+      { campo: "Superficie Plaza", valor: superficiePlaza, id: "superficiePlaza", tab: "superficie" },
+      { campo: "Resolución Municipal", valor: resolucionMunicipal, id: "resolucionMunicipal", tab: "superficie" },
+      { campo: "Fecha Resolución", valor: fechaResolucion, id: "fechaResolucion", tab: "superficie" },
+      // Propietarios
+      { campo: "Propietarios", valor: propietarios, id: "propietarios", tab: "propietarios" },
+    ];
+
+    const camposFaltantes = camposObligatorios.filter(c => !c.valor);
+
+    if (camposFaltantes.length > 0) {
+      // Cambiar a la pestaña del primer campo faltante
+      const primerCampoFaltante = camposFaltantes[0];
+      setActiveFormTab(primerCampoFaltante.tab);
+
+      // Marcar visualmente los campos faltantes usando estado
+      const errorFields = new Set(camposFaltantes.map(c => c.id));
+      setFieldErrors(errorFields);
+
+      // Mostrar mensaje con los campos faltantes
+      const nombresCampos = camposFaltantes.map(c => c.campo).join(", ");
+      showNotification("error", `Los siguientes campos son obligatorios: ${nombresCampos}`, "Campos Obligatorios");
+      return;
+    }
+
+    // Limpiar errores si pasa la validación
+    setFieldErrors(new Set());
+
     const payload = {
-      numero: (document.getElementById("numeroFraccion") as HTMLInputElement).value,
-      nombre: (document.getElementById("nombreFraccion") as HTMLInputElement).value,
-      distrito: fraccionDistrito || getValue("distrito"),
-      departamento: fraccionDepartamento || getValue("departamento"),
-      numero_finca: (document.getElementById("numeroFinca") as HTMLInputElement).value,
-      numero_padron: (document.getElementById("numeroPadron") as HTMLInputElement).value,
-      cantidad_manzanas: Number((document.getElementById("numeroManzanas") as HTMLInputElement).value || 0),
-      cantidad_lotes: Number((document.getElementById("numeroLotes") as HTMLInputElement).value || 0),
-      superficie_lotes: Number((document.getElementById("superficieLotes") as HTMLInputElement).value || 0),
-      superficie_calles: Number((document.getElementById("superficieCalles") as HTMLInputElement).value || 0),
-      superficie_plaza: Number((document.getElementById("superficiePlaza") as HTMLInputElement).value || 0),
-      resolucion_municipal: (document.getElementById("resolucionMunicipal") as HTMLInputElement).value,
-      propietarios: (document.getElementById("propietarios") as HTMLInputElement).value,
-      fecha_resolucion: getValue("fechaResolucion") || null,
+      numero: numero,
+      nombre: nombre,
+      distrito: distrito,
+      departamento: departamento,
+      numero_finca: numeroFinca,
+      numero_padron: numeroPadron,
+      cantidad_manzanas: Number(numeroManzanas),
+      cantidad_lotes: Number(numeroLotes),
+      superficie_lotes: Number(superficieLotes),
+      superficie_calles: Number(superficieCalles),
+      superficie_plaza: Number(superficiePlaza),
+      resolucion_municipal: resolucionMunicipal,
+      propietarios: propietarios,
+      fecha_resolucion: fechaResolucion || null,
       comision_administracion: fraccionPorAdministracion,
       comision_venta: fraccionPorVenta,
-      cuotas_comision: (document.getElementById("cuotasComision") as HTMLInputElement).value,
-      notas: (document.getElementById("notasFraccion") as HTMLInputElement).value,
+      cuotas_comision: formFields.cuotasComision,
+      notas: formFields.notas,
     };
 
     const updateFraccionFn = async () => {
@@ -155,31 +268,26 @@ export function FraccionesTab({ catalogos, permisos }: FraccionesTabProps) {
         const body = err && err.body ? err.body : null;
         if (body && body.errors) {
           // No cerrar el formulario cuando hay errores de validación
-          const errorFields = Object.keys(body.errors);
+          const errorFieldIds = Object.keys(body.errors);
           let errorMessages: string[] = [];
-          errorFields.forEach((field) => {
+          const fieldIdMap: Record<string, string> = {
+            numero: "numeroFraccion",
+            nombre: "nombreFraccion",
+          };
+          const newFieldErrors = new Set<string>();
+
+          errorFieldIds.forEach((field) => {
             const fieldMsg = body.errors[field];
             const message = Array.isArray(fieldMsg) ? fieldMsg.join(", ") : String(fieldMsg);
             errorMessages.push(message);
-            // Marcar el campo con error visualmente
-            const fieldIdMap: Record<string, string> = {
-              numero: "numeroFraccion",
-              nombre: "nombreFraccion",
-            };
+            // Marcar el campo con error visualmente usando estado
             const fieldId = fieldIdMap[field];
             if (fieldId) {
-              const fieldEl = document.getElementById(fieldId);
-              if (fieldEl) {
-                fieldEl.classList.add("border-red-500", "border-2");
-                setTimeout(() => {
-                  fieldEl.classList.remove("border-red-500", "border-2");
-                }, 5000);
-                fieldEl.addEventListener("input", () => {
-                  fieldEl.classList.remove("border-red-500", "border-2");
-                }, { once: true });
-              }
+              newFieldErrors.add(fieldId);
             }
           });
+
+          setFieldErrors(newFieldErrors);
           const message = errorMessages.join("; ");
           showNotification("error", message, "Error al actualizar");
         } else {
@@ -236,194 +344,319 @@ export function FraccionesTab({ catalogos, permisos }: FraccionesTabProps) {
         </Card>
       ) : (
         <div className="space-y-6">
-          <Card>
-            <CardHeader>
-              <CardTitle>Datos Generales</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label htmlFor="numeroFraccion">Número *</Label>
-                  <Input id="numeroFraccion" placeholder="Ej: 1, 2, 3..." />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="nombreFraccion">Nombre *</Label>
-                  <Input id="nombreFraccion" placeholder="Ej: Fracción Norte, Fracción Sur..." />
-                </div>
-              </div>
+          <Tabs value={activeFormTab} onValueChange={setActiveFormTab}>
+            <TabsList>
+              <TabsTrigger value="general">Datos Generales</TabsTrigger>
+              <TabsTrigger value="superficie">Superficie</TabsTrigger>
+              <TabsTrigger value="propietarios">Propietarios</TabsTrigger>
+            </TabsList>
 
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label htmlFor="departamento">Departamento</Label>
-                  <Select
-                    value={fraccionDepartamento ?? ""}
-                    onValueChange={(v) => {
-                      setFraccionDepartamento(v);
-                      try {
-                        const depKey = Object.keys(DISTRITOS_POR_DEPARTAMENTO).find((k) => k.toLowerCase() === String(v).trim().toLowerCase()) || v;
-                        const options = DISTRITOS_POR_DEPARTAMENTO[depKey] ?? [];
-                        setDistritoOptions(options);
-                        setFraccionDistrito("");
-                      } catch (e) {
-                        setDistritoOptions([]);
-                      }
-                    }}
-                    disabled={formMode === "view"}
-                  >
-                    <SelectTrigger id="departamento">
-                      <SelectValue placeholder="Seleccionar" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {DEPARTAMENTOS_LIST.map((dep) => (
-                        <SelectItem key={dep} value={dep}>
-                          {dep}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="distrito">Distrito</Label>
-                  <Select
-                    value={fraccionDistrito ?? ""}
-                    onValueChange={(v) => setFraccionDistrito(v)}
-                    disabled={formMode === "view" || !fraccionDepartamento}
-                  >
-                    <SelectTrigger id="distrito">
-                      <SelectValue placeholder={fraccionDepartamento ? "Seleccionar distrito" : "Seleccione departamento primero"} />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {(distritoOptions && distritoOptions.length > 0
-                        ? distritoOptions
-                        : ["(sin distritos definidos)"]
-                      ).map((d) => (
-                        <SelectItem key={d} value={d}>
-                          {d}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
+            <TabsContent value="general" className="space-y-4 pt-4">
+              <Card>
+                <CardHeader>
+                  <CardTitle>Datos Generales</CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="space-y-2">
+                      <Label htmlFor="numeroFraccion">Número <span className="text-red-500">*</span></Label>
+                      <Input
+                        id="numeroFraccion"
+                        placeholder="Ej: 1, 2, 3..."
+                        disabled={formMode === "view"}
+                        value={formFields.numero}
+                        onChange={(e) => { updateFormField("numero", e.target.value); clearFieldError("numeroFraccion"); }}
+                        className={fieldErrors.has("numeroFraccion") ? "border-red-500 border-2" : ""}
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="nombreFraccion">Nombre <span className="text-red-500">*</span></Label>
+                      <Input
+                        id="nombreFraccion"
+                        placeholder="Ej: Fracción Norte, Fracción Sur..."
+                        disabled={formMode === "view"}
+                        value={formFields.nombre}
+                        onChange={(e) => { updateFormField("nombre", e.target.value); clearFieldError("nombreFraccion"); }}
+                        className={fieldErrors.has("nombreFraccion") ? "border-red-500 border-2" : ""}
+                      />
+                    </div>
+                  </div>
 
-              <div className="grid grid-cols-3 gap-4">
-                <div className="space-y-2">
-                  <Label htmlFor="numeroFinca">N° de Finca</Label>
-                  <Input id="numeroFinca" placeholder="Ej: 12345" />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="numeroPadron">N° de Padrón</Label>
-                  <Input id="numeroPadron" placeholder="Ej: 67890" />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="numeroManzanas">N° de Manzanas</Label>
-                  <Input id="numeroManzanas" type="number" placeholder="Ej: 10" />
-                </div>
-              </div>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="space-y-2">
+                      <Label htmlFor="departamento">Departamento <span className="text-red-500">*</span></Label>
+                      <Select
+                        value={fraccionDepartamento ?? ""}
+                        onValueChange={(v) => {
+                          setFraccionDepartamento(v);
+                          clearFieldError("departamento");
+                          try {
+                            const depKey = Object.keys(DISTRITOS_POR_DEPARTAMENTO).find((k) => k.toLowerCase() === String(v).trim().toLowerCase()) || v;
+                            const options = DISTRITOS_POR_DEPARTAMENTO[depKey] ?? [];
+                            setDistritoOptions(options);
+                            setFraccionDistrito("");
+                          } catch (e) {
+                            setDistritoOptions([]);
+                          }
+                        }}
+                        disabled={formMode === "view"}
+                      >
+                        <SelectTrigger id="departamento" className={fieldErrors.has("departamento") ? "border-red-500 border-2" : ""}>
+                          <SelectValue placeholder="Seleccionar" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {DEPARTAMENTOS_LIST.map((dep) => (
+                            <SelectItem key={dep} value={dep}>
+                              {dep}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="distrito">Distrito <span className="text-red-500">*</span></Label>
+                      <Select
+                        value={fraccionDistrito ?? ""}
+                        onValueChange={(v) => { setFraccionDistrito(v); clearFieldError("distrito"); }}
+                        disabled={formMode === "view" || !fraccionDepartamento}
+                      >
+                        <SelectTrigger id="distrito" className={fieldErrors.has("distrito") ? "border-red-500 border-2" : ""}>
+                          <SelectValue placeholder={fraccionDepartamento ? "Seleccionar distrito" : "Seleccione departamento primero"} />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {(distritoOptions && distritoOptions.length > 0
+                            ? distritoOptions
+                            : ["(sin distritos definidos)"]
+                          ).map((d) => (
+                            <SelectItem key={d} value={d}>
+                              {d}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
 
-              <div className="space-y-2">
-                <Label htmlFor="numeroLotes">N° de Lotes</Label>
-                <Input id="numeroLotes" type="number" placeholder="Ej: 120" />
-              </div>
-            </CardContent>
-          </Card>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="space-y-2">
+                      <Label htmlFor="numeroFinca">N° de Finca <span className="text-red-500">*</span></Label>
+                      <Input
+                        id="numeroFinca"
+                        placeholder="Ej: 12345"
+                        disabled={formMode === "view"}
+                        value={formFields.numeroFinca}
+                        onChange={(e) => { updateFormField("numeroFinca", e.target.value); clearFieldError("numeroFinca"); }}
+                        className={fieldErrors.has("numeroFinca") ? "border-red-500 border-2" : ""}
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="numeroPadron">N° de Padrón <span className="text-red-500">*</span></Label>
+                      <Input
+                        id="numeroPadron"
+                        placeholder="Ej: 67890"
+                        disabled={formMode === "view"}
+                        value={formFields.numeroPadron}
+                        onChange={(e) => { updateFormField("numeroPadron", e.target.value); clearFieldError("numeroPadron"); }}
+                        className={fieldErrors.has("numeroPadron") ? "border-red-500 border-2" : ""}
+                      />
+                    </div>
+                  </div>
 
-          <Card>
-            <CardHeader>
-              <CardTitle>Superficie</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label htmlFor="superficieLotes">Superficie Lotes (m²)</Label>
-                  <Input id="superficieLotes" type="number" placeholder="Ej: 40000" />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="superficieCalles">Superficie Calles (m²)</Label>
-                  <Input id="superficieCalles" type="number" placeholder="Ej: 8000" />
-                </div>
-              </div>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="space-y-2">
+                      <Label htmlFor="numeroManzanas">N° de Manzanas <span className="text-red-500">*</span></Label>
+                      <Input
+                        id="numeroManzanas"
+                        type="number"
+                        placeholder="Ej: 10"
+                        disabled={formMode === "view"}
+                        value={formFields.numeroManzanas}
+                        onChange={(e) => { updateFormField("numeroManzanas", e.target.value); clearFieldError("numeroManzanas"); }}
+                        className={fieldErrors.has("numeroManzanas") ? "border-red-500 border-2" : ""}
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="numeroLotes">N° de Lotes <span className="text-red-500">*</span></Label>
+                      <Input
+                        id="numeroLotes"
+                        type="number"
+                        placeholder="Ej: 120"
+                        disabled={formMode === "view"}
+                        value={formFields.numeroLotes}
+                        onChange={(e) => { updateFormField("numeroLotes", e.target.value); clearFieldError("numeroLotes"); }}
+                        className={fieldErrors.has("numeroLotes") ? "border-red-500 border-2" : ""}
+                      />
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+            </TabsContent>
 
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label htmlFor="superficiePlaza">Superficie Plaza (m²)</Label>
-                  <Input id="superficiePlaza" type="number" placeholder="Ej: 2000" />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="superficieTotal">Superficie Total (m²)</Label>
-                  <Input id="superficieTotal" type="number" disabled value={superficieTotal || 0} />
-                </div>
-              </div>
+            <TabsContent value="superficie" className="space-y-4 pt-4">
+              <Card>
+                <CardHeader>
+                  <CardTitle>Superficie</CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="space-y-2">
+                      <Label htmlFor="superficieLotes">Superficie Lotes (m²) <span className="text-red-500">*</span></Label>
+                      <NumberInput
+                        id="superficieLotes"
+                        placeholder="Ej: 40000"
+                        disabled={formMode === "view"}
+                        value={formFields.superficieLotes}
+                        onChange={(value) => { updateFormField("superficieLotes", value.toString()); clearFieldError("superficieLotes"); }}
+                        className={fieldErrors.has("superficieLotes") ? "border-red-500 border-2" : ""}
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="superficieCalles">Superficie Calles (m²) <span className="text-red-500">*</span></Label>
+                      <NumberInput
+                        id="superficieCalles"
+                        placeholder="Ej: 8000"
+                        disabled={formMode === "view"}
+                        value={formFields.superficieCalles}
+                        onChange={(value) => { updateFormField("superficieCalles", value.toString()); clearFieldError("superficieCalles"); }}
+                        className={fieldErrors.has("superficieCalles") ? "border-red-500 border-2" : ""}
+                      />
+                    </div>
+                  </div>
 
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label htmlFor="resolucionMunicipal">Resolución Municipal N°</Label>
-                  <Input id="resolucionMunicipal" placeholder="Ej: RM-2024-001" />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="fechaResolucion">Fecha Resolución</Label>
-                  <Input id="fechaResolucion" type="date" />
-                </div>
-              </div>
-            </CardContent>
-          </Card>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="space-y-2">
+                      <Label htmlFor="superficiePlaza">Superficie Plaza (m²) <span className="text-red-500">*</span></Label>
+                      <NumberInput
+                        id="superficiePlaza"
+                        placeholder="Ej: 2000"
+                        disabled={formMode === "view"}
+                        value={formFields.superficiePlaza}
+                        onChange={(value) => { updateFormField("superficiePlaza", value.toString()); clearFieldError("superficiePlaza"); }}
+                        className={fieldErrors.has("superficiePlaza") ? "border-red-500 border-2" : ""}
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="superficieTotal">Superficie Total (m²) <span className="text-red-500">*</span></Label>
+                      <Input id="superficieTotal" value={formatNumber(superficieTotal)} disabled className="bg-muted" />
+                    </div>
+                  </div>
 
-          <Card>
-            <CardHeader>
-              <CardTitle>Propietarios y Comisiones</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="space-y-2">
-                <Label htmlFor="propietarios">Propietarios</Label>
-                <Input id="propietarios" placeholder="Ej: Juan Pérez, María González" />
-              </div>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="space-y-2">
+                      <Label htmlFor="resolucionMunicipal">Resolución Municipal N° <span className="text-red-500">*</span></Label>
+                      <Input
+                        id="resolucionMunicipal"
+                        placeholder="Ej: RM-2024-001"
+                        disabled={formMode === "view"}
+                        value={formFields.resolucionMunicipal}
+                        onChange={(e) => { updateFormField("resolucionMunicipal", e.target.value); clearFieldError("resolucionMunicipal"); }}
+                        className={fieldErrors.has("resolucionMunicipal") ? "border-red-500 border-2" : ""}
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="fechaResolucion">Fecha Resolución <span className="text-red-500">*</span></Label>
+                      <Input
+                        id="fechaResolucion"
+                        type="date"
+                        disabled={formMode === "view"}
+                        value={formFields.fechaResolucion}
+                        onChange={(e) => { updateFormField("fechaResolucion", e.target.value); clearFieldError("fechaResolucion"); }}
+                        className={fieldErrors.has("fechaResolucion") ? "border-red-500 border-2" : ""}
+                      />
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+            </TabsContent>
 
-              <div className="flex gap-4">
-                <div className="flex items-center space-x-2">
-                  <Checkbox
-                    id="porAdministracion"
-                    checked={fraccionPorAdministracion}
-                    onCheckedChange={(v) => setFraccionPorAdministracion(Boolean(v))}
-                    disabled={formMode === "view"}
-                  />
-                  <Label htmlFor="porAdministracion">Por Administración</Label>
-                </div>
-                <div className="flex items-center space-x-2">
-                  <Checkbox
-                    id="porVenta"
-                    checked={fraccionPorVenta}
-                    onCheckedChange={(v) => setFraccionPorVenta(Boolean(v))}
-                    disabled={formMode === "view"}
-                  />
-                  <Label htmlFor="porVenta">Por Venta</Label>
-                </div>
-              </div>
+            <TabsContent value="propietarios" className="space-y-4 pt-4">
+              <Card>
+                <CardHeader>
+                  <CardTitle>Propietarios y Comisiones</CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <div className="space-y-2">
+                    <Label htmlFor="propietarios">Propietarios <span className="text-red-500">*</span></Label>
+                    <Input
+                      id="propietarios"
+                      placeholder="Ej: Juan Pérez, María González"
+                      disabled={formMode === "view"}
+                      value={formFields.propietarios}
+                      onChange={(e) => { updateFormField("propietarios", e.target.value); clearFieldError("propietarios"); }}
+                      className={fieldErrors.has("propietarios") ? "border-red-500 border-2" : ""}
+                    />
+                  </div>
 
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label htmlFor="porcentajeComision">% Comisión</Label>
-                  <Input id="porcentajeComision" type="number" placeholder="Ej: 5" />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="cuotasComision">Cuotas (separadas por -)</Label>
-                  <Input id="cuotasComision" placeholder="Ej: 1-3, 5-10 (separar por -)" />
-                </div>
-              </div>
+                  <div className="flex gap-6">
+                    <div className="flex items-center space-x-2">
+                      <Checkbox
+                        id="porAdministracion"
+                        checked={fraccionPorAdministracion}
+                        onCheckedChange={(v) => setFraccionPorAdministracion(Boolean(v))}
+                        disabled={formMode === "view"}
+                      />
+                      <Label htmlFor="porAdministracion" className="cursor-pointer">Por Administración</Label>
+                    </div>
+                    <div className="flex items-center space-x-2">
+                      <Checkbox
+                        id="porVenta"
+                        checked={fraccionPorVenta}
+                        onCheckedChange={(v) => setFraccionPorVenta(Boolean(v))}
+                        disabled={formMode === "view"}
+                      />
+                      <Label htmlFor="porVenta" className="cursor-pointer">Por Venta</Label>
+                    </div>
+                  </div>
 
-              <div className="space-y-2">
-                <Label htmlFor="notasFraccion">Notas</Label>
-                <Textarea id="notasFraccion" rows={3} placeholder="Observaciones..." />
-              </div>
-            </CardContent>
-          </Card>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="space-y-2">
+                      <Label htmlFor="porcentajeComision">% Comisión</Label>
+                      <Input
+                        id="porcentajeComision"
+                        type="number"
+                        placeholder="Ej: 5"
+                        disabled={formMode === "view"}
+                        value={formFields.porcentajeComision}
+                        onChange={(e) => updateFormField("porcentajeComision", e.target.value)}
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="cuotasComision">Cuotas para Comisión</Label>
+                      <Input
+                        id="cuotasComision"
+                        placeholder="1-2-3 (cuotas individuales)"
+                        disabled={formMode === "view"}
+                        value={formFields.cuotasComision}
+                        onChange={(e) => updateFormField("cuotasComision", e.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label htmlFor="notasFraccion">Notas</Label>
+                    <Textarea
+                      id="notasFraccion"
+                      rows={4}
+                      placeholder="Observaciones adicionales..."
+                      disabled={formMode === "view"}
+                      value={formFields.notas}
+                      onChange={(e) => updateFormField("notas", e.target.value)}
+                    />
+                  </div>
+                </CardContent>
+              </Card>
+            </TabsContent>
+          </Tabs>
 
           <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={() => handleCancelar("fracciones")}>
+            <Button variant="outline" onClick={() => { setActiveFormTab("general"); handleCancelar("fracciones"); }}>
               Cancelar
             </Button>
-            <Button onClick={handleSave}>
-              <Save className="mr-2 h-4 w-4" /> Guardar
-            </Button>
+            {formMode !== "view" && (
+              <Button onClick={handleSave}>
+                <Save className="mr-2 h-4 w-4" /> Guardar
+              </Button>
+            )}
           </div>
         </div>
       )}

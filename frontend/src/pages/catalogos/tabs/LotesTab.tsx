@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { NumberInput } from "@/components/ui/number-input";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -55,43 +56,145 @@ export function LotesTab({ catalogos, permisos }: LotesTabProps) {
     showNotification,
   } = catalogos;
 
-  // Calcular superficie automáticamente cuando cambian frente y fondo
+  // Estado para campos con errores de validación
+  const [fieldErrors, setFieldErrors] = useState<Set<string>>(new Set());
+
+  // Tab activo del formulario
+  const [activeFormTab, setActiveFormTab] = useState<string>("general");
+
+  // Función para limpiar error de un campo específico
+  const clearFieldError = (fieldId: string) => {
+    setFieldErrors(prev => {
+      const newSet = new Set(prev);
+      newSet.delete(fieldId);
+      return newSet;
+    });
+  };
+
+  // Resetear o cargar formulario cuando se abre
+  useEffect(() => {
+    if (showForm.lotes) {
+      if (formMode === "create") {
+        setLoteDraft({
+          fraccion__val: "",
+          manzana: "",
+          numero: "",
+          cuenta_catastral: "",
+          precio: "",
+          estado: "libre",
+          notas: "",
+          frente: "",
+          fondo: "",
+          ladoA: "",
+          ladoB: "",
+          ladoX: "",
+          superficie: "",
+          lindero_norte: "",
+          lindero_sur: "",
+          lindero_este: "",
+          lindero_oeste: "",
+          activeTab: "general",
+        } as any);
+        setActiveFormTab("general");
+      } else if ((formMode === "edit" || formMode === "view") && currentRecord) {
+        setLoteDraft({
+          ...currentRecord,
+          fraccion__val: currentRecord.fraccion_id ? String(currentRecord.fraccion_id) : "",
+          ladoA: currentRecord.lado_a,
+          ladoB: currentRecord.lado_b,
+          ladoX: currentRecord.lado_x,
+          activeTab: "general",
+        });
+        setActiveFormTab("general");
+      }
+    }
+  }, [showForm.lotes, formMode, currentRecord, setLoteDraft]);
+
+  // Calcular superficie automáticamente cuando cambian las medidas
   useEffect(() => {
     const calcularSuperficie = () => {
       const frente = Number(loteDraft.frente || 0);
       const fondo = Number(loteDraft.fondo || 0);
       const ladoA = Number(loteDraft.ladoA || loteDraft.lado_a || 0);
       const ladoB = Number(loteDraft.ladoB || loteDraft.lado_b || 0);
-      
+
       let superficie = 0;
+
       if (frente > 0 && fondo > 0 && ladoA > 0 && ladoB > 0) {
-        // Calcular como trapecio: promedio de lados paralelos por altura
-        const alturaPromedio = (ladoA + ladoB) / 2;
-        const basePromedio = (frente + fondo) / 2;
-        superficie = basePromedio * alturaPromedio;
+        // Fórmula del promedio (según imágenes adjuntas):
+        // ((Frente + Fondo) / 2) * ((Lado A + Lado B) / 2)
+        const promedioAncho = (frente + fondo) / 2;
+        const promedioLargo = (ladoA + ladoB) / 2;
+        superficie = promedioAncho * promedioLargo;
       } else if (frente > 0 && fondo > 0) {
         // Si no hay lados A y B, usar solo frente * fondo
         superficie = frente * fondo;
       }
-      
+
       if (superficie > 0) {
-        setLoteDraft((s) => ({ ...s, superficie: superficie.toString() }));
+        setLoteDraft((s) => ({ ...s, superficie: superficie }));
       }
     };
 
-    if (showForm.lotes && (loteDraft.frente || loteDraft.fondo)) {
+    if (showForm.lotes) {
       calcularSuperficie();
     }
   }, [loteDraft.frente, loteDraft.fondo, loteDraft.ladoA, loteDraft.lado_a, loteDraft.ladoB, loteDraft.lado_b, showForm.lotes]);
 
   const handleSave = async () => {
+    // Validar campos obligatorios
+    // Datos Generales: fraccion, manzana, numero, cuenta_catastral, precio, estado (todo menos notas)
+    // Superficie: frente, fondo, lado_a, lado_b, superficie, linderos (todo menos lado_x)
+    const camposObligatorios: { campo: string; valor: any; id: string; tab: string }[] = [
+      // Datos Generales
+      { campo: "Fracción", valor: loteDraft.fraccion__val, id: "fraccionLote", tab: "general" },
+      { campo: "Manzana", valor: loteDraft.manzana, id: "manzanaLote", tab: "general" },
+      { campo: "Número de Lote", valor: loteDraft.numero, id: "numeroLote", tab: "general" },
+      { campo: "Cuenta Catastral", valor: loteDraft.cuenta_catastral, id: "cuentaCatastral", tab: "general" },
+      { campo: "Precio", valor: loteDraft.precio, id: "precioLote", tab: "general" },
+      { campo: "Estado", valor: loteDraft.estado, id: "estadoLote", tab: "general" },
+      // Superficie
+      { campo: "Frente", valor: loteDraft.frente, id: "frenteLote", tab: "superficie" },
+      { campo: "Fondo", valor: loteDraft.fondo, id: "fondoLote", tab: "superficie" },
+      { campo: "Lado A", valor: loteDraft.ladoA || loteDraft.lado_a, id: "ladoALote", tab: "superficie" },
+      { campo: "Lado B", valor: loteDraft.ladoB || loteDraft.lado_b, id: "ladoBLote", tab: "superficie" },
+      // Superficie se calcula automáticamente, no es obligatorio ingresarla
+      { campo: "Lindero Norte", valor: loteDraft.lindero_norte, id: "linderoNorte", tab: "superficie" },
+      { campo: "Lindero Sur", valor: loteDraft.lindero_sur, id: "linderoSur", tab: "superficie" },
+      { campo: "Lindero Este", valor: loteDraft.lindero_este, id: "linderoEste", tab: "superficie" },
+      { campo: "Lindero Oeste", valor: loteDraft.lindero_oeste, id: "linderoOeste", tab: "superficie" },
+    ];
+
+    const faltantes = camposObligatorios.filter(c => {
+      if (c.valor === undefined || c.valor === null || c.valor === "") return true;
+      if (typeof c.valor === "number" && c.valor === 0) return true;
+      if (typeof c.valor === "string" && c.valor.trim() === "") return true;
+      return false;
+    });
+
+    if (faltantes.length > 0) {
+      // Marcar campos con error
+      const newErrors = new Set<string>();
+      faltantes.forEach(f => newErrors.add(f.id));
+      setFieldErrors(newErrors);
+
+      // Cambiar a la pestaña del primer error
+      const primerError = faltantes[0];
+      if (primerError) {
+        setLoteDraft((s) => ({ ...s, activeTab: primerError.tab }));
+      }
+
+      const nombres = faltantes.map(f => f.campo).join(", ");
+      showNotification("error", `Los siguientes campos son obligatorios: ${nombres}`, "Campos Requeridos");
+      return;
+    }
+
+    // Limpiar errores si todo está bien
+    setFieldErrors(new Set());
+
     try {
       const frente = Number(loteDraft.frente || 0) || undefined;
       const fondo = Number(loteDraft.fondo || 0) || undefined;
-      const linderoNorte = (document.getElementById("linderoNorte") as HTMLInputElement)?.value?.trim() || "";
-      const linderoSur = (document.getElementById("linderoSur") as HTMLInputElement)?.value?.trim() || "";
-      const linderoEste = (document.getElementById("linderoEste") as HTMLInputElement)?.value?.trim() || "";
-      const linderoOeste = (document.getElementById("linderoOeste") as HTMLInputElement)?.value?.trim() || "";
 
       const payload = {
         fraccion_id: Number(loteDraft.fraccion__val) || undefined,
@@ -107,10 +210,10 @@ export function LotesTab({ catalogos, permisos }: LotesTabProps) {
         lado_a: Number(loteDraft.ladoA || loteDraft.lado_a || 0) || undefined,
         lado_b: Number(loteDraft.ladoB || loteDraft.lado_b || 0) || undefined,
         lado_x: Number(loteDraft.ladoX || loteDraft.lado_x || 0) || undefined,
-        lindero_norte: linderoNorte,
-        lindero_sur: linderoSur,
-        lindero_este: linderoEste,
-        lindero_oeste: linderoOeste,
+        lindero_norte: loteDraft.lindero_norte || "",
+        lindero_sur: loteDraft.lindero_sur || "",
+        lindero_este: loteDraft.lindero_este || "",
+        lindero_oeste: loteDraft.lindero_oeste || "",
       };
 
       const updateLoteFn = async () => {
@@ -125,11 +228,13 @@ export function LotesTab({ catalogos, permisos }: LotesTabProps) {
         setShowForm((s) => ({ ...s, lotes: false }));
         setActiveTab("lotes");
         setFormMode("create");
+        setLoteDraft({} as any);
         showNotification("success", "El lote fue actualizado con éxito", "Proceso Completado");
       };
 
       const createLoteFn = async () => {
         await handleCreate("lotes", payload);
+        // Solo limpiar si no hay errores (handleCreate maneja errores internamente)
       };
 
       if (formMode === "edit" && currentRecord && currentRecord.id) {
@@ -140,7 +245,6 @@ export function LotesTab({ catalogos, permisos }: LotesTabProps) {
       } else {
         await createLoteFn();
       }
-      setLoteDraft({} as any);
     } catch (err) {
       showNotification("error", "Error al guardar el lote");
     }
@@ -175,7 +279,7 @@ export function LotesTab({ catalogos, permisos }: LotesTabProps) {
         </Card>
       ) : (
         <div className="space-y-6">
-          <Tabs value={loteDraft.activeTab || "general"} onValueChange={(v) => setLoteDraft({ ...loteDraft, activeTab: v })}>
+          <Tabs value={activeFormTab} onValueChange={(v) => setActiveFormTab(v)}>
             <TabsList>
               <TabsTrigger value="general">General</TabsTrigger>
               <TabsTrigger value="superficie">Superficie</TabsTrigger>
@@ -189,13 +293,13 @@ export function LotesTab({ catalogos, permisos }: LotesTabProps) {
                 <CardContent className="space-y-4">
                   <div className="grid grid-cols-2 gap-4">
                     <div className="space-y-2">
-                      <Label htmlFor="fraccionLote">Fracción *</Label>
+                      <Label htmlFor="fraccionLote">Fracción <span className="text-red-500">*</span></Label>
                       <Select
                         value={loteDraft.fraccion__val || ""}
-                        onValueChange={(v) => setLoteDraft((s) => ({ ...s, fraccion__val: v }))}
+                        onValueChange={(v) => { setLoteDraft((s) => ({ ...s, fraccion__val: v })); clearFieldError("fraccionLote"); }}
                         disabled={formMode === "view"}
                       >
-                        <SelectTrigger id="fraccionLote">
+                        <SelectTrigger id="fraccionLote" className={fieldErrors.has("fraccionLote") ? "border-red-500 border-2" : ""}>
                           <SelectValue placeholder="Seleccionar" />
                         </SelectTrigger>
                         <SelectContent>
@@ -208,30 +312,32 @@ export function LotesTab({ catalogos, permisos }: LotesTabProps) {
                       </Select>
                     </div>
                     <div className="space-y-2">
-                      <Label htmlFor="manzanaLote">Manzana</Label>
+                      <Label htmlFor="manzanaLote">Manzana <span className="text-red-500">*</span></Label>
                       <Input
                         id="manzanaLote"
                         value={loteDraft.manzana || ""}
-                        onChange={(e) => setLoteDraft((s) => ({ ...s, manzana: e.target.value }))}
+                        onChange={(e) => { setLoteDraft((s) => ({ ...s, manzana: e.target.value })); clearFieldError("manzanaLote"); }}
                         disabled={formMode === "view"}
                         placeholder="Ej: 1, 1A, B2..."
+                        className={fieldErrors.has("manzanaLote") ? "border-red-500 border-2" : ""}
                       />
                     </div>
                   </div>
 
                   <div className="grid grid-cols-2 gap-4">
                     <div className="space-y-2">
-                      <Label htmlFor="numeroLote">Número de Lote</Label>
+                      <Label htmlFor="numeroLote">Número de Lote <span className="text-red-500">*</span></Label>
                       <Input
                         id="numeroLote"
                         value={loteDraft.numero || ""}
-                        onChange={(e) => setLoteDraft((s) => ({ ...s, numero: e.target.value }))}
+                        onChange={(e) => { setLoteDraft((s) => ({ ...s, numero: e.target.value })); clearFieldError("numeroLote"); }}
                         disabled={formMode === "view"}
                         placeholder="Ej: 1, 2, 3..."
+                        className={fieldErrors.has("numeroLote") ? "border-red-500 border-2" : ""}
                       />
                     </div>
                     <div className="space-y-2">
-                      <Label htmlFor="cuentaCatastral">Cuenta Catastral</Label>
+                      <Label htmlFor="cuentaCatastral">Cuenta Catastral <span className="text-red-500">*</span></Label>
                       <Input
                         id="cuentaCatastral"
                         value={loteDraft.cuenta_catastral || ""}
@@ -248,41 +354,36 @@ export function LotesTab({ catalogos, permisos }: LotesTabProps) {
                             }
                           }
                           setLoteDraft((s) => ({ ...s, cuenta_catastral: value }));
+                          clearFieldError("cuentaCatastral");
                         }}
                         disabled={formMode === "view"}
                         placeholder="00-0000-00"
                         maxLength={10}
+                        className={fieldErrors.has("cuentaCatastral") ? "border-red-500 border-2" : ""}
                       />
                     </div>
                   </div>
 
                   <div className="grid grid-cols-2 gap-4">
                     <div className="space-y-2">
-                      <Label htmlFor="precioLote">Precio</Label>
-                      {formMode === "view" ? (
-                        <Input
-                          id="precioLote"
-                          value={loteDraft.precio ? formatCurrency(Number(loteDraft.precio)) : "0"}
-                          readOnly
-                        />
-                      ) : (
-                        <Input
-                          id="precioLote"
-                          type="number"
-                          value={loteDraft.precio || ""}
-                          onChange={(e) => setLoteDraft((s) => ({ ...s, precio: e.target.value }))}
-                          placeholder="0"
-                        />
-                      )}
+                      <Label htmlFor="precioLote">Precio <span className="text-red-500">*</span></Label>
+                      <NumberInput
+                        id="precioLote"
+                        value={loteDraft.precio || 0}
+                        onChange={(value) => { setLoteDraft((s) => ({ ...s, precio: value.toString() })); clearFieldError("precioLote"); }}
+                        disabled={formMode === "view"}
+                        placeholder="0"
+                        className={fieldErrors.has("precioLote") ? "border-red-500 border-2" : ""}
+                      />
                     </div>
                     <div className="space-y-2">
-                      <Label htmlFor="estadoLote">Estado</Label>
+                      <Label htmlFor="estadoLote">Estado <span className="text-red-500">*</span></Label>
                       <Select
                         value={loteDraft.estado || ""}
-                        onValueChange={(v) => setLoteDraft((s) => ({ ...s, estado: v }))}
+                        onValueChange={(v) => { setLoteDraft((s) => ({ ...s, estado: v })); clearFieldError("estadoLote"); }}
                         disabled={formMode === "view"}
                       >
-                        <SelectTrigger id="estadoLote">
+                        <SelectTrigger id="estadoLote" className={fieldErrors.has("estadoLote") ? "border-red-500 border-2" : ""}>
                           <SelectValue placeholder="Seleccionar" />
                         </SelectTrigger>
                         <SelectContent>
@@ -320,59 +421,58 @@ export function LotesTab({ catalogos, permisos }: LotesTabProps) {
                 <CardContent className="space-y-4">
                   <div className="grid grid-cols-2 gap-4">
                     <div className="space-y-2">
-                      <Label htmlFor="frenteLote">Frente (m)</Label>
-                      <Input
+                      <Label htmlFor="frenteLote">Frente (m) <span className="text-red-500">*</span></Label>
+                      <NumberInput
                         id="frenteLote"
-                        type="number"
-                        value={loteDraft.frente || ""}
-                        onChange={(e) => setLoteDraft((s) => ({ ...s, frente: e.target.value }))}
+                        value={loteDraft.frente || 0}
+                        onChange={(value) => { setLoteDraft((s) => ({ ...s, frente: value.toString() })); clearFieldError("frenteLote"); }}
                         disabled={formMode === "view"}
                         placeholder="0"
+                        className={fieldErrors.has("frenteLote") ? "border-red-500 border-2" : ""}
                       />
                     </div>
                     <div className="space-y-2">
-                      <Label htmlFor="fondoLote">Fondo (m)</Label>
-                      <Input
+                      <Label htmlFor="fondoLote">Fondo (m) <span className="text-red-500">*</span></Label>
+                      <NumberInput
                         id="fondoLote"
-                        type="number"
-                        value={loteDraft.fondo || ""}
-                        onChange={(e) => setLoteDraft((s) => ({ ...s, fondo: e.target.value }))}
+                        value={loteDraft.fondo || 0}
+                        onChange={(value) => { setLoteDraft((s) => ({ ...s, fondo: value.toString() })); clearFieldError("fondoLote"); }}
                         disabled={formMode === "view"}
                         placeholder="0"
+                        className={fieldErrors.has("fondoLote") ? "border-red-500 border-2" : ""}
                       />
                     </div>
                   </div>
 
                   <div className="grid grid-cols-3 gap-4">
                     <div className="space-y-2">
-                      <Label htmlFor="ladoALote">Lado A (m)</Label>
-                      <Input
+                      <Label htmlFor="ladoALote">Lado A (m) <span className="text-red-500">*</span></Label>
+                      <NumberInput
                         id="ladoALote"
-                        type="number"
-                        value={loteDraft.ladoA || loteDraft.lado_a || ""}
-                        onChange={(e) => setLoteDraft((s) => ({ ...s, ladoA: e.target.value, lado_a: e.target.value }))}
+                        value={loteDraft.ladoA || loteDraft.lado_a || 0}
+                        onChange={(value) => { setLoteDraft((s) => ({ ...s, ladoA: value.toString(), lado_a: value.toString() })); clearFieldError("ladoALote"); }}
                         disabled={formMode === "view"}
                         placeholder="0"
+                        className={fieldErrors.has("ladoALote") ? "border-red-500 border-2" : ""}
                       />
                     </div>
                     <div className="space-y-2">
-                      <Label htmlFor="ladoBLote">Lado B (m)</Label>
-                      <Input
+                      <Label htmlFor="ladoBLote">Lado B (m) <span className="text-red-500">*</span></Label>
+                      <NumberInput
                         id="ladoBLote"
-                        type="number"
-                        value={loteDraft.ladoB || loteDraft.lado_b || ""}
-                        onChange={(e) => setLoteDraft((s) => ({ ...s, ladoB: e.target.value, lado_b: e.target.value }))}
+                        value={loteDraft.ladoB || loteDraft.lado_b || 0}
+                        onChange={(value) => { setLoteDraft((s) => ({ ...s, ladoB: value.toString(), lado_b: value.toString() })); clearFieldError("ladoBLote"); }}
                         disabled={formMode === "view"}
                         placeholder="0"
+                        className={fieldErrors.has("ladoBLote") ? "border-red-500 border-2" : ""}
                       />
                     </div>
                     <div className="space-y-2">
                       <Label htmlFor="ladoXLote">Lado X (m)</Label>
-                      <Input
+                      <NumberInput
                         id="ladoXLote"
-                        type="number"
-                        value={loteDraft.ladoX || loteDraft.lado_x || ""}
-                        onChange={(e) => setLoteDraft((s) => ({ ...s, ladoX: e.target.value, lado_x: e.target.value }))}
+                        value={loteDraft.ladoX || loteDraft.lado_x || 0}
+                        onChange={(value) => setLoteDraft((s) => ({ ...s, ladoX: value.toString(), lado_x: value.toString() }))}
                         disabled={formMode === "view"}
                         placeholder="0"
                       />
@@ -380,59 +480,64 @@ export function LotesTab({ catalogos, permisos }: LotesTabProps) {
                   </div>
 
                   <div className="space-y-2">
-                    <Label htmlFor="superficieLote">Superficie (m²)</Label>
-                    <Input
+                    <Label htmlFor="superficieLote">Superficie (m²) <span className="text-muted-foreground text-xs">(calculado)</span></Label>
+                    <NumberInput
                       id="superficieLote"
-                      type="number"
-                      value={loteDraft.superficie || ""}
-                      onChange={(e) => setLoteDraft((s) => ({ ...s, superficie: e.target.value }))}
-                      disabled={formMode === "view"}
+                      value={loteDraft.superficie || 0}
+                      onChange={() => { }}
+                      disabled={true}
                       placeholder="0"
+                      className="bg-muted"
                     />
+                    <p className="text-xs text-muted-foreground">Se calcula automáticamente a partir de las medidas</p>
                   </div>
 
                   <div className="grid grid-cols-2 gap-4">
                     <div className="space-y-2">
-                      <Label htmlFor="linderoNorte">Lindero Norte</Label>
+                      <Label htmlFor="linderoNorte">Lindero Norte <span className="text-red-500">*</span></Label>
                       <Input
                         id="linderoNorte"
                         value={loteDraft.lindero_norte || ""}
-                        onChange={(e) => setLoteDraft((s) => ({ ...s, lindero_norte: e.target.value }))}
+                        onChange={(e) => { setLoteDraft((s) => ({ ...s, lindero_norte: e.target.value })); clearFieldError("linderoNorte"); }}
                         disabled={formMode === "view"}
                         placeholder="Norte"
+                        className={fieldErrors.has("linderoNorte") ? "border-red-500 border-2" : ""}
                       />
                     </div>
                     <div className="space-y-2">
-                      <Label htmlFor="linderoSur">Lindero Sur</Label>
+                      <Label htmlFor="linderoSur">Lindero Sur <span className="text-red-500">*</span></Label>
                       <Input
                         id="linderoSur"
                         value={loteDraft.lindero_sur || ""}
-                        onChange={(e) => setLoteDraft((s) => ({ ...s, lindero_sur: e.target.value }))}
+                        onChange={(e) => { setLoteDraft((s) => ({ ...s, lindero_sur: e.target.value })); clearFieldError("linderoSur"); }}
                         disabled={formMode === "view"}
                         placeholder="Sur"
+                        className={fieldErrors.has("linderoSur") ? "border-red-500 border-2" : ""}
                       />
                     </div>
                   </div>
 
                   <div className="grid grid-cols-2 gap-4">
                     <div className="space-y-2">
-                      <Label htmlFor="linderoEste">Lindero Este</Label>
+                      <Label htmlFor="linderoEste">Lindero Este <span className="text-red-500">*</span></Label>
                       <Input
                         id="linderoEste"
                         value={loteDraft.lindero_este || ""}
-                        onChange={(e) => setLoteDraft((s) => ({ ...s, lindero_este: e.target.value }))}
+                        onChange={(e) => { setLoteDraft((s) => ({ ...s, lindero_este: e.target.value })); clearFieldError("linderoEste"); }}
                         disabled={formMode === "view"}
                         placeholder="Este"
+                        className={fieldErrors.has("linderoEste") ? "border-red-500 border-2" : ""}
                       />
                     </div>
                     <div className="space-y-2">
-                      <Label htmlFor="linderoOeste">Lindero Oeste</Label>
+                      <Label htmlFor="linderoOeste">Lindero Oeste <span className="text-red-500">*</span></Label>
                       <Input
                         id="linderoOeste"
                         value={loteDraft.lindero_oeste || ""}
-                        onChange={(e) => setLoteDraft((s) => ({ ...s, lindero_oeste: e.target.value }))}
+                        onChange={(e) => { setLoteDraft((s) => ({ ...s, lindero_oeste: e.target.value })); clearFieldError("linderoOeste"); }}
                         disabled={formMode === "view"}
                         placeholder="Oeste"
+                        className={fieldErrors.has("linderoOeste") ? "border-red-500 border-2" : ""}
                       />
                     </div>
                   </div>
@@ -445,9 +550,11 @@ export function LotesTab({ catalogos, permisos }: LotesTabProps) {
             <Button variant="outline" onClick={() => handleCancelar("lotes")}>
               Cancelar
             </Button>
-            <Button onClick={handleSave}>
-              <Save className="mr-2 h-4 w-4" /> Guardar
-            </Button>
+            {formMode !== "view" && (
+              <Button onClick={handleSave}>
+                <Save className="mr-2 h-4 w-4" /> Guardar
+              </Button>
+            )}
           </div>
         </div>
       )}

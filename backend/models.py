@@ -13,6 +13,7 @@ class Usuario(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     usuario = db.Column(db.String(50), unique=True, nullable=False)
     nombre = db.Column(db.String(100), nullable=False)
+    cedula = db.Column(db.String(20), unique=True)
     iniciales = db.Column(db.String(10))
     password_hash = db.Column(db.String(255), nullable=False)
     nivel_acceso = db.Column(db.Integer, default=4)  # 1=Admin, 2=Supervisor, 3=Operador, 4=Consulta
@@ -30,6 +31,7 @@ class Usuario(db.Model):
             'id': self.id,
             'usuario': self.usuario,
             'nombre': self.nombre,
+            'cedula': self.cedula,
             'nivel_acceso': self.nivel_acceso,
             'activo': self.activo,
             'iniciales': self.iniciales,
@@ -106,6 +108,8 @@ class Lote(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     manzana_id = db.Column(db.Integer, db.ForeignKey('manzanas.id'), nullable=False)
     numero = db.Column(db.Integer, nullable=False)
+    
+    __table_args__ = (db.UniqueConstraint('manzana_id', 'numero', name='_manzana_lote_uc'),)
     cuenta_catastral = db.Column(db.String(100))
     precio = db.Column(db.Float, nullable=False)
     estado = db.Column(db.String(50), default='Libre')  # Libre, Vendido, Recuperado, Cancelado, Reservado, Escandaloso
@@ -187,6 +191,7 @@ class Cliente(db.Model):
     pais = db.Column(db.String(100))
     estado_civil = db.Column(db.String(50))
     sexo = db.Column(db.String(10))
+    ciudad = db.Column(db.String(100))
     titulo = db.Column(db.String(100))
     direccion_particular = db.Column(db.String(255))
     telefono_particular = db.Column(db.String(20))
@@ -210,6 +215,7 @@ class Cliente(db.Model):
             'pais': self.pais,
             'estado_civil': self.estado_civil,
             'sexo': self.sexo,
+            'ciudad': self.ciudad,
             'titulo': self.titulo,
             'direccion_particular': self.direccion_particular,
             'telefono_particular': self.telefono_particular,

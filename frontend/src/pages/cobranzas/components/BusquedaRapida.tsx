@@ -157,7 +157,7 @@ export function BusquedaRapida({ onBusquedaExitosa, showNotification }: Busqueda
       <CardContent className="space-y-4">
         <div className="grid grid-cols-4 gap-4">
           <div className="space-y-2">
-            <Label htmlFor="fraccion">Fracción *</Label>
+            <Label htmlFor="fraccion">Fracción <span className="text-red-500">*</span></Label>
             <Select value={fraccion} onValueChange={setFraccion} disabled={loading}>
               <SelectTrigger id="fraccion">
                 <SelectValue placeholder="Seleccionar" />
@@ -185,7 +185,7 @@ export function BusquedaRapida({ onBusquedaExitosa, showNotification }: Busqueda
           </div>
 
           <div className="space-y-2">
-            <Label htmlFor="lote">Lote *</Label>
+            <Label htmlFor="lote">Lote <span className="text-red-500">*</span></Label>
             <Select 
               value={lote} 
               onValueChange={setLote} 

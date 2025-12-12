@@ -114,8 +114,6 @@ export interface CatalogosContextValue {
   
   // Helper functions
   getValue: (id: string) => string;
-  getNumber: (id: string) => number;
-  getChecked: (id: string) => boolean;
   populateFormFields: (tab: TabName, row: any, mode: "view" | "edit") => void;
   getColumnsFor: (tab: TabName, baseColumns: any[]) => any[];
   getLotesColumnsFor: (baseColumns: any[]) => any[];

@@ -71,7 +71,7 @@ export function PlanPagosTab({ data, onChange, datosFinancieros, readOnly = fals
   // Si hay cuotas del backend (modo view), usarlas SOLO en modo readOnly
   // En modo crear, siempre usar las cuotas generadas localmente
   const cuotasBackend = readOnly ? (data.cuotas || []) : []
-  
+
   // Determinar qué cuotas mostrar
   const cuotasAMostrar = cuotasBackend.length > 0 ? cuotasBackend : cuotasGeneradas
 
@@ -89,8 +89,18 @@ export function PlanPagosTab({ data, onChange, datosFinancieros, readOnly = fals
         precioBase = precioBase - Number(datosFinancieros.descuento)
       }
 
-      // Capital por cuota
-      const capitalPorCuota = precioBase / cantidadCuotas
+      // Total Base por cuota (Capital + IVA)
+      const totalBasePorCuota = precioBase / cantidadCuotas
+
+      // Cálculo de IVA según regla 70/30
+      // El 30% del total es la base gravada, y a eso se le saca el 5% (IVA incluido)
+      const baseGravada = totalBasePorCuota * 0.30
+      // IVA = BaseGravada - (BaseGravada / 1.05)
+      // O lo que es lo mismo: BaseGravada / 21
+      let ivaPorCuota = baseGravada / 21
+
+      // Capital es el total menos el IVA calculado
+      const capitalPorCuota = totalBasePorCuota - ivaPorCuota
 
       // Interés por cuota (si aplica)
       let interesPorCuota = 0
@@ -98,16 +108,12 @@ export function PlanPagosTab({ data, onChange, datosFinancieros, readOnly = fals
         interesPorCuota = capitalPorCuota * (datosFinancieros.porcentajeInteres / 100)
       }
 
-      // IVA por cuota
-      let ivaPorCuota = 0
-      if (datosFinancieros.aplicarIva && datosFinancieros.ivasCuotas) {
-        // IVA sobre el capital
-        ivaPorCuota = capitalPorCuota * (datosFinancieros.ivasCuotas / 100)
-        
-        // IVA sobre intereses (si aplica)
-        if (datosFinancieros.ivasSobreIntereses && interesPorCuota > 0) {
-          ivaPorCuota += interesPorCuota * (datosFinancieros.ivasCuotas / 100)
-        }
+      // IVA sobre intereses (si aplica)
+      // Asumimos que el IVA sobre intereses sigue la misma lógica o la tasa general
+      // Por simplicidad y consistencia con el backend, usaremos 10% si iva_interes es true
+      if (datosFinancieros.ivasSobreIntereses && interesPorCuota > 0) {
+        // El backend usa 10% fijo para intereses en la línea 343 de ventas.py
+        ivaPorCuota += interesPorCuota * 0.10
       }
 
       // Generar las cuotas
@@ -119,19 +125,19 @@ export function PlanPagosTab({ data, onChange, datosFinancieros, readOnly = fals
         // La primera cuota vence en el mes siguiente a la fecha de inicio
         let mesObjetivo = fechaBase.getMonth() + i
         let anoObjetivo = fechaBase.getFullYear()
-        
+
         // Ajustar año si el mes supera 11 (diciembre)
         while (mesObjetivo > 11) {
           mesObjetivo -= 12
           anoObjetivo += 1
         }
-        
+
         // Obtener el último día del mes objetivo
         const ultimoDiaMes = new Date(anoObjetivo, mesObjetivo + 1, 0).getDate()
-        
+
         // Usar el día de vencimiento o el último día del mes si es menor
         const diaReal = Math.min(diaVencimiento, ultimoDiaMes)
-        
+
         const fechaVencimiento = new Date(anoObjetivo, mesObjetivo, diaReal)
 
         cuotas.push({
@@ -145,15 +151,33 @@ export function PlanPagosTab({ data, onChange, datosFinancieros, readOnly = fals
         })
       }
 
-      setCuotasGeneradas(cuotas)
-      
-      // Actualizar el data con las cuotas generadas
-      onChange({ ...data, cuotas_preview: cuotas })
+      // Comparar si las cuotas generadas son diferentes a las actuales para evitar loop infinito
+      const cuotasActualesStr = JSON.stringify(data.cuotas_preview || [])
+      const nuevasCuotasStr = JSON.stringify(cuotas)
+
+      if (cuotasActualesStr !== nuevasCuotasStr) {
+        setCuotasGeneradas(cuotas)
+        // Actualizar el data con las cuotas generadas
+        onChange({ ...data, cuotas_preview: cuotas })
+      }
     } else if (!readOnly) {
-      setCuotasGeneradas([])
+      if (cuotasGeneradas.length > 0) {
+        setCuotasGeneradas([])
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data.cantidad_cuotas, data.fecha_inicio, data.dia_vencimiento, datosFinancieros, readOnly])
+  }, [
+    data.cantidad_cuotas,
+    data.fecha_inicio,
+    data.dia_vencimiento,
+    datosFinancieros?.precio,
+    datosFinancieros?.descuento,
+    datosFinancieros?.aplicarDescuento,
+    datosFinancieros?.cobrarInteres,
+    datosFinancieros?.porcentajeInteres,
+    datosFinancieros?.ivasSobreIntereses,
+    readOnly
+  ])
 
   // Calcular totales
   const totales = cuotasAMostrar.reduce(
@@ -167,103 +191,23 @@ export function PlanPagosTab({ data, onChange, datosFinancieros, readOnly = fals
   )
 
   // Función para imprimir la tabla
-  const imprimirTabla = () => {
-    const contenido = tablaRef.current
-    if (!contenido) return
+  const imprimirTabla = async () => {
+    try {
+      // Preparar datos para el reporte PDF
+      const datosReporte = {
+        cliente: data.cliente ? `${data.cliente.nombre || ''} ${data.cliente.apellido || ''}`.trim() : '',
+        cantidadCuotas: data.cantidad_cuotas,
+        fechaInicio: data.fecha_inicio ? formatFechaDisplay(data.fecha_inicio) : '',
+        cuotas: cuotasAMostrar,
+        totales: totales
+      }
 
-    const ventanaImpresion = window.open("", "_blank")
-    if (!ventanaImpresion) {
-      alert("Por favor, permita las ventanas emergentes para imprimir")
-      return
+      const { generarPlanPagosPDF } = await import("@/lib/pdfGenerator")
+      await generarPlanPagosPDF(datosReporte)
+    } catch (error) {
+      console.error("Error al generar PDF:", error)
+      alert("Error al generar el documento para impresión")
     }
-
-    const estilos = `
-      <style>
-        body { font-family: Arial, sans-serif; padding: 20px; }
-        h1 { text-align: center; margin-bottom: 20px; font-size: 18px; }
-        h2 { margin-bottom: 10px; font-size: 14px; }
-        table { width: 100%; border-collapse: collapse; margin-bottom: 20px; }
-        th, td { border: 1px solid #333; padding: 8px; text-align: left; font-size: 12px; }
-        th { background-color: #f0f0f0; font-weight: bold; }
-        .text-right { text-align: right; }
-        .font-bold { font-weight: bold; }
-        .totales { background-color: #e8e8e8; }
-        .fecha { text-align: right; margin-bottom: 20px; font-size: 12px; }
-        @media print {
-          body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-        }
-      </style>
-    `
-
-    ventanaImpresion.document.write(`
-      <!DOCTYPE html>
-      <html>
-        <head>
-          <title>Plan de Pagos</title>
-          ${estilos}
-        </head>
-        <body>
-          <h1>PLAN DE PAGOS</h1>
-          <p class="fecha">Fecha: ${new Date().toLocaleDateString("es-PY")}</p>
-          
-          <h2>Configuración</h2>
-          <p>Cantidad de cuotas: ${data.cantidad_cuotas || 0}</p>
-          <p>Fecha de inicio: ${data.fecha_inicio ? formatFechaDisplay(data.fecha_inicio) : "-"}</p>
-          <p>Día de vencimiento: ${data.dia_vencimiento || "-"}</p>
-          
-          <h2>Detalle de Cuotas</h2>
-          <table>
-            <thead>
-              <tr>
-                <th>Cuota</th>
-                <th>Fecha Venc.</th>
-                <th class="text-right">Capital</th>
-                <th class="text-right">Interés</th>
-                <th class="text-right">IVA</th>
-                <th class="text-right">Total</th>
-                <th>Estado</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${cuotasAMostrar.map((cuota: any) => {
-                // Formatear fecha manualmente para evitar problemas de timezone
-                let fechaDisplay = '-'
-                if (cuota.fecha_vencimiento) {
-                  const parts = cuota.fecha_vencimiento.split('-')
-                  if (parts.length === 3) {
-                    fechaDisplay = parts[2] + '/' + parts[1] + '/' + parts[0]
-                  }
-                }
-                return `
-                <tr>
-                  <td>${cuota.numero_cuota}</td>
-                  <td>${fechaDisplay}</td>
-                  <td class="text-right">${formatCurrency(cuota.capital || 0)}</td>
-                  <td class="text-right">${formatCurrency(cuota.interes || 0)}</td>
-                  <td class="text-right">${formatCurrency(cuota.iva || 0)}</td>
-                  <td class="text-right font-bold">${formatCurrency(cuota.total || 0)}</td>
-                  <td>${cuota.estado || "Pendiente"}</td>
-                </tr>
-              `}).join("")}
-              <tr class="totales">
-                <td colspan="2" class="font-bold">TOTALES</td>
-                <td class="text-right font-bold">${formatCurrency(totales.capital)}</td>
-                <td class="text-right font-bold">${formatCurrency(totales.interes)}</td>
-                <td class="text-right font-bold">${formatCurrency(totales.iva)}</td>
-                <td class="text-right font-bold">${formatCurrency(totales.total)}</td>
-                <td></td>
-              </tr>
-            </tbody>
-          </table>
-        </body>
-      </html>
-    `)
-
-    ventanaImpresion.document.close()
-    ventanaImpresion.focus()
-    setTimeout(() => {
-      ventanaImpresion.print()
-    }, 250)
   }
 
   return (
@@ -275,7 +219,7 @@ export function PlanPagosTab({ data, onChange, datosFinancieros, readOnly = fals
         <CardContent className="space-y-4">
           <div className="grid grid-cols-3 gap-4">
             <div className="space-y-2">
-              <Label htmlFor="cantidadCuotas">Cantidad de cuotas *</Label>
+              <Label htmlFor="cantidadCuotas">Cantidad de cuotas <span className="text-red-500">*</span></Label>
               {readOnly ? (
                 <Input
                   id="cantidadCuotas"
@@ -291,7 +235,7 @@ export function PlanPagosTab({ data, onChange, datosFinancieros, readOnly = fals
               )}
             </div>
             <div className="space-y-2">
-              <Label htmlFor="fechaInicio">Fecha inicio *</Label>
+              <Label htmlFor="fechaInicio">Fecha inicio <span className="text-red-500">*</span></Label>
               <Input
                 id="fechaInicio"
                 type="date"
@@ -301,7 +245,7 @@ export function PlanPagosTab({ data, onChange, datosFinancieros, readOnly = fals
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="diaVencimiento">Día de vencimiento *</Label>
+              <Label htmlFor="diaVencimiento">Día de vencimiento <span className="text-red-500">*</span></Label>
               {readOnly ? (
                 <Input
                   id="diaVencimiento"

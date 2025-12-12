@@ -1,10 +1,20 @@
 import { type GridColDef } from "@mui/x-data-grid";
+import { formatNumber, formatCurrency } from "@/lib/utils";
 
 export const fraccionesColumns: GridColDef[] = [
   { field: "numero", headerName: "Número", width: 100, flex: 0.8 },
   { field: "nombre", headerName: "Nombre", width: 200, flex: 1.5 },
   { field: "distrito", headerName: "Distrito", width: 150, flex: 1 },
-  { field: "numeroLotes", headerName: "N° Lotes", width: 100, flex: 0.7 },
+  { 
+    field: "numeroLotes", 
+    headerName: "N° Lotes", 
+    width: 100, 
+    flex: 0.7,
+    renderCell: (params: any) => {
+      const value = params?.value ?? params?.row?.numeroLotes ?? 0;
+      return <span>{formatNumber(value)}</span>;
+    },
+  },
   {
     field: "actions",
     headerName: "Acciones",
@@ -39,7 +49,26 @@ export const getLotesColumns = (fracciones: any[]): GridColDef[] => [
   },
   { field: "manzana", headerName: "Manzana", width: 120, flex: 0.9 },
   { field: "lote", headerName: "Lote", width: 100, flex: 0.7 },
-  { field: "precio", headerName: "Precio", width: 150, flex: 1 },
+  { 
+    field: "precio", 
+    headerName: "Precio", 
+    width: 150, 
+    flex: 1,
+    renderCell: (params: any) => {
+      const value = params?.value ?? params?.row?.precio ?? 0;
+      return <span>{formatCurrency(Number(value))}</span>;
+    },
+  },
+  {
+    field: "superficie",
+    headerName: "Superficie",
+    width: 120,
+    flex: 0.8,
+    renderCell: (params: any) => {
+      const value = params?.value ?? params?.row?.superficie ?? 0;
+      return <span>{formatNumber(value)} m²</span>;
+    },
+  },
   {
     field: "ultimoPropietario",
     headerName: "Último Propietario",
@@ -97,7 +126,16 @@ export const vendedoresColumns: GridColDef[] = [
 export const comisionesColumns: GridColDef[] = [
   { field: "codigo", headerName: "Código", width: 120, flex: 0.8 },
   { field: "descripcion", headerName: "Descripción", width: 200, flex: 1.5 },
-  { field: "porcentaje", headerName: "Porcentaje", width: 120, flex: 0.8 },
+  { 
+    field: "porcentaje", 
+    headerName: "Porcentaje", 
+    width: 120, 
+    flex: 0.8,
+    renderCell: (params: any) => {
+      const value = params?.value ?? params?.row?.porcentaje ?? 0;
+      return <span>{formatNumber(value)}%</span>;
+    },
+  },
   {
     field: "vigente",
     headerName: "Vigente",

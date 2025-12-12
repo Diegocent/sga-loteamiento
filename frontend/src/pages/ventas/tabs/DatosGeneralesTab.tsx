@@ -216,7 +216,7 @@ export function DatosGeneralesTab({
         <CardContent className="space-y-4">
           <div className="grid grid-cols-4 gap-4">
             <div className="space-y-2">
-              <Label>Fracción *</Label>
+              <Label>Fracción <span className="text-red-500">*</span></Label>
               <Select
                 value={data.fraccion_id || ""}
                 onValueChange={(value) => {
@@ -239,12 +239,12 @@ export function DatosGeneralesTab({
             </div>
 
             <div className="space-y-2">
-              <Label>Manzana *</Label>
+              <Label>Manzana <span className="text-red-500">*</span></Label>
               <Input value={data.manzana || ""} readOnly placeholder="0" />
             </div>
 
             <div className="space-y-2">
-              <Label>Lote *</Label>
+              <Label>Lote <span className="text-red-500">*</span></Label>
               <Select
                 value={data.lote_id?.toString() || ""}
                 onValueChange={(value) => {
@@ -355,7 +355,7 @@ export function DatosGeneralesTab({
         <CardContent className="space-y-4">
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-2">
-              <Label htmlFor="precio">Precio *</Label>
+              <Label htmlFor="precio">Precio <span className="text-red-500">*</span></Label>
               {readOnly ? (
                 <Input id="precio" value={formatNumber(watch("precio") || 0)} readOnly />
               ) : (
@@ -438,7 +438,7 @@ export function DatosGeneralesTab({
           <Separator />
 
           <div className="space-y-2">
-            <Label>Forma de pago *</Label>
+            <Label>Forma de pago <span className="text-red-500">*</span></Label>
             <RadioGroup
               value={watch("formaPago")}
               onValueChange={(value) => setValue("formaPago", value)}
@@ -464,7 +464,7 @@ export function DatosGeneralesTab({
         <CardContent className="space-y-4">
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-2">
-              <Label>Vendedor *</Label>
+              <Label>Vendedor <span className="text-red-500">*</span></Label>
               <Select
                 value={data.vendedor_id || ""}
                 onValueChange={(value) => onChange({ ...data, vendedor_id: value })}
@@ -484,7 +484,7 @@ export function DatosGeneralesTab({
             </div>
 
             <div className="space-y-2">
-              <Label>Plan de comisión *</Label>
+              <Label>Plan de comisión <span className="text-red-500">*</span></Label>
               <Select
                 value={data.plan_comision_id || ""}
                 onValueChange={(value) => onChange({ ...data, plan_comision_id: value })}
@@ -515,7 +515,7 @@ export function DatosGeneralesTab({
             </div>
             <div className="space-y-2">
               <Label htmlFor="cuotasComision">Cuotas Comisión</Label>
-              <Input id="cuotasComision" placeholder="1,2,3-6,10" {...register("cuotasComision")} readOnly={readOnly} />
+              <Input id="cuotasComision" placeholder="1-2-3 (cuotas individuales)" {...register("cuotasComision")} readOnly={readOnly} />
             </div>
           </div>
         </CardContent>
@@ -527,7 +527,7 @@ export function DatosGeneralesTab({
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="space-y-2">
-            <Label>Tipo de libreta *</Label>
+            <Label>Tipo de libreta <span className="text-red-500">*</span></Label>
             <RadioGroup
               value={watch("tipoLibreta")}
               onValueChange={(value) => setValue("tipoLibreta", value)}

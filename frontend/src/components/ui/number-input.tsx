@@ -18,24 +18,38 @@ export function NumberInput({ value, onChange, formatOnBlur = true, ...props }: 
   // Actualizar el valor mostrado cuando cambia el prop value
   useEffect(() => {
     if (!isFocused) {
-      const formatted = formatNumberInput(value)
-      setDisplayValue(formatted)
+      // No mostrar "0" si el valor es 0, null, undefined o vacío
+      if (value === 0 || value === null || value === undefined || value === "" || value === "0") {
+        setDisplayValue("")
+      } else {
+        const formatted = formatNumberInput(value)
+        setDisplayValue(formatted)
+      }
     }
   }, [value, isFocused])
 
   const handleFocus = () => {
     setIsFocused(true)
-    // Mostrar el valor sin formato cuando se enfoca
+    // Mostrar el valor sin formato cuando se enfoca (vacío si es 0)
     const numValue = typeof value === "string" ? parseFormattedNumber(value) : (value || 0)
-    setDisplayValue(numValue.toString())
+    if (numValue === 0) {
+      setDisplayValue("")
+    } else {
+      setDisplayValue(numValue.toString())
+    }
   }
 
   const handleBlur = () => {
     setIsFocused(false)
     // Parsear y formatear el valor cuando se desenfoca
     const parsed = parseFormattedNumber(displayValue)
-    const formatted = formatNumberInput(parsed)
-    setDisplayValue(formatted)
+    // Si el valor es 0 o vacío, mostrar vacío
+    if (parsed === 0 || displayValue === "") {
+      setDisplayValue("")
+    } else {
+      const formatted = formatNumberInput(parsed)
+      setDisplayValue(formatted)
+    }
     if (onChange) {
       onChange(parsed)
     }

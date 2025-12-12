@@ -34,9 +34,7 @@ export function formatNumberInput(value: number | string | null | undefined): st
   }
   let numValue: number;
   if (typeof value === "string") {
-    // Si es string, intentar parsear (puede venir ya formateado o sin formato)
-    const cleaned = value.replace(/\./g, "").replace(/,/g, ".");
-    numValue = Number.parseFloat(cleaned);
+    numValue = parseFormattedNumber(value);
   } else {
     numValue = value;
   }
@@ -54,7 +52,30 @@ export function parseFormattedNumber(value: string): number {
   if (!value || value === "") {
     return 0;
   }
-  // Remover separadores de miles (puntos) y convertir coma decimal a punto
+
+  // Si tiene coma, asumimos formato ES-PY correcto (puntos miles, coma decimal)
+  if (value.includes(",")) {
+    const cleaned = value.replace(/\./g, "").replace(/,/g, ".");
+    const parsed = Number.parseFloat(cleaned);
+    return isNaN(parsed) ? 0 : parsed;
+  }
+
+  // Si solo tiene puntos
+  if (value.includes(".")) {
+    const parts = value.split(".");
+    const lastPart = parts[parts.length - 1];
+
+    // Si la última parte no tiene 3 dígitos, probablemente sea un decimal (ej: 10.5, 12.00)
+    // Si tiene 3 dígitos, asumimos que es separador de miles (ej: 1.000)
+    if (lastPart.length !== 3) {
+      // Reemplazar el último punto por un marcador temporal, quitar los demás puntos, y luego restaurar el punto decimal
+      const temp = value.substring(0, value.lastIndexOf(".")).replace(/\./g, "") + "." + lastPart;
+      const parsed = Number.parseFloat(temp);
+      return isNaN(parsed) ? 0 : parsed;
+    }
+  }
+
+  // Comportamiento estándar (asumir punto es miles)
   const cleaned = value.replace(/\./g, "").replace(/,/g, ".");
   const parsed = Number.parseFloat(cleaned);
   return isNaN(parsed) ? 0 : parsed;
@@ -69,4 +90,16 @@ export function validateVentaFormat(value: string): boolean {
   // Formato: fracción-manzana-lote-número
   const regex = /^\d+-\d+-\d+-\d+$/;
   return regex.test(value);
+}
+
+export function generateInitials(name: string): string {
+  if (!name) return "";
+  const parts = name.trim().split(/\s+/);
+  let initials = "";
+  for (const part of parts) {
+    if (part.length > 0) {
+      initials += part[0].toUpperCase();
+    }
+  }
+  return initials.slice(0, 4);
 }
