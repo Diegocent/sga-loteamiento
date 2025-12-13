@@ -161,14 +161,30 @@ async function previewAndSavePDF(doc: jsPDF, filename: string) {
 
         const { WebviewWindow } = await import('@tauri-apps/api/webviewWindow');
 
-        // Convertir blob a base64 para mostrarlo directamente en el HTML
-        // NO guardamos archivos temporales - todo se maneja en memoria
-        const arrayBuffer = await pdfBlob.arrayBuffer();
-        const uint8Array = new Uint8Array(arrayBuffer);
-        const base64 = btoa(String.fromCharCode(...uint8Array));
+        // Convertir blob a base64 usando FileReader (más eficiente y evita stack overflow)
+        logger.debug('Convirtiendo blob a base64 usando FileReader...');
+        const base64 = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onloadend = () => {
+            if (typeof reader.result === 'string') {
+              // Remover el prefijo "data:application/pdf;base64,"
+              const base64String = reader.result.split(',')[1] || reader.result;
+              logger.debug('Blob convertido a base64 exitosamente', { base64Length: base64String.length });
+              resolve(base64String);
+            } else {
+              logger.error('Error: reader.result no es string', { resultType: typeof reader.result });
+              reject(new Error('Error al convertir blob a base64'));
+            }
+          };
+          reader.onerror = (error) => {
+            logger.error('Error en FileReader', { error });
+            reject(error);
+          };
+          reader.readAsDataURL(pdfBlob);
+        });
+        
         const pdfDataUrl = `data:application/pdf;base64,${base64}`;
-
-        logger.debug('PDF convertido a base64, creando HTML...', {
+        logger.debug('PDF data URL creado, creando HTML...', {
           base64Length: base64.length
         });
 
@@ -347,13 +363,14 @@ async function previewAndSavePDF(doc: jsPDF, filename: string) {
 
         logger.debug('WebviewWindow creado, esperando eventos...', { windowId });
 
+        // En Tauri 2.0, WebviewWindow es en sí mismo una ventana, no tiene getWindow()
         // Esperar a que la ventana esté lista y asegurarse de que sea visible
         webview.once('tauri://created', async () => {
           logger.debug('Evento tauri://created recibido, mostrando ventana...', { windowId });
           try {
-            const window = await webview.getWindow();
-            await window.show();
-            await window.setFocus();
+            // En Tauri 2.0, usar directamente el webview
+            await webview.show();
+            await webview.setFocus();
             logger.info('✓ Ventana mostrada y enfocada exitosamente', { windowId });
           } catch (e: any) {
             logger.error('Error al mostrar ventana después de created', { windowId, error: e?.message, stack: e?.stack });
@@ -369,9 +386,9 @@ async function previewAndSavePDF(doc: jsPDF, filename: string) {
         try {
           // Esperar un poco para que la ventana se cree
           await new Promise(resolve => setTimeout(resolve, 100));
-          const window = await webview.getWindow();
-          await window.show();
-          await window.setFocus();
+          // En Tauri 2.0, usar directamente el webview
+          await webview.show();
+          await webview.setFocus();
           logger.debug('Ventana mostrada inmediatamente', { windowId });
         } catch (e: any) {
           logger.debug('No se pudo mostrar ventana inmediatamente, esperando evento created', { windowId, error: e?.message });
@@ -410,9 +427,21 @@ async function previewAndSavePDF(doc: jsPDF, filename: string) {
         // Guardar PDF temporal
         const tempDir = await path.tempDir();
         const tempFilePath = await path.join(tempDir, `preview_${Date.now()}_${filename}`);
-        const arrayBuffer = await pdfBlob.arrayBuffer();
-        const uint8Array = new Uint8Array(arrayBuffer);
-        const base64 = btoa(String.fromCharCode(...uint8Array));
+        
+        // Convertir blob a base64 usando FileReader (más eficiente)
+        const base64 = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onloadend = () => {
+            if (typeof reader.result === 'string') {
+              const base64String = reader.result.split(',')[1] || reader.result;
+              resolve(base64String);
+            } else {
+              reject(new Error('Error al convertir blob a base64'));
+            }
+          };
+          reader.onerror = reject;
+          reader.readAsDataURL(pdfBlob);
+        });
 
         await invoke('plugin:fs|write_file', {
           path: tempFilePath,
@@ -738,8 +767,14 @@ export async function generarReporteSaldoPorFraccion(datos: any) {
 
 // Generar Plan de Pagos (desde Ventas)
 export async function generarPlanPagosPDF(datos: any) {
+  logger.info('Iniciando generación de Plan de Pagos PDF', {
+    cliente: datos.cliente,
+    cantidadCuotas: datos.cantidadCuotas || datos.cuotas?.length || 0
+  });
+
   const doc = new jsPDF();
 
+  logger.debug('Agregando header al PDF');
   let yPos = await addHeader(doc, "Plan de Pagos");
 
   // Información de la venta
@@ -785,6 +820,24 @@ export async function generarPlanPagosPDF(datos: any) {
     ];
   });
 
+  logger.debug('Configurando tabla de cuotas', {
+    numCuotas: body.length
+  });
+
+  // Preparar foot (totales) si existen
+  const foot = datos.totales ? [[
+    "TOTALES",
+    "",
+    formatCurrency(datos.totales.capital || 0),
+    formatCurrency(datos.totales.interes || 0),
+    formatCurrency(datos.totales.iva || 0),
+    formatCurrency(datos.totales.total || 0),
+    ""
+  ]] : undefined;
+
+  // Usar foot en la misma tabla para garantizar alineación perfecta
+  // Dejar que autoTable calcule los anchos automáticamente
+  // Solo especificamos alineación, sin especificar cellWidth para que autoTable calcule
   autoTable(doc, {
     startY: yPos,
     head: [
@@ -799,59 +852,35 @@ export async function generarPlanPagosPDF(datos: any) {
       ],
     ],
     body,
+    foot: foot,
     theme: "grid",
     headStyles: { fillColor: [200, 200, 200], textColor: [0, 0, 0], fontStyle: "bold", fontSize: 9 },
+    footStyles: { fillColor: [230, 230, 230], textColor: [0, 0, 0], fontStyle: "bold", fontSize: 8 },
     styles: { fontSize: 8 },
+    margin: { left: 20, right: 20 },
     columnStyles: {
-      0: { cellWidth: 15, halign: "center" },
-      1: { cellWidth: 25, halign: "center" },
-      2: { cellWidth: 25, halign: "right" },
-      3: { cellWidth: 25, halign: "right" },
-      4: { cellWidth: 25, halign: "right" },
-      5: { cellWidth: 25, halign: "right", fontStyle: "bold" },
-      6: { cellWidth: 25, halign: "center" },
+      0: { halign: "center" },  // Cuota
+      1: { halign: "center" },  // Vencimiento
+      2: { halign: "right" },   // Capital
+      3: { halign: "right" },   // Interés
+      4: { halign: "right" },   // IVA
+      5: { halign: "right", fontStyle: "bold" }, // Total
+      6: { halign: "center" },  // Estado
     },
+    didParseCell: function (data) {
+      // Fusionar las dos primeras celdas en la fila de foot para el texto "TOTALES"
+      if (data.section === 'foot' && data.row.index === 0 && data.column.index === 0) {
+        data.cell.colSpan = 2;
+      }
+    }
   });
 
-  // Totales
-  if (datos.totales) {
-    const finalY = (doc as any).lastAutoTable
-      ? (doc as any).lastAutoTable.finalY || 20
-      : 20;
-
-    autoTable(doc, {
-      startY: finalY,
-      body: [[
-        "TOTALES",
-        "",
-        formatCurrency(datos.totales.capital || 0),
-        formatCurrency(datos.totales.interes || 0),
-        formatCurrency(datos.totales.iva || 0),
-        formatCurrency(datos.totales.total || 0),
-        ""
-      ]],
-      theme: "grid",
-      styles: { fontSize: 8, fontStyle: "bold", fillColor: [230, 230, 230] },
-      columnStyles: {
-        0: { cellWidth: 40, halign: "center" }, // Cuota + Vencimiento
-        1: { cellWidth: 0 }, // Placeholder
-        2: { cellWidth: 25, halign: "right" },
-        3: { cellWidth: 25, halign: "right" },
-        4: { cellWidth: 25, halign: "right" },
-        5: { cellWidth: 25, halign: "right" },
-        6: { cellWidth: 25 }
-      },
-      didParseCell: function (data) {
-        // Fusionar las dos primeras celdas para el texto "TOTALES"
-        if (data.row.index === 0 && data.column.index === 0) {
-          data.cell.colSpan = 2;
-        }
-      }
-    });
-  }
-
+  logger.debug('Agregando footer al PDF');
   addFooter(doc);
-  previewAndSavePDF(doc, `Plan_Pagos_${format(new Date(), "ddMMyyyy_HHmm")}.pdf`);
+  
+  const filename = `Plan_Pagos_${format(new Date(), "ddMMyyyy_HHmm")}.pdf`;
+  logger.info('Plan de Pagos PDF generado, abriendo previsualización', { filename });
+  await previewAndSavePDF(doc, filename);
 }
 export async function generarComparativoCobranza(datos: any) {
   const doc = new jsPDF("landscape");
