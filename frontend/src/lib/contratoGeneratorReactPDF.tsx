@@ -1,10 +1,57 @@
 // Generador de contratos usando React-PDF con texto justificado
-import { Document, Page, Text, View, StyleSheet, Image } from '@react-pdf/renderer';
+import { Document, Page, Text, View, StyleSheet, Image as PDFImage } from '@react-pdf/renderer';
 import { formatCurrency } from './utils';
 import { format } from 'date-fns';
 import { apiService } from '@/services/api';
 import logoImage from '@/assets/logo.png';
 import { numeroALetrasGuaranies } from './numberToWords';
+import { logger } from './logger';
+
+// Función para convertir imagen a base64 (necesario para React-PDF en Tauri)
+function getLogoBase64(): Promise<string> {
+  logger.debug('Iniciando conversión de logo a base64');
+  return new Promise((resolve, reject) => {
+    try {
+      // Usar window.Image() para evitar conflicto con el import de React-PDF
+      const img = new window.Image();
+      logger.debug('Imagen DOM creada, configurando propiedades');
+      img.crossOrigin = "anonymous";
+      
+      img.onload = () => {
+        logger.debug('Imagen cargada, creando canvas', { width: img.width, height: img.height });
+        try {
+          const canvas = document.createElement("canvas");
+          canvas.width = img.width;
+          canvas.height = img.height;
+          const ctx = canvas.getContext("2d");
+          if (ctx) {
+            ctx.drawImage(img, 0, 0);
+            const base64 = canvas.toDataURL("image/png");
+            logger.info('Logo convertido a base64 exitosamente', { base64Length: base64.length });
+            resolve(base64);
+          } else {
+            logger.error('No se pudo crear contexto del canvas');
+            reject(new Error("No se pudo crear contexto del canvas"));
+          }
+        } catch (error: any) {
+          logger.error('Error al procesar imagen en canvas', { error: error?.message });
+          reject(error);
+        }
+      };
+      
+      img.onerror = (error) => {
+        logger.warn('Error al cargar imagen del logo, usando placeholder vacío', { error });
+        resolve(""); // Si falla, retornar string vacío
+      };
+      
+      logger.debug('Asignando src a imagen', { logoImage });
+      img.src = logoImage;
+    } catch (error: any) {
+      logger.error('Error al crear imagen DOM', { error: error?.message });
+      resolve("");
+    }
+  });
+}
 
 // Estilos para el documento
 const styles = StyleSheet.create({
@@ -577,7 +624,7 @@ function procesarHTMLConRegex(html: string): ProcesadoLinea[] {
 }
 
 // Componente React-PDF para el contrato
-const ContratoDocument = ({ datosVenta, contratoConfig, numeroContrato, tamañoLogo = { ancho: 80, alto: 80 } }: any) => {
+const ContratoDocument = ({ datosVenta, contratoConfig, numeroContrato, tamañoLogo = { ancho: 80, alto: 80 }, logoBase64 }: any) => {
   // Crear estilo dinámico para el logo basado en el tamaño configurado
   const ancho = typeof tamañoLogo === 'object' ? (tamañoLogo.ancho || 80) : tamañoLogo;
   const alto = typeof tamañoLogo === 'object' ? (tamañoLogo.alto || 80) : tamañoLogo;
@@ -591,9 +638,11 @@ const ContratoDocument = ({ datosVenta, contratoConfig, numeroContrato, tamañoL
     <Document>
       <Page size="A4" style={styles.page}>
         {/* Logo */}
-        <View>
-          <Image src={logoImage} style={logoStyle} />
-        </View>
+        {logoBase64 && (
+          <View>
+            <PDFImage src={logoBase64} style={logoStyle} />
+          </View>
+        )}
 
         {/* Parte General */}
         {contratoConfig.parteGeneral && (
@@ -783,15 +832,74 @@ const ContratoDocument = ({ datosVenta, contratoConfig, numeroContrato, tamañoL
   );
 };
 
+// Función para detectar si estamos en Tauri
+async function detectTauri(): Promise<boolean> {
+  logger.debug('Detectando entorno Tauri');
+  try {
+    if (typeof window === 'undefined') {
+      logger.debug('window no está definido, no es Tauri');
+      return false;
+    }
+
+    // Verificar hostname y protocolo (más confiable para Tauri 2.0)
+    if (window.location.hostname === 'tauri.localhost' ||
+      window.location.protocol === 'tauri:') {
+      logger.debug('Tauri detectado mediante hostname/protocolo', {
+        hostname: window.location.hostname,
+        protocol: window.location.protocol
+      });
+      return true;
+    }
+
+    // Verificar __TAURI__ (común en versiones antiguas)
+    if ((window as any).__TAURI__) {
+      logger.debug('Tauri detectado mediante __TAURI__');
+      return true;
+    }
+
+    // Verificar __TAURI_METADATA__ (Tauri 2.0+)
+    if ((window as any).__TAURI_METADATA__) {
+      logger.debug('Tauri detectado mediante __TAURI_METADATA__');
+      return true;
+    }
+
+    // Verificar user agent
+    if (navigator.userAgent.includes('Tauri')) {
+      logger.debug('Tauri detectado mediante userAgent');
+      return true;
+    }
+
+    // Intentar importar una API de Tauri para verificar (más confiable)
+    try {
+      await import('@tauri-apps/api/core');
+      logger.debug('Tauri detectado mediante importación exitosa de APIs');
+      return true;
+    } catch (e) {
+      logger.debug('No se pudo importar APIs de Tauri, asumiendo navegador');
+      return false;
+    }
+  } catch (error: any) {
+    logger.error('Error al detectar Tauri', { error: error?.message });
+    return false;
+  }
+}
+
 // Función principal para generar el contrato
 export async function generarContratoPersonalizadoReactPDF(
   datosVenta: any,
   tipoContrato: "contado" | "credito" = "credito"
 ) {
+  logger.info('Iniciando generación de contrato PDF', { 
+    tipoContrato,
+    numeroVenta: datosVenta.numeroVenta || datosVenta.numero_venta,
+    numeroContrato: datosVenta.numeroContrato || datosVenta.numero_contrato
+  });
+
   // Obtener configuración de contratos
   let contratoConfig: any = null;
   let tamañoLogo: { ancho: number; alto: number } = { ancho: 80, alto: 80 }; // Valor por defecto
   try {
+    logger.debug('Obteniendo configuración del sistema');
     const config = await apiService.getConfiguracionSistema();
     const configData = (config as { data?: Record<string, unknown> })?.data || config || {};
     const contratos = ((configData as any).contratos as { contado?: any; credito?: any }) || {};
@@ -848,34 +956,275 @@ export async function generarContratoPersonalizadoReactPDF(
         tamañoLogo = { ancho: tamañoLogoConfig, alto: tamañoLogoConfig };
       }
     }
-  } catch (error) {
-    // Error al obtener configuración de contratos, usar valores por defecto
+  } catch (error: any) {
+    logger.warn('Error al obtener configuración de contratos, usando valores por defecto', { 
+      error: error?.message 
+    });
   }
 
   // Si no hay contrato personalizado, usar contrato por defecto
   if (!contratoConfig || !contratoConfig.parteGeneral) {
+    logger.debug('No hay contrato personalizado, cargando contrato por defecto');
     const { CONTRATO_DEFAULT_CREDITO, CONTRATO_DEFAULT_CONTADO } = await import("./contratoDefault");
     contratoConfig = tipoContrato === "contado" ? CONTRATO_DEFAULT_CONTADO : CONTRATO_DEFAULT_CREDITO;
+    logger.debug('Contrato por defecto cargado');
+  } else {
+    logger.debug('Usando contrato personalizado desde configuración');
   }
 
   // Obtener número de contrato
   const numeroContrato = datosVenta.numeroContrato || datosVenta.numero_contrato || datosVenta.numeroVenta || "N/A";
+  logger.debug('Número de contrato determinado', { numeroContrato });
+
+  // Convertir logo a base64 antes de renderizar (necesario para evitar problemas con Buffer)
+  logger.debug('Convirtiendo logo a base64');
+  const logoBase64 = await getLogoBase64();
 
   // Renderizar el documento usando React-PDF
+  logger.debug('Importando React y React-PDF');
   const React = await import('react');
   const { pdf } = await import('@react-pdf/renderer');
   
+  logger.debug('Creando componente React-PDF');
   const ContratoDoc = React.createElement(ContratoDocument, {
     datosVenta,
     contratoConfig,
     numeroContrato,
-    tamañoLogo
+    tamañoLogo,
+    logoBase64
   });
   
+  logger.debug('Generando blob del PDF');
   const blob = await pdf(ContratoDoc).toBlob();
+  logger.info('PDF generado exitosamente', { blobSize: blob.size });
   
-  // Abrir en nueva ventana para previsualizar
-  const url = URL.createObjectURL(blob);
-  window.open(url, '_blank');
+  // Detectar si estamos en Tauri
+  const isTauri = await detectTauri();
+  logger.debug('Entorno detectado', { isTauri });
+  
+  if (isTauri) {
+    // En Tauri, crear una ventana de previsualización con el PDF
+    logger.debug('Creando ventana de previsualización en Tauri');
+    try {
+      const { WebviewWindow } = await import('@tauri-apps/api/webviewWindow');
+      logger.debug('WebviewWindow importado correctamente');
+
+      // Convertir blob a base64 usando FileReader (más eficiente y evita stack overflow)
+      logger.debug('Convirtiendo blob a base64');
+      const base64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          if (typeof reader.result === 'string') {
+            // Remover el prefijo "data:application/pdf;base64,"
+            const base64String = reader.result.split(',')[1] || reader.result;
+            logger.debug('Blob convertido a base64', { base64Length: base64String.length });
+            resolve(base64String);
+          } else {
+            logger.error('Error: reader.result no es string', { resultType: typeof reader.result });
+            reject(new Error('Error al convertir blob a base64'));
+          }
+        };
+        reader.onerror = (error) => {
+          logger.error('Error en FileReader', { error });
+          reject(error);
+        };
+        reader.readAsDataURL(blob);
+      });
+      
+      const pdfDataUrl = `data:application/pdf;base64,${base64}`;
+      logger.debug('PDF data URL creado');
+
+      // Crear HTML para la previsualización del PDF
+      const filename = `Contrato_${numeroContrato}.pdf`;
+      const htmlContent = `
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <title>Previsualización: ${filename}</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      background: #f5f5f5;
+      overflow: hidden;
+    }
+    .toolbar {
+      background: white;
+      padding: 12px 16px;
+      border-bottom: 1px solid #e0e0e0;
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+      flex-shrink: 0;
+    }
+    .toolbar button {
+      padding: 8px 16px;
+      border: 1px solid #d0d0d0;
+      background: white;
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 14px;
+      transition: all 0.2s;
+    }
+    .toolbar button:hover {
+      background: #f0f0f0;
+      border-color: #0891b2;
+    }
+    .toolbar button.primary {
+      background: #0891b2;
+      color: white;
+      border-color: #0891b2;
+    }
+    .toolbar button.primary:hover {
+      background: #06b6d4;
+    }
+    .toolbar .filename {
+      flex: 1;
+      font-weight: 500;
+      color: #333;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .pdf-container {
+      flex: 1;
+      overflow: auto;
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+      padding: 20px;
+      background: #525252;
+    }
+    iframe {
+      border: none;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+      background: white;
+      width: 100%;
+      height: 100%;
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <div class="filename">${filename}</div>
+    <button onclick="window.printPDF()">🖨️ Imprimir</button>
+    <button class="primary" onclick="window.downloadPDF()">💾 Guardar</button>
+    <button onclick="window.closeWindow()">✕ Cerrar</button>
+  </div>
+  <div class="pdf-container">
+    <iframe id="pdfFrame" src="${pdfDataUrl}" width="100%" height="100%"></iframe>
+  </div>
+  <script>
+    const filename = ${JSON.stringify(filename)};
+    const pdfBase64 = ${JSON.stringify(base64)};
+    
+    window.printPDF = () => {
+      const frame = document.getElementById('pdfFrame');
+      if (frame && frame.contentWindow) {
+        frame.contentWindow.print();
+      } else {
+        window.print();
+      }
+    };
+    
+    window.downloadPDF = async () => {
+      try {
+        const { invoke } = await import('@tauri-apps/api/core');
+        const { save } = await import('@tauri-apps/plugin-dialog');
+        
+        // Mostrar diálogo de guardado
+        const filePath = await save({
+          defaultPath: filename,
+          filters: [{
+            name: 'PDF',
+            extensions: ['pdf']
+          }]
+        });
+        
+        if (filePath) {
+          // Guardar el PDF usando el base64 que ya tenemos en memoria
+          await invoke('plugin:fs|write_file', {
+            path: filePath,
+            contents: pdfBase64,
+            options: { encoding: 'base64' }
+          });
+          
+          alert('✓ PDF guardado exitosamente\\n' + filePath);
+        }
+      } catch (error) {
+        console.error('Error al guardar PDF:', error);
+        alert('✗ Error al guardar PDF: ' + (error?.message || error));
+      }
+    };
+    
+    window.closeWindow = async () => {
+      try {
+        const { getCurrentWindow } = await import('@tauri-apps/api/window');
+        const currentWindow = getCurrentWindow();
+        await currentWindow.close();
+      } catch (error) {
+        console.error('Error al cerrar ventana:', error);
+        window.close();
+      }
+    };
+    
+  </script>
+</body>
+</html>`;
+
+      // Convertir HTML a data URL
+      const htmlDataUrl = 'data:text/html;charset=utf-8,' + encodeURIComponent(htmlContent);
+
+      // Crear ventana desde data URL
+      const windowId = `contrato-preview-${Date.now()}`;
+      logger.debug('Creando WebviewWindow', { windowId, htmlDataUrlLength: htmlDataUrl.length });
+      
+      const webview = new WebviewWindow(windowId, {
+        url: htmlDataUrl,
+        title: `Contrato ${numeroContrato}`,
+        width: 1000,
+        height: 700,
+        center: true,
+        resizable: true,
+        minimizable: true,
+        maximizable: true,
+        closable: true,
+        decorations: true,
+        transparent: false,
+        alwaysOnTop: false,
+      });
+
+      logger.debug('WebviewWindow creado, estableciendo foco');
+      // Esperar a que la ventana se cree
+      await webview.setFocus();
+      logger.info('Ventana de previsualización de contrato abierta exitosamente', { windowId });
+    } catch (error: any) {
+      logger.error('Error al crear ventana de Tauri', { 
+        error: error?.message,
+        stack: error?.stack 
+      });
+      // Fallback: intentar abrir en el navegador
+      logger.warn('Intentando fallback: abrir en navegador');
+      try {
+        const url = URL.createObjectURL(blob);
+        window.open(url, '_blank');
+        logger.info('PDF abierto en navegador (fallback)');
+      } catch (fallbackError: any) {
+        logger.error('Error en fallback de navegador', { error: fallbackError?.message });
+        throw new Error(`Error al abrir PDF: ${error?.message || 'Error desconocido'}`);
+      }
+    }
+  } else {
+    // En el navegador, usar window.open como antes
+    logger.debug('Abriendo PDF en navegador');
+    const url = URL.createObjectURL(blob);
+    window.open(url, '_blank');
+    logger.info('PDF abierto en navegador exitosamente');
+  }
 }
 
