@@ -83,9 +83,14 @@ export function BusquedaRapida({ onBusquedaExitosa, showNotification }: Busqueda
       return
     }
 
+    // Declarar manzanaNum fuera del try para que esté disponible en el catch
+    let manzanaNum: number | string = ""
+    let fraccionId = 0
+    let loteId = 0
+
     try {
       setLoading(true)
-      const fraccionId = Number.parseInt(fraccion)
+      fraccionId = Number.parseInt(fraccion)
       const loteObj = lotes.find((l: any) => l.id.toString() === lote)
 
       if (!loteObj) {
@@ -93,19 +98,51 @@ export function BusquedaRapida({ onBusquedaExitosa, showNotification }: Busqueda
         return
       }
 
-      // Manejar manzana que puede tener letras (ej: "1A", "B2", etc.)
-      const manzanaStr = String(loteObj.manzana || "0").trim()
-      // Intentar parsear como número, si falla usar el string directamente
-      let manzanaNum: number | string = Number.parseInt(manzanaStr)
-      if (Number.isNaN(manzanaNum)) {
-        // Si tiene letras, usar el string completo
+      // Obtener manzana del objeto lote o del estado (si está disponible)
+      // Priorizar el valor del estado si existe, sino usar el del objeto lote
+      const manzanaValue = manzana || loteObj.manzana || ""
+      
+      // Manejar manzana que puede tener letras (ej: "1A", "B2", "9A", etc.)
+      const manzanaStr = String(manzanaValue || "0").trim()
+      
+      // Verificar si la manzana contiene letras (no solo números)
+      // Si contiene letras, usar el string completo; si es solo número, usar el número
+      const tieneLetras = /[a-zA-Z]/.test(manzanaStr)
+      
+      if (tieneLetras) {
+        // Si tiene letras, usar el string completo (ej: "9A", "1B", "B2")
         manzanaNum = manzanaStr
+      } else {
+        // Si es solo número, convertir a número para consistencia
+        const parsedManzana = Number.parseInt(manzanaStr)
+        manzanaNum = !Number.isNaN(parsedManzana) ? parsedManzana : manzanaStr
       }
+      
       // El backend espera el ID del lote, no el número
-      const loteId = loteObj.id
+      loteId = loteObj.id
+
+      console.log('[BusquedaRapida] Buscando cuotas vencidas:', {
+        fraccionId,
+        manzana: manzanaNum,
+        loteId,
+        manzanaFromState: manzana,
+        manzanaFromLote: loteObj.manzana,
+        loteObj: {
+          id: loteObj.id,
+          numero: loteObj.numero || loteObj.lote,
+          manzana: loteObj.manzana
+        }
+      });
 
       // Obtener cuotas pendientes y venta activa usando el endpoint único por fracción-manzana-lote
       const respuesta = await apiService.getCuotasVencidas(fraccionId, manzanaNum, loteId)
+      
+      console.log('[BusquedaRapida] Respuesta recibida:', {
+        tieneCuotas: !!respuesta.cuotas,
+        numCuotas: respuesta.cuotas?.length || 0,
+        tieneVenta: !!respuesta.venta,
+        tieneCliente: !!respuesta.cliente
+      });
 
       // El backend devuelve un objeto con cuotas, venta y cliente
       const cuotasData = respuesta.cuotas || []
@@ -143,7 +180,23 @@ export function BusquedaRapida({ onBusquedaExitosa, showNotification }: Busqueda
       // Pasar las cuotas únicas y la venta con cuotas incluidas
       onBusquedaExitosa(cuotasUnicas, clienteData, ventaData)
     } catch (error: any) {
-      showNotification("error", `Error al cargar las cuotas: ${error.message || "Verifique los datos ingresados"}`)
+      console.error('[BusquedaRapida] Error completo:', error);
+      const errorMessage = error?.body?.error || error?.message || "Error desconocido";
+      const statusCode = error?.status || error?.body?.status;
+      
+      if (statusCode === 404) {
+        if (errorMessage.includes('Manzana')) {
+          showNotification("error", `Manzana "${manzanaNum || manzana || 'desconocida'}" no encontrada en la fracción seleccionada`)
+        } else if (errorMessage.includes('Lote')) {
+          showNotification("error", `Lote no encontrado en la manzana "${manzanaNum || manzana || 'desconocida'}"`)
+        } else {
+          showNotification("error", `No se encontraron datos para la ubicación especificada: ${errorMessage}`)
+        }
+      } else if (statusCode === 400) {
+        showNotification("error", `Datos incompletos: ${errorMessage}`)
+      } else {
+        showNotification("error", `Error al cargar las cuotas: ${errorMessage}`)
+      }
     } finally {
       setLoading(false)
     }

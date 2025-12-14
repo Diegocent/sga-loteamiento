@@ -30,6 +30,7 @@ class ApiService {
     }
 
     try {
+      console.log('[ApiService] Realizando petición:', { method: options.method || 'GET', url });
       const response = await fetch(url, config)
 
       if (response.status === 401) {
@@ -58,6 +59,13 @@ class ApiService {
           /* ignore parse errors */
         }
 
+        console.error('[ApiService] Error en petición:', {
+          url,
+          status: response.status,
+          statusText: response.statusText,
+          errorBody
+        });
+
         const errMessage =
           (errorBody && (errorBody.error || errorBody.message || null)) ||
           (errorBody && errorBody.errors
@@ -74,8 +82,11 @@ class ApiService {
         throw err
       }
 
-      return await response.json()
+      const data = await response.json()
+      console.log('[ApiService] Respuesta exitosa:', { url, dataKeys: Object.keys(data || {}) });
+      return data
     } catch (error) {
+      console.error('[ApiService] Error en request:', { url, error });
       throw error
     }
   }
@@ -500,8 +511,14 @@ class ApiService {
     })
   }
 
-  async getCuotasVencidas(fraccionId: number, manzana: number, lote: number) {
-    return this.request(`/cobranzas/cuotas-vencidas?fraccion_id=${fraccionId}&manzana=${manzana}&lote=${lote}`)
+  async getCuotasVencidas(fraccionId: number, manzana: number | string, lote: number) {
+    // Construir URL con parámetros codificados correctamente
+    const params = new URLSearchParams({
+      fraccion_id: fraccionId.toString(),
+      manzana: String(manzana),
+      lote: lote.toString()
+    });
+    return this.request(`/cobranzas/cuotas-vencidas?${params.toString()}`)
   }
 
   async getClienteCuotas(clienteId: number) {

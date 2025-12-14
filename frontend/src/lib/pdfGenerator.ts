@@ -188,8 +188,8 @@ async function previewAndSavePDF(doc: jsPDF, filename: string) {
           base64Length: base64.length
         });
 
-        // Crear HTML para la previsualización del PDF
-        // Usar blob URL creado desde base64 dentro del HTML
+        // Crear HTML simple solo con el PDF, sin toolbar personalizada
+        // El visor de PDF nativo ya tiene sus propios controles
         const htmlContent = `
 <!DOCTYPE html>
 <html>
@@ -198,136 +198,20 @@ async function previewAndSavePDF(doc: jsPDF, filename: string) {
   <title>Previsualización: ${filename}</title>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-      display: flex;
-      flex-direction: column;
-      height: 100vh;
-      background: #f5f5f5;
-      overflow: hidden;
-    }
-    .toolbar {
-      background: white;
-      padding: 12px 16px;
-      border-bottom: 1px solid #e0e0e0;
-      display: flex;
-      gap: 8px;
-      align-items: center;
-      box-shadow: 0 2px 4px rgba(0,0,0,0.1);
-      flex-shrink: 0;
-    }
-    .toolbar button {
-      padding: 8px 16px;
-      border: 1px solid #d0d0d0;
-      background: white;
-      border-radius: 4px;
-      cursor: pointer;
-      font-size: 14px;
-      transition: all 0.2s;
-    }
-    .toolbar button:hover {
-      background: #f0f0f0;
-      border-color: #0891b2;
-    }
-    .toolbar button.primary {
-      background: #0891b2;
-      color: white;
-      border-color: #0891b2;
-    }
-    .toolbar button.primary:hover {
-      background: #06b6d4;
-    }
-    .toolbar .filename {
-      flex: 1;
-      font-weight: 500;
-      color: #333;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-    .pdf-container {
-      flex: 1;
-      overflow: auto;
-      display: flex;
-      justify-content: center;
-      align-items: flex-start;
-      padding: 20px;
-      background: #525252;
-    }
-    iframe {
-      border: none;
-      box-shadow: 0 4px 12px rgba(0,0,0,0.3);
-      background: white;
+    html, body {
       width: 100%;
       height: 100%;
+      overflow: hidden;
+    }
+    iframe {
+      width: 100%;
+      height: 100%;
+      border: none;
     }
   </style>
 </head>
 <body>
-  <div class="toolbar">
-    <div class="filename">${filename}</div>
-    <button onclick="window.printPDF()">🖨️ Imprimir</button>
-    <button class="primary" onclick="window.downloadPDF()">💾 Guardar</button>
-    <button onclick="window.closeWindow()">✕ Cerrar</button>
-  </div>
-  <div class="pdf-container">
-    <iframe id="pdfFrame" src="${pdfDataUrl}" width="100%" height="100%"></iframe>
-  </div>
-  <script>
-    const filename = ${JSON.stringify(filename)};
-    const pdfBase64 = ${JSON.stringify(base64)};
-    
-    window.printPDF = () => {
-      const frame = document.getElementById('pdfFrame');
-      if (frame && frame.contentWindow) {
-        frame.contentWindow.print();
-      } else {
-        window.print();
-      }
-    };
-    
-    window.downloadPDF = async () => {
-      try {
-        const { invoke } = await import('@tauri-apps/api/core');
-        const { save } = await import('@tauri-apps/plugin-dialog');
-        
-        // Mostrar diálogo de guardado
-        const filePath = await save({
-          defaultPath: filename,
-          filters: [{
-            name: 'PDF',
-            extensions: ['pdf']
-          }]
-        });
-        
-        if (filePath) {
-          // Guardar el PDF usando el base64 que ya tenemos en memoria
-          await invoke('plugin:fs|write_file', {
-            path: filePath,
-            contents: pdfBase64,
-            options: { encoding: 'base64' }
-          });
-          
-          alert('✓ PDF guardado exitosamente\\n' + filePath);
-        }
-      } catch (error) {
-        console.error('Error al guardar PDF:', error);
-        alert('✗ Error al guardar PDF: ' + (error?.message || error));
-      }
-    };
-    
-    window.closeWindow = async () => {
-      try {
-        const { getCurrentWindow } = await import('@tauri-apps/api/window');
-        const currentWindow = getCurrentWindow();
-        await currentWindow.close();
-      } catch (error) {
-        console.error('Error al cerrar ventana:', error);
-        window.close();
-      }
-    };
-    
-  </script>
+  <iframe src="${pdfDataUrl}" width="100%" height="100%"></iframe>
 </body>
 </html>`;
 

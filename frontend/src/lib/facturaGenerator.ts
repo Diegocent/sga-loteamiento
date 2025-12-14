@@ -4,6 +4,7 @@ import autoTable from "jspdf-autotable";
 import { formatCurrency } from "./utils";
 import { format } from "date-fns";
 import logoImage from "@/assets/logo.png";
+import { logger } from "./logger";
 
 // Medidas estándar de factura (80mm x 297mm - tamaño ticket)
 const FACTURA_WIDTH = 80; // mm
@@ -30,14 +31,312 @@ const COLORS = {
   lightGray: "#f3f4f6",
 };
 
+// Función para detectar si estamos en Tauri
+async function detectTauri(): Promise<boolean> {
+  try {
+    if (typeof window === 'undefined') return false;
+
+    // PRIMERO: Verificar hostname y protocolo (más confiable para Tauri 2.0)
+    // En Tauri 2.0, el hostname suele ser 'tauri.localhost'
+    if (window.location.hostname === 'tauri.localhost' ||
+      window.location.protocol === 'tauri:') {
+      logger.debug('Tauri detectado mediante hostname/protocolo', {
+        hostname: window.location.hostname,
+        protocol: window.location.protocol
+      });
+      return true;
+    }
+
+    // SEGUNDO: Verificar __TAURI__ (común en versiones antiguas)
+    if ((window as any).__TAURI__) {
+      logger.debug('Tauri detectado mediante __TAURI__');
+      return true;
+    }
+
+    // TERCERO: Verificar __TAURI_METADATA__ (Tauri 2.0+)
+    if ((window as any).__TAURI_METADATA__) {
+      logger.debug('Tauri detectado mediante __TAURI_METADATA__');
+      return true;
+    }
+
+    // CUARTO: Verificar user agent
+    if (navigator.userAgent.includes('Tauri')) {
+      logger.debug('Tauri detectado mediante userAgent');
+      return true;
+    }
+
+    // QUINTO: Intentar importar una API de Tauri para verificar (más confiable)
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      // Si llegamos aquí, las APIs están disponibles
+      logger.debug('Tauri detectado mediante importación exitosa de APIs');
+      return true;
+    } catch (e) {
+      logger.debug('No se pudo importar APIs de Tauri', { error: e });
+      return false;
+    }
+  } catch (error: any) {
+    logger.debug('Error al detectar Tauri', { error: error?.message });
+    return false;
+  }
+}
+
 // Función helper para previsualizar el PDF (sin descarga automática)
-function previewAndSavePDF(doc: jsPDF, filename: string) {
-  // Solo abrir en nueva ventana para previsualizar
-  const pdfBlob = doc.output('blob');
-  const pdfUrl = URL.createObjectURL(pdfBlob);
-  window.open(pdfUrl, '_blank');
-  
-  // NO descargar automáticamente - el usuario puede descargar desde la previsualización
+async function previewAndSavePDF(doc: jsPDF, filename: string) {
+  logger.info(`Iniciando generación de PDF: ${filename}`);
+
+  try {
+    // Verificar si estamos en Tauri de forma más robusta
+    const isTauri = await detectTauri();
+    logger.debug(`Entorno detectado: ${isTauri ? 'Tauri' : 'Web'}`, {
+      filename,
+      hostname: typeof window !== 'undefined' ? window.location.hostname : 'undefined',
+      protocol: typeof window !== 'undefined' ? window.location.protocol : 'undefined',
+      hasTAURI: !!(typeof window !== 'undefined' && (window as any).__TAURI__),
+      hasMETADATA: !!(typeof window !== 'undefined' && (window as any).__TAURI_METADATA__),
+      userAgent: typeof navigator !== 'undefined' ? navigator.userAgent.substring(0, 50) : 'undefined'
+    });
+
+    // Generar el blob del PDF
+    logger.debug('Generando blob del PDF...');
+    const pdfBlob = doc.output('blob');
+    logger.info(`PDF generado exitosamente, tamaño: ${pdfBlob.size} bytes`, { filename, size: pdfBlob.size });
+
+    // En Tauri, crear una ventana de previsualización con el PDF
+    if (isTauri) {
+      try {
+        logger.debug('Creando ventana de previsualización en Tauri...');
+
+        const { WebviewWindow } = await import('@tauri-apps/api/webviewWindow');
+
+        // Convertir blob a base64 usando FileReader (más eficiente y evita stack overflow)
+        logger.debug('Convirtiendo blob a base64 usando FileReader...');
+        const base64 = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onloadend = () => {
+            if (typeof reader.result === 'string') {
+              // Remover el prefijo "data:application/pdf;base64,"
+              const base64String = reader.result.split(',')[1] || reader.result;
+              logger.debug('Blob convertido a base64 exitosamente', { base64Length: base64String.length });
+              resolve(base64String);
+            } else {
+              logger.error('Error: reader.result no es string', { resultType: typeof reader.result });
+              reject(new Error('Error al convertir blob a base64'));
+            }
+          };
+          reader.onerror = (error) => {
+            logger.error('Error en FileReader', { error });
+            reject(error);
+          };
+          reader.readAsDataURL(pdfBlob);
+        });
+        
+        const pdfDataUrl = `data:application/pdf;base64,${base64}`;
+        logger.debug('PDF data URL creado, creando HTML...', {
+          base64Length: base64.length
+        });
+
+        // Crear HTML simple solo con el PDF, sin toolbar personalizada
+        // El visor de PDF nativo ya tiene sus propios controles
+        const htmlContent = `
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <title>Previsualización: ${filename}</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+    }
+    iframe {
+      width: 100%;
+      height: 100%;
+      border: none;
+    }
+  </style>
+</head>
+<body>
+  <iframe src="${pdfDataUrl}" width="100%" height="100%"></iframe>
+</body>
+</html>`;
+
+        // Usar data URL directamente para evitar problemas de permisos con archivos
+        // Convertir HTML a data URL
+        const htmlDataUrl = 'data:text/html;charset=utf-8,' + encodeURIComponent(htmlContent);
+
+        logger.debug('Creando WebviewWindow con data URL...', {
+          htmlDataUrlLength: htmlDataUrl.length
+        });
+
+        // Crear ventana desde data URL (no requiere permisos de archivos)
+        // Usar un ID único para la ventana
+        const windowId = `pdf-preview-${Date.now()}`;
+
+        logger.debug('Creando WebviewWindow...', { windowId, htmlDataUrlLength: htmlDataUrl.length });
+
+        const webview = new WebviewWindow(windowId, {
+          url: htmlDataUrl,
+          title: `Previsualización: ${filename}`,
+          width: 1000,
+          height: 800,
+          center: true,
+          resizable: true,
+          minimizable: true,
+          maximizable: true,
+          closable: true,
+          decorations: true,
+          transparent: false,
+          alwaysOnTop: false,
+          visible: true // Asegurar que la ventana sea visible
+        });
+
+        logger.debug('WebviewWindow creado, esperando eventos...', { windowId });
+
+        // En Tauri 2.0, WebviewWindow es en sí mismo una ventana, no tiene getWindow()
+        // Esperar a que la ventana esté lista y asegurarse de que sea visible
+        webview.once('tauri://created', async () => {
+          logger.debug('Evento tauri://created recibido, mostrando ventana...', { windowId });
+          try {
+            // En Tauri 2.0, usar directamente el webview
+            await webview.show();
+            await webview.setFocus();
+            logger.info('✓ Ventana mostrada y enfocada exitosamente', { windowId });
+          } catch (e: any) {
+            logger.error('Error al mostrar ventana después de created', { windowId, error: e?.message, stack: e?.stack });
+          }
+        });
+
+        // También escuchar el evento de error
+        webview.once('tauri://error', (error) => {
+          logger.error('Error al crear ventana', { windowId, error });
+        });
+
+        // Intentar mostrar inmediatamente (puede que la ventana ya esté lista)
+        try {
+          // Esperar un poco para que la ventana se cree
+          await new Promise(resolve => setTimeout(resolve, 100));
+          // En Tauri 2.0, usar directamente el webview
+          await webview.show();
+          await webview.setFocus();
+          logger.debug('Ventana mostrada inmediatamente', { windowId });
+        } catch (e: any) {
+          logger.debug('No se pudo mostrar ventana inmediatamente, esperando evento created', { windowId, error: e?.message });
+        }
+
+        logger.info(`✓ Ventana de previsualización creada para: ${filename}`, { filename });
+
+        return;
+      } catch (error: any) {
+        logger.error(`Error al crear ventana de previsualización en Tauri: ${error?.message || error}`, {
+          filename,
+          error: error?.toString(),
+          stack: error?.stack
+        });
+        // No continuar con método web si estamos en Tauri, solo mostrar error
+        throw error;
+      }
+    }
+
+    // Método para Web: crear URL del blob y abrir/descargar
+    logger.debug('Usando método web para abrir PDF...');
+    const pdfUrl = URL.createObjectURL(pdfBlob);
+    logger.debug(`URL del blob creada: ${pdfUrl.substring(0, 50)}...`);
+
+    // Si detectamos que estamos en Tauri pero el método anterior falló, 
+    // intentar crear ventana de Tauri directamente como último recurso
+    if (window.location.hostname === 'tauri.localhost' ||
+      window.location.protocol === 'tauri:' ||
+      navigator.userAgent.includes('Tauri')) {
+      logger.warn('Detección falló pero parece estar en Tauri, intentando crear ventana directamente...');
+      try {
+        const { WebviewWindow } = await import('@tauri-apps/api/webviewWindow');
+        const { invoke } = await import('@tauri-apps/api/core');
+        const { path } = await import('@tauri-apps/api/path');
+
+        // Guardar PDF temporal
+        const tempDir = await path.tempDir();
+        const tempFilePath = await path.join(tempDir, `preview_${Date.now()}_${filename}`);
+        
+        // Convertir blob a base64 usando FileReader (más eficiente)
+        const base64 = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onloadend = () => {
+            if (typeof reader.result === 'string') {
+              const base64String = reader.result.split(',')[1] || reader.result;
+              resolve(base64String);
+            } else {
+              reject(new Error('Error al convertir blob a base64'));
+            }
+          };
+          reader.onerror = reject;
+          reader.readAsDataURL(pdfBlob);
+        });
+
+        await invoke('plugin:fs|write_file', {
+          path: tempFilePath,
+          contents: base64,
+          options: { encoding: 'base64' }
+        });
+
+        // Crear ventana simple con el PDF
+        const webview = new WebviewWindow(`pdf-preview-${Date.now()}`, {
+          url: pdfUrl,
+          title: `Previsualización: ${filename}`,
+          width: 1000,
+          height: 800,
+          center: true,
+        });
+
+        logger.info('✓ Ventana de Tauri creada como último recurso', { filename });
+        return;
+      } catch (fallbackError: any) {
+        logger.error('Error en fallback de Tauri', { error: fallbackError?.message });
+        // Continuar con método web normal
+      }
+    }
+
+    // Intentar abrir en nueva ventana
+    logger.debug('Intentando abrir PDF en nueva ventana...');
+    const newWindow = window.open(pdfUrl, '_blank');
+
+    if (newWindow) {
+      logger.info(`PDF abierto exitosamente en nueva ventana`, { filename });
+
+      // Limpiar URL después de un tiempo
+      setTimeout(() => {
+        URL.revokeObjectURL(pdfUrl);
+        logger.debug('URL del blob revocada');
+      }, 1000);
+    } else {
+      logger.warn(`No se pudo abrir ventana nueva (posible bloqueador de popups)`, { filename });
+
+      // Intentar descarga directa como fallback
+      logger.debug('Intentando descarga directa como fallback...');
+      const link = document.createElement('a');
+      link.href = pdfUrl;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      logger.info(`PDF descargado directamente como fallback`, { filename });
+
+      // Limpiar URL después de un tiempo
+      setTimeout(() => {
+        URL.revokeObjectURL(pdfUrl);
+        logger.debug('URL del blob revocada');
+      }, 1000);
+    }
+  } catch (error: any) {
+    logger.error(`Error al generar/abrir PDF: ${error.message}`, {
+      filename,
+      error: error.toString(),
+      stack: error.stack
+    });
+    throw error;
+  }
 }
 
 // Función para convertir imagen a base64
@@ -257,7 +556,7 @@ export async function generarFacturaCobro(datos: {
   doc.text(`Recibo N°: ${datos.numeroRecibo}`, 10, FACTURA_HEIGHT - 10, { align: "center" });
 
   // Guardar
-  previewAndSavePDF(doc, `Factura_${datos.numeroFactura}.pdf`);
+  await previewAndSavePDF(doc, `Factura_${datos.numeroFactura}.pdf`);
   
   return doc;
 }
@@ -352,7 +651,7 @@ function convertirGrupo(numero: number): string {
   return '';
 }
 
-// Generar factura preimpresa (formato A4)
+// Generar factura preimpresa (formato personalizado: 15cm alto x 21cm largo)
 export async function generarFacturaPreimpresa(datos: {
   numeroFactura: string;
   fechaEmision: string;
@@ -379,58 +678,114 @@ export async function generarFacturaPreimpresa(datos: {
   totalIva: number;
   total: number;
 }) {
+  // Tamaño de hoja: 15cm alto x 21cm largo (150mm x 210mm)
+  // En jsPDF: format: [width, height] donde width es el ancho (horizontal) y height es el alto (vertical)
+  // Para 21cm x 15cm: el ancho es 21cm (210mm) y el alto es 15cm (150mm)
+  // Como 21cm > 15cm, usamos landscape para que el ancho sea mayor que el alto
+  const PAGE_WIDTH = 210; // mm (ancho horizontal - 21cm)
+  const PAGE_HEIGHT = 150; // mm (alto vertical - 15cm)
+  
   const doc = new jsPDF({
-    orientation: "landscape",
+    orientation: "landscape", // Landscape porque el ancho (21cm) es mayor que el alto (15cm)
     unit: "mm",
-    format: "a4", // 297mm x 210mm (horizontal)
+    format: [PAGE_WIDTH, PAGE_HEIGHT], // 210mm x 150mm (ancho x alto)
+  });
+  
+  // Verificar dimensiones del documento
+  logger.debug('Factura creada con dimensiones', {
+    width: doc.internal.pageSize.getWidth(),
+    height: doc.internal.pageSize.getHeight(),
+    expectedWidth: PAGE_WIDTH,
+    expectedHeight: PAGE_HEIGHT
   });
 
-  // Configuración de márgenes y posiciones (A4 horizontal: 297mm x 210mm)
-  const marginLeft = 10;
-  const marginTop = 10;
-  let yPos = marginTop;
-
-  // Encabezado - Información del timbrado (parte superior derecha)
-  // Posiciones ajustadas según la factura preimpresa
-  doc.setFontSize(10);
-  doc.setFont("helvetica", "bold");
-  doc.text("FACTURA", 220, yPos); // Posición derecha
-  yPos += 5;
+  // Posiciones exactas según especificaciones (en mm)
+  // Datos del cliente
+  const fechaY = 42; // 4.2cm desde arriba
+  const fechaX = 42; // 4.2cm desde izquierda
   
-  doc.setFontSize(9);
-  doc.setFont("helvetica", "normal");
-  doc.text(`N°: ${datos.numeroFactura}`, 220, yPos);
-  yPos += 5;
-  doc.text(`Timbrado N°: ${EMPRESA.timbrado}`, 220, yPos);
-  yPos += 5;
-  doc.text(`Fecha Inicio de Vigencia: ${EMPRESA.fechaInicioVigencia}`, 220, yPos);
-  yPos += 5;
-  doc.text(`Fecha Fin de Vigencia: ${EMPRESA.fechaFinVigencia}`, 220, yPos);
-  yPos += 5;
-  doc.text(`Fecha de Emisión: ${format(new Date(datos.fechaEmision), "dd/MM/yyyy")}`, 220, yPos);
-  yPos += 5;
-  doc.text("Condición de Venta: CONTADO", 220, yPos);
+  const nombreY = 48; // 4.8cm desde arriba
+  const nombreX = 48; // 4.8cm desde izquierda
   
-  yPos = marginTop + 35; // Posición para datos del cliente (izquierda)
+  const direccionY = 53; // 5.3cm desde arriba
+  const direccionX = 32; // 3.2cm desde izquierda
+  
+  // Campos desde la derecha (convertir a desde izquierda)
+  // PAGE_WIDTH es el ancho (21cm = 210mm)
+  const contadoX = PAGE_WIDTH - 40; // 4cm desde derecha = 21cm - 4cm = 17cm = 170mm
+  const rucX = PAGE_WIDTH - 52; // 5.2cm desde derecha = 21cm - 5.2cm = 15.8cm = 158mm
+  const telX = PAGE_WIDTH - 52; // 5.2cm desde derecha = 21cm - 5.2cm = 15.8cm = 158mm
+  
+  // Tabla - inicio a 6.6cm desde arriba
+  const tablaInicioY = 66; // 6.6cm desde arriba
+  
+  // Columnas de la tabla (desde izquierda)
+  const colCantX = 20; // 2cm desde izquierda
+  const colCantWidth = 10; // 1cm ancho máximo
+  
+  const colDescX = 30; // 3cm desde izquierda
+  const colDescWidth = 100; // 10cm ancho máximo
+  
+  const colPrecioX = 125; // 12.5cm desde izquierda
+  const colPrecioWidth = 20; // 2cm ancho máximo
+  
+  const colExentaX = 142; // 14.2cm desde izquierda
+  const colExentaWidth = 19; // 1.9cm ancho máximo
+  
+  const col5X = 160; // 16cm desde izquierda
+  const col5Width = 19; // 1.9cm ancho máximo
+  
+  const col10X = 175; // 17.5cm desde izquierda
+  const col10Width = 25; // 2.5cm ancho máximo
+  
+  // Totales
+  const subtotalY = 109; // 10.9cm desde arriba
+  
+  const totalNumX = 175; // 17.5cm desde izquierda
+  const totalNumWidth = 25; // 2.5cm ancho máximo
+  const totalNumY = 120; // 12cm desde arriba
+  
+  const totalLetraX = 58; // 5.8cm desde izquierda
+  const totalLetraWidth = 160; // 16cm ancho máximo
+  const totalLetraY = 118; // 11.8cm desde arriba
+  
+  // Liquidación del IVA (desde abajo: 2cm)
+  // PAGE_HEIGHT es el alto (15cm = 150mm)
+  const liquidacionY = PAGE_HEIGHT - 20; // 2cm desde abajo = 15cm - 2cm = 13cm = 130mm
+  const liquidacion5X = 55; // 5.5cm desde izquierda
+  const liquidacion5Width = 30; // 3cm ancho máximo
+  const liquidacion10X = 95; // 9.5cm desde izquierda
+  const liquidacion10Width = 38; // 3.8cm ancho máximo
+  const liquidacionTotalX = 116; // 11.6cm desde izquierda
+  const liquidacionTotalWidth = 55; // 5.5cm ancho máximo
 
-  // Datos del cliente (izquierda) - posiciones según factura preimpresa
-  doc.setFontSize(9);
+  // Datos del cliente según medidas exactas
+  doc.setFontSize(8);
   doc.setFont("helvetica", "normal");
+  
+  // Fecha de emisión: 4.2cm desde arriba, 4.2cm desde izquierda
+  doc.text(`Fecha de Emisión: ${format(new Date(datos.fechaEmision), "dd/MM/yyyy")}`, fechaX, fechaY);
+  
+  // Nombre: 4.8cm desde arriba, 4.8cm desde izquierda
   const nombreCompleto = datos.cliente.razonSocial || 
     `${datos.cliente.nombre || ''} ${datos.cliente.apellido || ''}`.trim();
-  doc.text(nombreCompleto, marginLeft, yPos);
-  yPos += 6;
+  doc.text(nombreCompleto, nombreX, nombreY);
+  
+  // Dirección: 5.3cm desde arriba, 3.2cm desde izquierda
+  doc.text(datos.cliente.direccion || '', direccionX, direccionY);
+  
+  // Contado X: 4cm desde derecha (17cm desde izquierda), misma altura que dirección
+  doc.text("X", contadoX, direccionY);
+  
+  // RUC: 5.2cm desde derecha (15.8cm desde izquierda), misma altura que dirección
+  doc.text(`RUC: ${datos.cliente.ruc || datos.cliente.cedula || ''}`, rucX, direccionY);
+  
+  // Tel: 5.2cm desde derecha (15.8cm desde izquierda), misma altura que dirección
+  doc.text(`Tel: ${datos.cliente.telefono || ''}`, telX, direccionY);
 
-  doc.text(datos.cliente.direccion || '', marginLeft, yPos);
-  yPos += 6;
-
-  doc.text(datos.cliente.ruc || datos.cliente.cedula || '', marginLeft, yPos);
-  yPos += 8; // Espacio antes de los items
-
-  // Items sin tabla - solo texto posicionado según factura preimpresa
-  // Las posiciones exactas se ajustan según los espacios en blanco de la factura preimpresa
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(8);
+  // Tabla - inicio a 6.6cm desde arriba
+  let yPos = tablaInicioY;
+  doc.setFontSize(7);
   
   datos.items.forEach((item, index) => {
     const cantidad = item.cantidad || 1;
@@ -441,77 +796,83 @@ export async function generarFacturaPreimpresa(datos: {
     const valorVenta5 = iva5 > 0 ? (iva5 / 0.05) : 0; // Base para IVA 5%
     const valorVenta10 = iva10 > 0 ? (iva10 / 0.10) : 0; // Base para IVA 10%
 
-    // Posiciones ajustadas según la factura preimpresa
-    // CANT. (columna 1)
-    doc.text(cantidad.toString(), marginLeft + 5, yPos);
+    // Cant.: 2cm desde izquierda, ancho máximo 1cm
+    doc.text(cantidad.toString(), colCantX, yPos);
     
-    // DESCRIPCIÓN (columna 2) - ajustar según el espacio disponible
+    // Descripción: 3cm desde izquierda, ancho máximo 10cm
     const descripcion = item.descripcion || '';
-    const descripcionLines = doc.splitTextToSize(descripcion, 60); // Ancho máximo para descripción
-    doc.text(descripcionLines[0], marginLeft + 25, yPos);
+    const descripcionLines = doc.splitTextToSize(descripcion, colDescWidth);
+    doc.text(descripcionLines[0], colDescX, yPos);
     
-    // PRECIO UNITARIO (columna 3)
-    doc.text(formatCurrency(precioUnitario), marginLeft + 90, yPos);
+    // Precio unitario: 12.5cm desde izquierda, ancho máximo 2cm
+    doc.text(formatCurrency(precioUnitario), colPrecioX, yPos);
     
-    // EXENTAS (columna 4)
-    doc.text(formatCurrency(exentas), marginLeft + 130, yPos);
+    // Exenta: 14.2cm desde izquierda, ancho máximo 1.9cm
+    doc.text(formatCurrency(exentas), colExentaX, yPos);
     
-    // VALOR DE VENTA (5%) (columna 5)
-    doc.text(formatCurrency(valorVenta5), marginLeft + 165, yPos);
+    // 5%: 16cm desde izquierda, ancho máximo 1.9cm
+    doc.text(formatCurrency(valorVenta5), col5X, yPos);
     
-    // VALOR DE VENTA (10%) (columna 6)
-    doc.text(formatCurrency(valorVenta10), marginLeft + 210, yPos);
+    // 10%: 17.5cm desde izquierda, ancho máximo 2.5cm
+    doc.text(formatCurrency(valorVenta10), col10X, yPos);
     
-    yPos += 5; // Espacio entre items
+    yPos += 4; // Espacio entre items
 
     // Si la descripción tiene más líneas, continuarlas (solo en la columna de descripción)
     for (let i = 1; i < descripcionLines.length; i++) {
-      doc.text(descripcionLines[i], marginLeft + 25, yPos);
-      yPos += 5;
+      doc.text(descripcionLines[i], colDescX, yPos);
+      yPos += 4;
     }
   });
 
-  const finalY = yPos;
-
-  // Totales (parte inferior izquierda) - posiciones según factura preimpresa
-  yPos = finalY + 8;
-  doc.setFontSize(9);
+  // Totales
+  doc.setFontSize(8);
   doc.setFont("helvetica", "bold");
   
-  doc.text("SUB TOTAL:", marginLeft, yPos);
-  doc.text(formatCurrency(datos.subtotal), marginLeft + 140, yPos);
-  yPos += 6;
-
-  // Total a pagar en letras
+  // SUB TOTAL: misma columna de exenta, 5% y 10%, a 10.9cm desde arriba
+  // El usuario dijo "Sub total en la misma columna de exenta, 5% y 10% con 10,9 cm de arriba a abajo"
+  // Interpretando que el subtotal se muestra en esas columnas (probablemente el subtotal de cada columna)
+  doc.text("SUB TOTAL:", 20, subtotalY);
+  // Mostrar el subtotal general (suma de exentas, 5% y 10%)
+  // Alineado con la columna de exenta
+  const subtotalExentas = datos.items.reduce((sum, item) => sum + (item.exentas || 0), 0);
+  const subtotal5 = datos.items.reduce((sum, item) => sum + ((item.iva5 || 0) / 0.05), 0);
+  const subtotal10 = datos.items.reduce((sum, item) => sum + ((item.iva10 || 0) / 0.10), 0);
+  
+  doc.text(formatCurrency(subtotalExentas), colExentaX, subtotalY);
+  doc.text(formatCurrency(subtotal5), col5X, subtotalY);
+  doc.text(formatCurrency(subtotal10), col10X, subtotalY);
+  
+  // Total en números: 17.5cm desde izquierda (ancho máximo 2.5cm), 12cm desde arriba
+  doc.text(formatCurrency(datos.total), totalNumX, totalNumY);
+  
+  // Total en letras: 5.8cm desde izquierda, 11.8cm desde arriba, ancho máximo 16cm
   const totalEnLetras = numeroALetras(Math.floor(datos.total));
   doc.setFont("helvetica", "normal");
-  doc.setFontSize(8);
-  doc.text("TOTAL A PAGAR (en letras) Gs.:", marginLeft, yPos);
-  yPos += 5;
-  // Dividir el texto en líneas si es muy largo
+  doc.setFontSize(7);
   const textoLetras = `${totalEnLetras} guaraníes`;
-  const maxWidth = 180;
-  const lines = doc.splitTextToSize(textoLetras, maxWidth);
-  doc.text(lines, marginLeft, yPos);
-  yPos += lines.length * 4;
-  yPos += 6;
+  const lines = doc.splitTextToSize(textoLetras, totalLetraWidth);
+  doc.text(lines, totalLetraX, totalLetraY);
 
-  // Liquidación del IVA
+  // Liquidación del IVA: 2cm desde abajo
   doc.setFont("helvetica", "bold");
-  doc.setFontSize(9);
-  doc.text("LIQUIDACIÓN DEL I.V.A. (5%):", marginLeft, yPos);
-  doc.text(formatCurrency(datos.iva5), marginLeft + 140, yPos);
-  yPos += 6;
-
-  doc.text("(10%):", marginLeft, yPos);
-  doc.text(formatCurrency(datos.iva10), marginLeft + 140, yPos);
-  yPos += 6;
-
-  doc.text("TOTAL I.V.A.:", marginLeft, yPos);
-  doc.text(formatCurrency(datos.totalIva), marginLeft + 140, yPos);
+  doc.setFontSize(8);
+  doc.text("LIQUIDACIÓN DEL I.V.A.", 20, liquidacionY);
+  
+  // 5%: 5.5cm desde izquierda, ancho máximo 3cm
+  doc.text("5%:", liquidacion5X, liquidacionY);
+  doc.text(formatCurrency(datos.iva5), liquidacion5X + 15, liquidacionY);
+  
+  // 10%: 9.5cm desde izquierda, ancho máximo 3.8cm
+  doc.text("10%:", liquidacion10X, liquidacionY);
+  doc.text(formatCurrency(datos.iva10), liquidacion10X + 15, liquidacionY);
+  
+  // Total: 11.6cm desde izquierda, ancho máximo 5.5cm
+  doc.text("TOTAL:", liquidacionTotalX, liquidacionY);
+  doc.text(formatCurrency(datos.totalIva), liquidacionTotalX + 20, liquidacionY);
 
   // Previsualizar
-  previewAndSavePDF(doc, `Factura_${datos.numeroFactura}.pdf`);
+  await previewAndSavePDF(doc, `Factura_${datos.numeroFactura}.pdf`);
   
   return doc;
 }
