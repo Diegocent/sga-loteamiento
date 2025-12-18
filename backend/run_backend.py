@@ -582,6 +582,49 @@ if __name__ == '__main__':
     print(f"Logs guardados en: {log_file}")
     print("Servidor: http://localhost:5000")
     
-    # Ejecutar sin debug para mejor rendimiento
-    flask_app.run(host='127.0.0.1', port=5000, debug=False, use_reloader=False)
+    # Configurar manejo de excepciones global para prevenir cierres inesperados
+    import sys
+    import traceback
+    
+    def handle_exception(exc_type, exc_value, exc_traceback):
+        """Maneja excepciones no capturadas a nivel del sistema"""
+        if issubclass(exc_type, KeyboardInterrupt):
+            # Permitir que KeyboardInterrupt cierre el programa normalmente
+            sys.__excepthook__(exc_type, exc_value, exc_traceback)
+            return
+        
+        logger.error("="*60)
+        logger.error("EXCEPCIÓN NO CAPTURADA - El servidor continuará ejecutándose")
+        logger.error("="*60)
+        logger.error(f"Tipo: {exc_type.__name__}")
+        logger.error(f"Error: {exc_value}")
+        logger.error("Traceback completo:")
+        logger.error("".join(traceback.format_exception(exc_type, exc_value, exc_traceback)))
+        logger.error("="*60)
+        print("="*60)
+        print("EXCEPCIÓN NO CAPTURADA - El servidor continuará ejecutándose")
+        print("="*60)
+        print(f"Tipo: {exc_type.__name__}")
+        print(f"Error: {exc_value}")
+        print("Traceback completo:")
+        traceback.print_exception(exc_type, exc_value, exc_traceback)
+        print("="*60)
+    
+    # Configurar el manejador de excepciones global
+    sys.excepthook = handle_exception
+    
+    # Ejecutar sin debug para mejor rendimiento, con manejo de errores robusto
+    try:
+        flask_app.run(host='127.0.0.1', port=5000, debug=False, use_reloader=False)
+    except KeyboardInterrupt:
+        logger.info("Servidor detenido por el usuario (Ctrl+C)")
+        print("\nServidor detenido por el usuario (Ctrl+C)")
+        sys.exit(0)
+    except Exception as e:
+        logger.error(f"Error crítico al ejecutar el servidor: {e}")
+        logger.error(f"Traceback: {traceback.format_exc()}")
+        print(f"\nError crítico al ejecutar el servidor: {e}")
+        traceback.print_exc()
+        # No hacer sys.exit() aquí - permitir que el proceso continúe si es posible
+        # o que Tauri lo reinicie automáticamente
 

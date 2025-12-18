@@ -15,6 +15,28 @@ class ApiService {
     }
   }
 
+  private handleLogout() {
+    try {
+      // Sync auth store state so ProtectedRoute / login don't cause immediate redirect loops
+      const logout = useAuthStore.getState().logout
+      if (logout) logout()
+    } catch (e) {
+      // ignore
+    }
+    // still remove any persisted tokens just in case
+    try {
+      localStorage.removeItem("auth_token")
+      localStorage.removeItem("auth_user")
+    } catch (e) {
+      // ignore
+    }
+    // navigate to login page (keep existing behavior but after store sync)
+    // Solo redirigir si no estamos ya en la página de login
+    if (window.location.pathname !== '/login') {
+      window.location.href = "/login"
+    }
+  }
+
   private async request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
     const url = `${API_BASE_URL}${endpoint}`
 
@@ -29,25 +51,31 @@ class ApiService {
       },
     }
 
+    // Agregar timeout a las peticiones para evitar que se queden colgadas
+    const timeout = 30000; // 30 segundos
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => {
+      controller.abort();
+    }, timeout);
+
     try {
       console.log('[ApiService] Realizando petición:', { method: options.method || 'GET', url });
-      const response = await fetch(url, config)
+      const response = await fetch(url, {
+        ...config,
+        signal: controller.signal
+      })
+      
+      clearTimeout(timeoutId);
 
       if (response.status === 401) {
-        try {
-          // Sync auth store state so ProtectedRoute / login don't cause immediate redirect loops
-          const logout = useAuthStore.getState().logout
-          if (logout) logout()
-        } catch (e) {
-          // ignore
+        // Token inválido o expirado - desloguear solo si NO es una petición de login
+        // Durante el login, un 401 significa credenciales inválidas, no sesión expirada
+        const isLoginRequest = url.includes('/auth/login');
+        if (!isLoginRequest) {
+          this.handleLogout()
+          throw new Error('Sesión expirada. Por favor, inicie sesión nuevamente.')
         }
-        // still remove any persisted tokens just in case
-        try {
-          localStorage.removeItem("auth_token")
-          localStorage.removeItem("auth_user")
-        } catch (e) {}
-        // navigate to login page (keep existing behavior but after store sync)
-        window.location.href = "/login"
+        // Si es login, dejar que el error se propague normalmente
       }
 
       if (!response.ok) {
@@ -82,11 +110,64 @@ class ApiService {
         throw err
       }
 
+      // Manejar respuestas vacías (204 No Content)
+      const contentType = response.headers.get('content-type');
+      if (response.status === 204 || !contentType || !contentType.includes('application/json')) {
+        // Si es 204 o no hay contenido JSON, retornar un objeto vacío o mensaje de éxito
+        console.log('[ApiService] Respuesta exitosa (sin contenido):', { url, status: response.status });
+        return { message: 'Operación exitosa' };
+      }
+      
       const data = await response.json()
       console.log('[ApiService] Respuesta exitosa:', { url, dataKeys: Object.keys(data || {}) });
       return data
-    } catch (error) {
+    } catch (error: any) {
+      clearTimeout(timeoutId);
       console.error('[ApiService] Error en request:', { url, error });
+      
+      // Si es un error de timeout, no desloguear - solo mostrar error
+      if (error?.name === 'AbortError' || error?.message?.includes('timeout')) {
+        console.warn('[ApiService] Timeout en petición, pero NO deslogueando', { url });
+        throw new Error('La petición tardó demasiado tiempo. El servidor puede estar ocupado. Por favor, intente nuevamente.');
+      }
+      
+      // NO desloguear automáticamente por errores de conexión
+      // Solo desloguear si es un error de autenticación real (401) o token inválido
+      // Los errores de conexión son temporales y no deben desloguear al usuario
+      const isLoginRequest = url.includes('/auth/login');
+      
+      // Solo desloguear si:
+      // 1. NO es una petición de login
+      // 2. Es un error 401 (autenticación) O el error específicamente menciona token inválido
+      // 3. NO es un error de conexión de red (Failed to fetch, ERR_CONNECTION_REFUSED, etc.)
+      const isConnectionError = 
+        error?.message?.includes('Failed to fetch') ||
+        error?.message?.includes('ERR_CONNECTION_REFUSED') ||
+        error?.message?.includes('NetworkError') ||
+        error?.message?.includes('Network request failed') ||
+        error?.name === 'TypeError' && error?.message?.includes('fetch');
+      
+      const isAuthError = 
+        error?.status === 401 ||
+        (error?.body && (
+          error?.body?.error?.toLowerCase()?.includes('token') || 
+          error?.body?.message?.toLowerCase()?.includes('token') ||
+          error?.body?.error?.toLowerCase()?.includes('unauthorized') ||
+          error?.body?.message?.toLowerCase()?.includes('unauthorized')
+        ));
+      
+      if (!isLoginRequest && isAuthError && !isConnectionError) {
+        // Solo desloguear si es un error de autenticación real (no de conexión)
+        if (this.getAuthToken()) {
+          console.warn('[ApiService] Error de autenticación. Deslogueando usuario...');
+          this.handleLogout()
+        }
+      } else if (isConnectionError) {
+        // Para errores de conexión, solo loguear pero NO desloguear
+        console.warn('[ApiService] Error de conexión con el backend. El servidor puede estar temporalmente no disponible.');
+        // No desloguear - el usuario puede seguir trabajando cuando el backend vuelva
+      }
+      
       throw error
     }
   }

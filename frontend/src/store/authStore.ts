@@ -57,7 +57,9 @@ export const useAuthStore = create<AuthState>()(
           }
           return false;
         } catch (err: any) {
-          return false;
+          // Propagar el error para que el componente Login pueda mostrar el mensaje específico
+          console.error('[AuthStore] Error en login:', err);
+          throw err;
         }
       },
       logout: () => {

@@ -243,46 +243,107 @@ export function FormularioCobranza({ onCancel, onSuccess, showNotification }: Fo
         const cobranza = response.recibos[0] // Tomar la primera cobranza (puede haber solo una)
         
         // Preparar datos para la factura
+        // Obtener el porcentaje de IVA de la venta (5% o 10%)
+        const ivaPorcentajeVenta = ventaData?.iva_porcentaje || 5 // Por defecto 5%
+        
         const items = cuotasSeleccionadas.map((cuota) => {
           const capital = Number(cuota.capital) || 0
           const interes = Number(cuota.interes) || 0
           const iva = Number(cuota.iva) || 0
           
-          // Calcular IVA 5% y 10%
-          // El interés siempre va en columna 10% (punto 25)
-          // IVA sobre capital: puede ser 5% o 10% según la venta
-          const ivaCapital = iva
-          const ivaInteres = interes > 0 ? interes * 0.10 : 0  // IVA sobre interés siempre 10%
-          const iva10 = ivaCapital + ivaInteres  // Total IVA 10% (capital + interés)
-          const iva5 = 0
-          const exentas = 0
+          // Precio unitario = capital + interés + IVA (ya viene calculado del backend)
+          const precioUnitario = capital + interes + iva
+          
+          // Exenta = 70% del precio
+          const exentas = precioUnitario * 0.70
+          
+          // Base gravada = 30% del precio total
+          const baseGravada = precioUnitario * 0.30
+          
+          // El interés siempre tiene IVA 10% sobre el interés mismo
+          // Pero el interés también está incluido en el precio
+          // Necesitamos separar: base gravada del capital (sin interés) y base gravada del interés
+          
+          // Si hay interés, el interés es parte de la base gravada
+          // Base gravada del capital = base gravada total - interés
+          const baseGravadaCapital = baseGravada - interes
+          
+          // Determinar qué columna usar (5% o 10%)
+          let iva5 = 0
+          let iva10 = 0
+          let baseGravada5 = 0
+          let baseGravada10 = 0
+          
+          if (ivaPorcentajeVenta === 5) {
+            // Si es 5%, el capital va en columna 5%
+            iva5 = baseGravadaCapital * 0.05
+            baseGravada5 = baseGravadaCapital
+            
+            // El interés siempre va en 10%
+            if (interes > 0) {
+              iva10 = interes * 0.10
+              baseGravada10 = interes
+            }
+          } else {
+            // Si es 10%, el capital y el interés van en columna 10%
+            // IVA sobre capital = base gravada capital × 10%
+            const ivaCapital = baseGravadaCapital * 0.10
+            // IVA sobre interés = interés × 10%
+            const ivaInteres = interes * 0.10
+            iva10 = ivaCapital + ivaInteres
+            baseGravada10 = baseGravada
+          }
           
           return {
             descripcion: `Cuota ${cuota.numero_cuota} - ${datosPago.concepto || ''}`,
             cantidad: 1,
-            precioUnitario: capital + interes + iva,
+            precioUnitario: precioUnitario,
             exentas: exentas,
             iva5: iva5,
-            iva10: iva10  // Interés va en columna 10%
+            iva10: iva10,
+            baseGravada5: baseGravada5,
+            baseGravada10: baseGravada10
           }
         })
 
         // Si hay monto adelantado, agregarlo como un item adicional
         if (datosPago.tipo_pago === "adelantado" && datosPago.monto_adelantado > 0) {
+          const precioAdelantado = Number(datosPago.monto_adelantado)
+          const exentasAdelantado = precioAdelantado * 0.70
+          const baseGravadaAdelantado = precioAdelantado * 0.30
+          const ivaAdelantado = baseGravadaAdelantado * (ivaPorcentajeVenta / 100)
+          
+          let iva5Adelantado = 0
+          let iva10Adelantado = 0
+          let baseGravada5Adelantado = 0
+          let baseGravada10Adelantado = 0
+          
+          if (ivaPorcentajeVenta === 5) {
+            iva5Adelantado = ivaAdelantado
+            baseGravada5Adelantado = baseGravadaAdelantado
+          } else {
+            iva10Adelantado = ivaAdelantado
+            baseGravada10Adelantado = baseGravadaAdelantado
+          }
+          
           items.push({
             descripcion: "Pago adelantado",
             cantidad: 1,
-            precioUnitario: Number(datosPago.monto_adelantado),
-            exentas: 0,
-            iva5: 0,
-            iva10: 0
+            precioUnitario: precioAdelantado,
+            exentas: exentasAdelantado,
+            iva5: iva5Adelantado,
+            iva10: iva10Adelantado,
+            baseGravada5: baseGravada5Adelantado,
+            baseGravada10: baseGravada10Adelantado
           })
         }
 
         const subtotal = cobranza.subtotal || 0
-        const iva5 = 0 // Ajustar según tu lógica
-        const iva10 = cobranza.iva_cobrado || 0
-        const totalIva = iva5 + iva10
+        
+        // Calcular IVA total: suma de todos los IVA de los items
+        const iva5Total = items.reduce((sum, item) => sum + (item.iva5 || 0), 0)
+        const iva10Total = items.reduce((sum, item) => sum + (item.iva10 || 0), 0)
+        const totalIva = iva5Total + iva10Total
         const total = cobranza.total_cobrado || 0
 
         // Guardar los datos de la factura para imprimir después
@@ -298,8 +359,8 @@ export function FormularioCobranza({ onCancel, onSuccess, showNotification }: Fo
           },
           items: items,
           subtotal: subtotal,
-          iva5: iva5,
-          iva10: iva10,
+          iva5: iva5Total,
+          iva10: iva10Total,
           totalIva: totalIva,
           total: total
         })

@@ -214,6 +214,12 @@ async function previewAndSavePDF(doc: jsPDF, filename: string) {
           logger.error('Error al crear ventana', { windowId, error });
         });
 
+        // Limpiar recursos cuando se cierra la ventana
+        webview.once('tauri://close-requested', () => {
+          logger.debug('Ventana cerrada, limpiando recursos', { windowId });
+          // Los recursos se limpiarán automáticamente cuando la ventana se cierre
+        });
+
         // Intentar mostrar inmediatamente (puede que la ventana ya esté lista)
         try {
           // Esperar un poco para que la ventana se cree
@@ -712,9 +718,12 @@ export async function generarFacturaPreimpresa(datos: {
   
   // Campos desde la derecha (convertir a desde izquierda)
   // PAGE_WIDTH es el ancho (21cm = 210mm)
-  const contadoX = PAGE_WIDTH - 40; // 4cm desde derecha = 21cm - 4cm = 17cm = 170mm
-  const rucX = PAGE_WIDTH - 52; // 5.2cm desde derecha = 21cm - 5.2cm = 15.8cm = 158mm
-  const telX = PAGE_WIDTH - 52; // 5.2cm desde derecha = 21cm - 5.2cm = 15.8cm = 158mm
+  // Contado X: 4cm desde derecha = 21cm - 4cm = 17cm = 170mm
+  const contadoX = PAGE_WIDTH - 40; // 170mm
+  // RUC y Tel: 5.2cm desde derecha = 21cm - 5.2cm = 15.8cm = 158mm
+  // Pero según las especificaciones, RUC y Tel están en la misma posición vertical que dirección
+  const rucX = PAGE_WIDTH - 52; // 158mm
+  const telX = PAGE_WIDTH - 52; // 158mm (misma posición que RUC, pero en línea diferente)
   
   // Tabla - inicio a 6.6cm desde arriba
   const tablaInicioY = 66; // 6.6cm desde arriba
@@ -763,8 +772,8 @@ export async function generarFacturaPreimpresa(datos: {
   doc.setFontSize(8);
   doc.setFont("helvetica", "normal");
   
-  // Fecha de emisión: 4.2cm desde arriba, 4.2cm desde izquierda
-  doc.text(`Fecha de Emisión: ${format(new Date(datos.fechaEmision), "dd/MM/yyyy")}`, fechaX, fechaY);
+  // Fecha de emisión: 4.2cm desde arriba, 4.2cm desde izquierda (solo el valor, sin título)
+  doc.text(format(new Date(datos.fechaEmision), "dd/MM/yyyy"), fechaX, fechaY);
   
   // Nombre: 4.8cm desde arriba, 4.8cm desde izquierda
   const nombreCompleto = datos.cliente.razonSocial || 
@@ -777,11 +786,11 @@ export async function generarFacturaPreimpresa(datos: {
   // Contado X: 4cm desde derecha (17cm desde izquierda), misma altura que dirección
   doc.text("X", contadoX, direccionY);
   
-  // RUC: 5.2cm desde derecha (15.8cm desde izquierda), misma altura que dirección
-  doc.text(`RUC: ${datos.cliente.ruc || datos.cliente.cedula || ''}`, rucX, direccionY);
+  // RUC: 5.2cm desde derecha (15.8cm desde izquierda), misma altura que dirección (solo el valor, sin título)
+  doc.text(datos.cliente.ruc || datos.cliente.cedula || '', rucX, direccionY);
   
-  // Tel: 5.2cm desde derecha (15.8cm desde izquierda), misma altura que dirección
-  doc.text(`Tel: ${datos.cliente.telefono || ''}`, telX, direccionY);
+  // Tel: 5.2cm desde derecha (15.8cm desde izquierda), misma altura que dirección (solo el valor, sin título)
+  doc.text(datos.cliente.telefono || '', telX, direccionY);
 
   // Tabla - inicio a 6.6cm desde arriba
   let yPos = tablaInicioY;
@@ -790,11 +799,16 @@ export async function generarFacturaPreimpresa(datos: {
   datos.items.forEach((item, index) => {
     const cantidad = item.cantidad || 1;
     const precioUnitario = item.precioUnitario || 0;
-    const exentas = item.exentas || 0;
     const iva5 = item.iva5 || 0;
     const iva10 = item.iva10 || 0;
-    const valorVenta5 = iva5 > 0 ? (iva5 / 0.05) : 0; // Base para IVA 5%
-    const valorVenta10 = iva10 > 0 ? (iva10 / 0.10) : 0; // Base para IVA 10%
+    
+    // Exenta = 70% del precio
+    const exentas = item.exentas !== undefined ? item.exentas : (precioUnitario * 0.70);
+    
+    // Bases gravadas: usar las que vienen en el item o calcularlas
+    // Si vienen en el item, usarlas; sino calcular desde el IVA
+    const baseGravada5 = item.baseGravada5 !== undefined ? item.baseGravada5 : (iva5 > 0 ? (iva5 / 0.05) : 0);
+    const baseGravada10 = item.baseGravada10 !== undefined ? item.baseGravada10 : (iva10 > 0 ? (iva10 / 0.10) : 0);
 
     // Cant.: 2cm desde izquierda, ancho máximo 1cm
     doc.text(cantidad.toString(), colCantX, yPos);
@@ -807,14 +821,14 @@ export async function generarFacturaPreimpresa(datos: {
     // Precio unitario: 12.5cm desde izquierda, ancho máximo 2cm
     doc.text(formatCurrency(precioUnitario), colPrecioX, yPos);
     
-    // Exenta: 14.2cm desde izquierda, ancho máximo 1.9cm
+    // Exenta: 14.2cm desde izquierda, ancho máximo 1.9cm (70% del precio)
     doc.text(formatCurrency(exentas), colExentaX, yPos);
     
-    // 5%: 16cm desde izquierda, ancho máximo 1.9cm
-    doc.text(formatCurrency(valorVenta5), col5X, yPos);
+    // 5%: 16cm desde izquierda, ancho máximo 1.9cm (base gravada si es 5%)
+    doc.text(formatCurrency(baseGravada5), col5X, yPos);
     
-    // 10%: 17.5cm desde izquierda, ancho máximo 2.5cm
-    doc.text(formatCurrency(valorVenta10), col10X, yPos);
+    // 10%: 17.5cm desde izquierda, ancho máximo 2.5cm (base gravada si es 10%)
+    doc.text(formatCurrency(baseGravada10), col10X, yPos);
     
     yPos += 4; // Espacio entre items
 
@@ -831,13 +845,20 @@ export async function generarFacturaPreimpresa(datos: {
   
   // SUB TOTAL: misma columna de exenta, 5% y 10%, a 10.9cm desde arriba
   // El usuario dijo "Sub total en la misma columna de exenta, 5% y 10% con 10,9 cm de arriba a abajo"
-  // Interpretando que el subtotal se muestra en esas columnas (probablemente el subtotal de cada columna)
-  doc.text("SUB TOTAL:", 20, subtotalY);
-  // Mostrar el subtotal general (suma de exentas, 5% y 10%)
-  // Alineado con la columna de exenta
-  const subtotalExentas = datos.items.reduce((sum, item) => sum + (item.exentas || 0), 0);
-  const subtotal5 = datos.items.reduce((sum, item) => sum + ((item.iva5 || 0) / 0.05), 0);
-  const subtotal10 = datos.items.reduce((sum, item) => sum + ((item.iva10 || 0) / 0.10), 0);
+  // Sin título, solo los valores
+  // Calcular subtotales: suma de exentas (70%), bases gravadas 5% y 10% (30%)
+  const subtotalExentas = datos.items.reduce((sum, item) => {
+    // Usar exenta del item si existe, sino calcular 70% del precio
+    return sum + (item.exentas !== undefined ? item.exentas : ((item.precioUnitario || 0) * 0.70));
+  }, 0);
+  const subtotal5 = datos.items.reduce((sum, item) => {
+    // Usar baseGravada5 del item si existe, sino calcular desde IVA
+    return sum + (item.baseGravada5 !== undefined ? item.baseGravada5 : ((item.iva5 || 0) / 0.05));
+  }, 0);
+  const subtotal10 = datos.items.reduce((sum, item) => {
+    // Usar baseGravada10 del item si existe, sino calcular desde IVA
+    return sum + (item.baseGravada10 !== undefined ? item.baseGravada10 : ((item.iva10 || 0) / 0.10));
+  }, 0);
   
   doc.text(formatCurrency(subtotalExentas), colExentaX, subtotalY);
   doc.text(formatCurrency(subtotal5), col5X, subtotalY);
@@ -854,22 +875,18 @@ export async function generarFacturaPreimpresa(datos: {
   const lines = doc.splitTextToSize(textoLetras, totalLetraWidth);
   doc.text(lines, totalLetraX, totalLetraY);
 
-  // Liquidación del IVA: 2cm desde abajo
-  doc.setFont("helvetica", "bold");
+  // Liquidación del IVA: 2cm desde abajo (solo valores, sin títulos)
+  doc.setFont("helvetica", "normal");
   doc.setFontSize(8);
-  doc.text("LIQUIDACIÓN DEL I.V.A.", 20, liquidacionY);
   
-  // 5%: 5.5cm desde izquierda, ancho máximo 3cm
-  doc.text("5%:", liquidacion5X, liquidacionY);
-  doc.text(formatCurrency(datos.iva5), liquidacion5X + 15, liquidacionY);
+  // 5%: 5.5cm desde izquierda, ancho máximo 3cm (solo el valor, sin "5%:")
+  doc.text(formatCurrency(datos.iva5), liquidacion5X, liquidacionY);
   
-  // 10%: 9.5cm desde izquierda, ancho máximo 3.8cm
-  doc.text("10%:", liquidacion10X, liquidacionY);
-  doc.text(formatCurrency(datos.iva10), liquidacion10X + 15, liquidacionY);
+  // 10%: 9.5cm desde izquierda, ancho máximo 3.8cm (solo el valor, sin "10%:")
+  doc.text(formatCurrency(datos.iva10), liquidacion10X, liquidacionY);
   
-  // Total: 11.6cm desde izquierda, ancho máximo 5.5cm
-  doc.text("TOTAL:", liquidacionTotalX, liquidacionY);
-  doc.text(formatCurrency(datos.totalIva), liquidacionTotalX + 20, liquidacionY);
+  // Total: 11.6cm desde izquierda, ancho máximo 5.5cm (solo el valor, sin "TOTAL:")
+  doc.text(formatCurrency(datos.totalIva), liquidacionTotalX, liquidacionY);
 
   // Previsualizar
   await previewAndSavePDF(doc, `Factura_${datos.numeroFactura}.pdf`);

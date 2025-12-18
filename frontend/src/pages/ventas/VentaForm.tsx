@@ -75,7 +75,7 @@ export function VentaForm({ mode, ventaData, onClose, onSave }: VentaFormProps) 
     defaultValues: {
       precio: 0,
       descuento: 0,
-      ivasCuotas: 10,
+      ivasCuotas: 5,  // Por defecto 5%
       formaPago: "Crédito",
       tipoLibreta: "Individual",
       porcentajeComision: 0,
@@ -148,7 +148,7 @@ export function VentaForm({ mode, ventaData, onClose, onSave }: VentaFormProps) 
         precio: ventaCompleta.precio || 0,
         descuento_porcentaje: ventaCompleta.descuento_porcentaje || 0,  // Mantener para compatibilidad
         descuento_monto: ventaCompleta.descuento_monto || ventaCompleta.descuento_porcentaje || 0,  // Usar monto si existe
-        iva_porcentaje: ventaCompleta.iva_porcentaje || 10,
+        iva_porcentaje: ventaCompleta.iva_porcentaje || 5,  // Por defecto 5%
         forma_pago: ventaCompleta.forma_pago === "Credito" ? "Crédito" : (ventaCompleta.forma_pago || "Crédito"),
         tipo_libreta: ventaCompleta.tipo_libreta || "Individual",
         plan_comision_id: ventaCompleta.plan_comision_id?.toString() || "",
@@ -171,12 +171,15 @@ export function VentaForm({ mode, ventaData, onClose, onSave }: VentaFormProps) 
         fecha_inicio: ventaCompleta.fecha_inicio || ventaCompleta.fecha || new Date().toISOString().split("T")[0],
         dia_vencimiento: ventaCompleta.dia_vencimiento || 1,
         cuotas: ventaCompleta.cuotas || [],
+        // Incluir datos de interés para el cálculo de interés moratorio
+        cobrar_interes: ventaCompleta.cobrar_interes || false,
+        porcentaje_interes: ventaCompleta.porcentaje_interes || 0,
       })
 
       // Establecer valores en react-hook-form usando ventaCompleta
       setValue("precio", ventaCompleta.precio || 0)
       setValue("descuento", ventaCompleta.descuento_monto || ventaCompleta.descuento_porcentaje || 0)
-      setValue("ivasCuotas", ventaCompleta.iva_porcentaje || 10)
+      setValue("ivasCuotas", ventaCompleta.iva_porcentaje || 5)  // Por defecto 5%
       setValue("formaPago", ventaCompleta.forma_pago === "Credito" ? "Crédito" : (ventaCompleta.forma_pago || "Crédito"))
       setValue("tipoLibreta", ventaCompleta.tipo_libreta || "Individual")
       setValue("porcentajeComision", ventaCompleta.comision_porcentaje || 0)
@@ -232,7 +235,7 @@ export function VentaForm({ mode, ventaData, onClose, onSave }: VentaFormProps) 
         precio: Number(watch("precio")) || 0,
         descuento_porcentaje: 0,  // Ya no se usa porcentaje
         descuento_monto: Number(watch("descuento")) || 0,  // Ahora es monto directo
-        iva_porcentaje: Number(watch("ivasCuotas")) || 10,
+        iva_porcentaje: Number(watch("ivasCuotas")) || 5,  // Por defecto 5%
         forma_pago: watch("formaPago") === "Crédito" ? "Credito" : "Contado",
         tipo_libreta: watch("tipoLibreta") || "Individual",
 
@@ -525,7 +528,7 @@ export function VentaForm({ mode, ventaData, onClose, onSave }: VentaFormProps) 
               precio: Number(watch("precio")) || 0,
               descuento: Number(watch("descuento")) || 0,
               aplicarDescuento: Number(watch("descuento")) > 0,
-              ivasCuotas: Number(watch("ivasCuotas")) || 10,
+              ivasCuotas: Number(watch("ivasCuotas")) || 5,  // Por defecto 5%
               aplicarIva: Number(watch("ivasCuotas")) > 0,
               cobrarInteres: datosGenerales.cobrar_interes || false,
               porcentajeInteres: Number(watch("porcentajeInteres")) || 0,

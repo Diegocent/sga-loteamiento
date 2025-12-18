@@ -206,7 +206,13 @@ export function VentasTable({ onNewVenta, onViewVenta, onEditVenta }: VentasTabl
         setLoading(true)
         const data = await apiService.getVentas()
         const ventasMapeadas = await normalizeVentas(data)
-        setVentas(ventasMapeadas)
+        // Asegurar que estén ordenadas por ID descendente (por si acaso)
+        const ventasOrdenadas = [...ventasMapeadas].sort((a, b) => {
+          const idA = Number(a.id) || 0
+          const idB = Number(b.id) || 0
+          return idB - idA // Descendente (mayor a menor)
+        })
+        setVentas(ventasOrdenadas)
       } catch (error) {
         // Error handling
       } finally {
@@ -237,6 +243,9 @@ export function VentasTable({ onNewVenta, onViewVenta, onEditVenta }: VentasTabl
             localeText={esGridLocale}
             initialState={{
               pagination: { paginationModel: { pageSize: 10 } },
+              sorting: {
+                sortModel: [{ field: 'id', sort: 'desc' }],
+              },
             }}
             pageSizeOptions={[10, 25, 50]}
           />

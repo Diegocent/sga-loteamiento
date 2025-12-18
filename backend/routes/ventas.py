@@ -10,7 +10,8 @@ ventas_bp = Blueprint('ventas', __name__, url_prefix='/api/ventas')
 @token_required
 def get_ventas(current_user):
     """GET /api/ventas - Lista todas las ventas"""
-    ventas = Venta.query.all()
+    # Ordenar por ID descendente (mayor a menor, más reciente primero)
+    ventas = Venta.query.order_by(Venta.id.desc()).all()
     ventas_out = []
     for v in ventas:
         vdict = v.to_dict()
@@ -290,7 +291,7 @@ def create_venta(current_user):
         descuento_monto=data.get('descuento_monto', data.get('descuento', 0)),  # Nuevo campo para monto
         anticipo=data.get('anticipo', 0),  # Anticipo pagado
         refuerzo=data.get('refuerzo', 0),  # Refuerzo pagado
-        iva_porcentaje=data.get('iva_porcentaje', 10),
+        iva_porcentaje=data.get('iva_porcentaje', 5),  # Por defecto 5%
         forma_pago=data.get('forma_pago', 'Credito'),
         plan_comision_id=plan_comision_id,
         comision_porcentaje=data.get('comision_porcentaje'),
@@ -318,41 +319,56 @@ def create_venta(current_user):
     
     # Punto 15: Incluir IVA como parte del precio del lote (no sumar después)
     # El precio ya incluye IVA, así que la base es el precio sin IVA
-    precio_sin_iva = (venta.precio or 0) / (1 + (venta.iva_porcentaje or 10) / 100)
-    base = precio_sin_iva - descuento
-    
-    # Calcular IVA sobre la base (70% exenta, 30% con IVA 5%) - Punto 13
-    base_exenta = base * 0.70  # 70% exenta
-    base_gravada = base * 0.30  # 30% con IVA 5%
-    iva_base = base_gravada * 0.05  # IVA 5% sobre el 30%
-    
-    # Anticipo y refuerzo con cálculo de IVA - Punto 22
-    anticipo = venta.anticipo or 0
-    refuerzo = venta.refuerzo or 0
-    iva_anticipo = anticipo * 0.05 if anticipo > 0 else 0  # IVA 5% sobre anticipo
-    iva_refuerzo = refuerzo * 0.05 if refuerzo > 0 else 0  # IVA 5% sobre refuerzo
-
-    # Intereses totales sobre la base (si no viene detalle desde frontend)
-    porcentaje_interes = float(venta.porcentaje_interes or 0)
-    total_interes = base * (porcentaje_interes / 100)
-
-    # IVA sobre intereses (opcional) - siempre 10%
-    total_iva_sobre_interes = 0
     try:
-        if venta.iva_interes:
-            total_iva_sobre_interes = total_interes * 0.10  # Siempre 10% sobre intereses
-    except Exception:
-        total_iva_sobre_interes = 0
+        precio_venta = float(venta.precio or 0)
+        iva_porcentaje_raw = float(venta.iva_porcentaje or 5)
+        
+        # Evitar división por cero
+        if iva_porcentaje_raw < 0 or iva_porcentaje_raw > 100:
+            iva_porcentaje_raw = 5  # Valor por defecto seguro
+        
+        precio_sin_iva = precio_venta / (1 + iva_porcentaje_raw / 100) if precio_venta > 0 else 0
+        base = precio_sin_iva - float(descuento or 0)
+        
+        # Calcular IVA sobre la base (70% exenta, 30% con IVA según porcentaje seleccionado) - Punto 13
+        # El porcentaje de IVA puede ser 5% o 10% según lo seleccionado en la venta
+        iva_porcentaje_venta = iva_porcentaje_raw / 100  # Por defecto 5%
+        base_exenta = base * 0.70  # 70% exenta
+        base_gravada = base * 0.30  # 30% con IVA (5% o 10% según selección)
+        iva_base = base_gravada * iva_porcentaje_venta  # IVA sobre el 30% según porcentaje seleccionado
+        
+        # Anticipo y refuerzo con cálculo de IVA - Punto 22
+        anticipo = float(venta.anticipo or 0)
+        refuerzo = float(venta.refuerzo or 0)
+        iva_anticipo = anticipo * iva_porcentaje_venta if anticipo > 0 else 0  # IVA sobre anticipo según porcentaje
+        iva_refuerzo = refuerzo * iva_porcentaje_venta if refuerzo > 0 else 0  # IVA sobre refuerzo según porcentaje
+    except Exception as e:
+        # Si hay error en el cálculo, usar valores por defecto
+        import logging
+        logging.error(f"Error calculando IVA en venta: {e}")
+        base = float(venta.precio or 0) - float(descuento or 0)
+        iva_porcentaje_venta = 0.05  # 5% por defecto
+        base_exenta = base * 0.70
+        base_gravada = base * 0.30
+        iva_base = base_gravada * iva_porcentaje_venta
+        anticipo = float(venta.anticipo or 0)
+        refuerzo = float(venta.refuerzo or 0)
+        iva_anticipo = anticipo * iva_porcentaje_venta if anticipo > 0 else 0
+        iva_refuerzo = refuerzo * iva_porcentaje_venta if refuerzo > 0 else 0
+
+    # NOTA: Los intereses son MORATORIOS (solo se cobran cuando una cuota está vencida)
+    # No se incluyen en el precio neto de la venta, solo se calculan al momento de cobrar una cuota vencida
+    # El porcentaje_interes se guarda en la venta para usarlo cuando se cobre una cuota vencida
 
     # Si el frontend envía el detalle de cuotas usamos esos totales
     if cuotas_desde_front:
-        total_capital = sum(c['capital'] for c in cuotas_desde_front)
-        total_interes = sum(c['interes'] for c in cuotas_desde_front)
-        total_iva_sobre_interes = sum(c['iva'] for c in cuotas_desde_front)
+        # Los intereses en cuotas_desde_front deberían ser 0 (solo moratorio al cobrar)
+        # El precio neto es la suma de todos los totales de las cuotas
         venta.precio_neto = sum(c['total'] for c in cuotas_desde_front)
     else:
-        # Precio neto = base + IVA base + anticipo + refuerzo + IVA anticipo/refuerzo + intereses + IVA intereses
-        venta.precio_neto = base + iva_base + anticipo + refuerzo + iva_anticipo + iva_refuerzo + total_interes + (total_iva_sobre_interes or 0)
+        # Precio neto = base + IVA base + anticipo + refuerzo + IVA anticipo/refuerzo
+        # NO incluir intereses porque son solo moratorios (se calculan al cobrar cuotas vencidas)
+        venta.precio_neto = base + iva_base + anticipo + refuerzo + iva_anticipo + iva_refuerzo
 
     # Calcular importe comisión (sobre el precio neto)
     if venta.comision_porcentaje:
@@ -487,23 +503,29 @@ def create_venta(current_user):
 
             # Distribuir monto entre cuotas
             capital = (base) / cantidad_cuotas if cantidad_cuotas else 0
-            interes = (total_interes) / cantidad_cuotas if cantidad_cuotas else 0
-            if venta.iva_interes:
-                iva = interes * ((venta.iva_porcentaje or 0) / 100)
-            else:
-                iva = capital * ((venta.iva_porcentaje or 0) / 100)
+            # NOTA: El interés NO se calcula aquí porque es moratorio (solo para cuotas vencidas)
+            # El interés moratorio se calculará cuando se cobre una cuota vencida
+            interes = 0  # Siempre 0 al crear la cuota
+            
+            # Calcular IVA solo sobre el capital (no sobre interés porque no hay)
+            iva = capital * ((venta.iva_porcentaje or 5) / 100)
 
             total_cuota = capital + interes + iva
+
+            # Determinar estado según fecha de vencimiento
+            # Si la fecha de vencimiento es menor a la fecha actual, está vencida
+            fecha_actual = date.today()
+            estado_cuota = 'Vencida' if fecha_vence < fecha_actual else 'Pendiente'
 
             cuota = Cuota(
                 venta_id=venta.id,
                 numero_cuota=i,
                 fecha_vencimiento=fecha_vence,
                 capital=capital,
-                interes=interes,
+                interes=interes,  # Siempre 0 al crear
                 iva=iva,
                 total=total_cuota,
-                estado='Pendiente',
+                estado=estado_cuota,  # Pendiente o Vencida según fecha
                 saldo=total_cuota
             )
             db.session.add(cuota)

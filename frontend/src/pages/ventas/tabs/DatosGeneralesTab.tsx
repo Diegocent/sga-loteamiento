@@ -409,7 +409,7 @@ export function DatosGeneralesTab({
                   onCheckedChange={(checked) => {
                     setAplicarIva(checked as boolean)
                     if (!checked) setValue("ivasCuotas", 0)
-                    else setValue("ivasCuotas", 10)
+                    else setValue("ivasCuotas", 5)  // Por defecto 5%
                   }}
                   disabled={readOnly}
                 />

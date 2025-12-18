@@ -36,13 +36,25 @@ def login():
             return jsonify({'error': 'Credenciales inválidas'}), 401
         
         print(f"[LOGIN] Usuario encontrado: {usuario.usuario} (ID: {usuario.id}, Activo: {usuario.activo})")
+        print(f"[LOGIN] Password hash almacenado: {usuario.password_hash[:50]}...")
+        print(f"[LOGIN] Longitud del password recibido: {len(password_input)}")
         
         password_ok = usuario.verify_password(password_input)
         print(f"[LOGIN] Verificación de contraseña: {password_ok}")
         
         if not password_ok:
             print(f"[LOGIN] Error: Contraseña incorrecta para usuario '{usuario_input}'")
-            return jsonify({'error': 'Credenciales inválidas'}), 401
+            print(f"[LOGIN] Intentando verificar con contraseña sin espacios...")
+            # Intentar verificar sin espacios al inicio/final por si acaso
+            password_trimmed = password_input.strip()
+            if password_trimmed != password_input:
+                password_ok_trimmed = usuario.verify_password(password_trimmed)
+                print(f"[LOGIN] Verificación con contraseña sin espacios: {password_ok_trimmed}")
+                if password_ok_trimmed:
+                    password_ok = True
+            
+            if not password_ok:
+                return jsonify({'error': 'Credenciales inválidas'}), 401
         
         if not usuario.activo:
             print(f"[LOGIN] Error: Usuario '{usuario_input}' está inactivo")
@@ -51,14 +63,31 @@ def login():
         access_token = create_access_token(identity=usuario.id)
         print(f"[LOGIN] Login exitoso para usuario '{usuario_input}' (ID: {usuario.id})")
         
-        return jsonify({
+        # Asegurar que usuario.to_dict() devuelve todos los campos necesarios
+        usuario_dict = usuario.to_dict()
+        print(f"[LOGIN] Datos del usuario a devolver: {list(usuario_dict.keys())}")
+        
+        # Verificar que el token se creó correctamente
+        if not access_token:
+            print("[LOGIN] ERROR: Token no se creó correctamente")
+            return jsonify({'error': 'Error al generar token de acceso'}), 500
+        
+        response_data = {
             'token': access_token,
-            'usuario': usuario.to_dict()
-        }), 200
+            'usuario': usuario_dict
+        }
+        
+        print(f"[LOGIN] Respuesta preparada con token y usuario (ID: {usuario_dict.get('id')})")
+        return jsonify(response_data), 200
     except Exception as e:
         print(f"[LOGIN] Error inesperado: {str(e)}")
         import traceback
         traceback.print_exc()
+        # Asegurar rollback en caso de error
+        try:
+            db.session.rollback()
+        except Exception as rollback_error:
+            print(f"[LOGIN] Error al hacer rollback: {rollback_error}")
         return jsonify({'error': 'Error interno del servidor'}), 500
 
 @auth_bp.route('/me', methods=['GET'])

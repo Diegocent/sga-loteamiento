@@ -3,6 +3,7 @@ from models import db, Cobranza, Cuota, Venta, Cliente, CierreCaja, Configuracio
 from auth import token_required, supervisor_required
 from datetime import datetime, date
 from sqlalchemy.orm import joinedload
+import logging
 
 def _parse_date(value, default=None):
     if value is None:
@@ -107,7 +108,7 @@ def get_cobranzas(current_user):
     
     cobranzas = (Cobranza.query
                  .options(joinedload(Cobranza.cuota).joinedload(Cuota.venta).joinedload(Venta.cliente))
-                 .order_by(Cobranza.fecha_creacion.desc())
+                 .order_by(Cobranza.fecha_cobro.desc(), Cobranza.fecha_creacion.desc())
                  .all())
     resultado = []
     for cob in cobranzas:
@@ -173,55 +174,105 @@ def get_cobranzas(current_user):
 @token_required
 def create_cobranza(current_user):
     """POST /api/cobranzas - Registra nueva cobranza"""
-    data = request.get_json()
-    
-    numero_recibo = data.get('numero_recibo') or _generar_numero_recibo()
+    try:
+        data = request.get_json()
+        if not data:
+            return jsonify({'error': 'No se recibieron datos'}), 400
+        
+        numero_recibo = data.get('numero_recibo') or _generar_numero_recibo()
 
-    # Manejar cobrador_id: si es None o "oficina", guardar como None
-    cobrador_id_raw = data.get('cobrador_id')
-    if cobrador_id_raw is None or cobrador_id_raw == "oficina":
-        cobrador_id_val = None
-    else:
-        try:
-            cobrador_id_val = int(cobrador_id_raw)
-        except (ValueError, TypeError):
+        # Manejar cobrador_id: si es None o "oficina", guardar como None
+        cobrador_id_raw = data.get('cobrador_id')
+        if cobrador_id_raw is None or cobrador_id_raw == "oficina":
             cobrador_id_val = None
-    
-    cobranza = Cobranza(
-        numero_recibo=numero_recibo,
-        cuota_id=data.get('cuota_id'),
-        fecha_cobro=datetime.fromisoformat(data.get('fecha_cobro', str(date.today()))).date(),
-        cobrador_id=cobrador_id_val,
-        concepto=data.get('concepto'),
-        importe_cuota=data.get('importe_cuota'),
-        iva_cobrado=data.get('iva_cobrado', 0),
-        interes_cobrado=data.get('interes_cobrado', 0),
-        otros_cargos=data.get('otros_cargos', 0),
-        descuento_capital=data.get('descuento_capital', 0),
-        descuento_interes=data.get('descuento_interes', 0)
-    )
-    
-    # Calcular totales
-    cobranza.subtotal = (cobranza.importe_cuota + cobranza.interes_cobrado + cobranza.otros_cargos -
-                        cobranza.descuento_capital - cobranza.descuento_interes)
-    cobranza.total_cobrado = cobranza.subtotal + cobranza.iva_cobrado
-    
-    # Actualizar cuota
-    cuota = Cuota.query.get(cobranza.cuota_id)
-    if cuota:
-        # Verificar que el saldo sea 0 o muy cercano antes de marcar como pagada
-        nuevo_saldo = cuota.saldo if cuota.saldo is not None else cuota.total
-        nuevo_saldo = max(0, (nuevo_saldo or 0) - (cobranza.importe_cuota or 0))
-        cuota.saldo = nuevo_saldo
-        if nuevo_saldo <= 0.01:
-            cuota.estado = 'Pagada'
-            cuota.saldo = 0
-        cobranza.nuevo_saldo = nuevo_saldo
-    
-    db.session.add(cobranza)
-    db.session.commit()
-    
-    return jsonify(cobranza.to_dict()), 201
+        else:
+            try:
+                cobrador_id_val = int(cobrador_id_raw)
+            except (ValueError, TypeError):
+                cobrador_id_val = None
+        
+        # Parsear fecha de forma segura
+        try:
+            fecha_cobro = datetime.fromisoformat(data.get('fecha_cobro', str(date.today()))).date()
+        except (ValueError, TypeError, AttributeError):
+            fecha_cobro = date.today()
+        
+        # Validar valores numéricos
+        try:
+            importe_cuota = float(data.get('importe_cuota') or 0)
+        except (ValueError, TypeError):
+            importe_cuota = 0
+        
+        try:
+            iva_cobrado = float(data.get('iva_cobrado') or 0)
+        except (ValueError, TypeError):
+            iva_cobrado = 0
+        
+        try:
+            interes_cobrado = float(data.get('interes_cobrado') or 0)
+        except (ValueError, TypeError):
+            interes_cobrado = 0
+        
+        try:
+            otros_cargos = float(data.get('otros_cargos') or 0)
+        except (ValueError, TypeError):
+            otros_cargos = 0
+        
+        try:
+            descuento_capital = float(data.get('descuento_capital') or 0)
+        except (ValueError, TypeError):
+            descuento_capital = 0
+        
+        try:
+            descuento_interes = float(data.get('descuento_interes') or 0)
+        except (ValueError, TypeError):
+            descuento_interes = 0
+        
+        cobranza = Cobranza(
+            numero_recibo=numero_recibo,
+            cuota_id=data.get('cuota_id'),
+            fecha_cobro=fecha_cobro,
+            cobrador_id=cobrador_id_val,
+            concepto=data.get('concepto') or '',
+            importe_cuota=importe_cuota,
+            iva_cobrado=iva_cobrado,
+            interes_cobrado=interes_cobrado,
+            otros_cargos=otros_cargos,
+            descuento_capital=descuento_capital,
+            descuento_interes=descuento_interes
+        )
+        
+        # Calcular totales
+        cobranza.subtotal = (importe_cuota + interes_cobrado + otros_cargos -
+                            descuento_capital - descuento_interes)
+        cobranza.total_cobrado = cobranza.subtotal + iva_cobrado
+        
+        # Actualizar cuota
+        cuota_id = data.get('cuota_id')
+        if cuota_id:
+            try:
+                cuota = Cuota.query.get(cuota_id)
+                if cuota:
+                    # Verificar que el saldo sea 0 o muy cercano antes de marcar como pagada
+                    saldo_anterior = cuota.saldo if cuota.saldo is not None else cuota.total
+                    nuevo_saldo = max(0, (saldo_anterior or 0) - importe_cuota)
+                    cuota.saldo = nuevo_saldo
+                    if nuevo_saldo <= 0.01:
+                        cuota.estado = 'Pagada'
+                        cuota.saldo = 0
+                    cobranza.nuevo_saldo = nuevo_saldo
+                    db.session.add(cuota)
+            except Exception as e:
+                logging.warning(f"Error actualizando cuota {cuota_id}: {e}")
+        
+        db.session.add(cobranza)
+        db.session.commit()
+        
+        return jsonify(cobranza.to_dict()), 201
+    except Exception as e:
+        db.session.rollback()
+        logging.error(f"Error en create_cobranza: {e}", exc_info=True)
+        return jsonify({'error': f'Error al crear la cobranza: {str(e)}'}), 500
 
 @cobranzas_bp.route('/cuotas-vencidas', methods=['GET'])
 @token_required
@@ -285,21 +336,94 @@ def get_cuotas_vencidas(current_user):
             cuotas_unicas[cuota.id] = cuota
     cuotas = list(cuotas_unicas.values())
     
+    # Calcular interés moratorio para cuotas vencidas
+    fecha_actual = date.today()
+    cuotas_con_interes = []
+    
+    # Verificar que venta_activa existe antes de usarla
+    if not venta_activa:
+        return jsonify({
+            'cuotas': [],
+            'venta': None,
+            'cliente': None
+        }), 200
+    
+    try:
+        for cuota in cuotas:
+            try:
+                cuota_dict = cuota.to_dict()
+                
+                # Si la cuota está vencida y tiene porcentaje de interés configurado, calcular interés moratorio
+                if (cuota and cuota.fecha_vencimiento and 
+                    venta_activa.porcentaje_interes is not None and 
+                    venta_activa.cobrar_interes):
+                    
+                    # Verificar si está vencida
+                    if cuota.fecha_vencimiento < fecha_actual:
+                        # Calcular interés moratorio sobre (capital + iva) según el porcentaje de la venta
+                        capital = float(cuota.capital or 0)
+                        iva = float(cuota.iva or 0)
+                        base_interes = capital + iva  # Calcular sobre capital con IVA
+                        porcentaje = float(venta_activa.porcentaje_interes or 0)
+                        interes_moratorio = base_interes * (porcentaje / 100)
+                        
+                        # Actualizar el interés en el diccionario
+                        cuota_dict['interes'] = interes_moratorio
+                        
+                        # Recalcular el total con el interés moratorio
+                        cuota_dict['total'] = capital + iva + interes_moratorio
+                    else:
+                        # Si no está vencida, el interés es 0
+                        cuota_dict['interes'] = cuota_dict.get('interes', 0) or 0
+                else:
+                    # Si no tiene interés configurado, el interés es 0
+                    cuota_dict['interes'] = cuota_dict.get('interes', 0) or 0
+                
+                cuotas_con_interes.append(cuota_dict)
+            except Exception as e:
+                # Si hay error con una cuota específica, usar su valor original
+                logging.warning(f"Error procesando cuota {cuota.id if cuota and hasattr(cuota, 'id') else 'unknown'}: {e}")
+                try:
+                    cuotas_con_interes.append(cuota.to_dict())
+                except:
+                    # Si ni siquiera podemos obtener el dict, saltar esta cuota
+                    pass
+    except Exception as e:
+        # Si hay error general, usar las cuotas sin modificar
+        logging.error(f"Error calculando intereses moratorios: {e}")
+        import traceback
+        logging.error(traceback.format_exc())
+        try:
+            cuotas_con_interes = [c.to_dict() for c in cuotas]
+        except:
+            cuotas_con_interes = []
+    
     # Incluir información de la venta y cliente en la respuesta
-    venta_dict = venta_activa.to_dict()
-    if venta_activa.cliente:
-        venta_dict['cliente'] = venta_activa.cliente.to_dict()
-    if venta_activa.lote:
-        venta_dict['lote'] = venta_activa.lote.to_dict()
-    
-    # Incluir las cuotas en venta_dict para que el frontend las tenga disponibles
-    venta_dict['cuotas'] = [c.to_dict() for c in cuotas]
-    
-    return jsonify({
-        'cuotas': [c.to_dict() for c in cuotas],
-        'venta': venta_dict,
-        'cliente': venta_activa.cliente.to_dict() if venta_activa.cliente else None
-    }), 200
+    try:
+        venta_dict = venta_activa.to_dict()
+        if venta_activa.cliente:
+            venta_dict['cliente'] = venta_activa.cliente.to_dict()
+        if venta_activa.lote:
+            venta_dict['lote'] = venta_activa.lote.to_dict()
+        
+        # Incluir las cuotas en venta_dict para que el frontend las tenga disponibles
+        venta_dict['cuotas'] = cuotas_con_interes
+        
+        return jsonify({
+            'cuotas': cuotas_con_interes,
+            'venta': venta_dict,
+            'cliente': venta_activa.cliente.to_dict() if venta_activa.cliente else None
+        }), 200
+    except Exception as e:
+        logging.error(f"Error generando respuesta: {e}")
+        import traceback
+        logging.error(traceback.format_exc())
+        # Devolver respuesta mínima en caso de error
+        return jsonify({
+            'cuotas': cuotas_con_interes,
+            'venta': None,
+            'cliente': None
+        }), 200
 
 # DEPRECATED: Este endpoint ya no se usa. Usar /cuotas-vencidas con fracción-manzana-lote
 # @cobranzas_bp.route('/cliente/<int:cliente_id>/cuotas', methods=['GET'])
@@ -312,399 +436,459 @@ def get_cuotas_vencidas(current_user):
 @token_required
 def registrar_cobranzas_multiples(current_user):
     """POST /api/cobranzas/registrar-multiple - Registra múltiples cuotas (puede incluir pago adelantado)"""
-    data = request.get_json()
-    cuotas_ids = data.get('cuotas_ids')
-    cuotas_detalle = data.get('cuotas')
-    fecha_cobro = _parse_date(data.get('fecha_cobro'), date.today())
-    concepto_base = data.get('concepto') or ''
-    # Si cobrador_id es None o "oficina", guardar como None (Oficina)
-    cobrador_id_raw = data.get('cobrador_id')
-    if cobrador_id_raw is None or cobrador_id_raw == "oficina":
-        cobrador_id = None
-    else:
-        try:
-            cobrador_id = int(cobrador_id_raw)
-        except (ValueError, TypeError):
+    try:
+        data = request.get_json()
+        if not data:
+            return jsonify({'error': 'No se recibieron datos'}), 400
+        
+        cuotas_ids = data.get('cuotas_ids')
+        cuotas_detalle = data.get('cuotas')
+        fecha_cobro = _parse_date(data.get('fecha_cobro'), date.today())
+        concepto_base = data.get('concepto') or ''
+        # Si cobrador_id es None o "oficina", guardar como None (Oficina)
+        cobrador_id_raw = data.get('cobrador_id')
+        if cobrador_id_raw is None or cobrador_id_raw == "oficina":
             cobrador_id = None
-    otros_global = float(data.get('otros_cargos') or 0)
-    total_cobrar = float(data.get('total_cobrar') or 0)  # Total a cobrar desde el frontend
-    monto_adelantado = float(data.get('monto_adelantado') or 0)  # Monto adelantado opcional
-    cliente_id = data.get('cliente_id')
-    venta_id = data.get('venta_id')
-
-    total_cobrado = 0
-    total_iva = 0
-    total_interes = 0
-    recibos = []
-
-    if cuotas_detalle and isinstance(cuotas_detalle, list):
-        # Obtener número de factura base (se incrementará para cada cuota si es necesario)
-        # Para evitar conflictos de unique, generamos un número base y luego lo incrementamos
-        numero_factura_base = _obtener_siguiente_numero_factura()
+        else:
+            try:
+                cobrador_id = int(cobrador_id_raw)
+            except (ValueError, TypeError):
+                cobrador_id = None
         
-        # Calcular totales primero para determinar proporciones si hay total_cobrar del frontend
-        total_calculado_backend = 0
-        cuotas_info = []
+        try:
+            otros_global = float(data.get('otros_cargos') or 0)
+        except (ValueError, TypeError):
+            otros_global = 0
         
-        for idx, cuota_info in enumerate(cuotas_detalle, start=1):
-            cuota_id = cuota_info.get('cuota_id')
-            cuota = Cuota.query.get(cuota_id)
-            if not cuota:
-                continue
-
-            # Obtener los valores a cobrar (lo que realmente se está pagando)
-            capital = float(cuota_info.get('capital') if cuota_info.get('capital') is not None else cuota.capital or 0)
-            iva = float(cuota_info.get('iva') if cuota_info.get('iva') is not None else cuota.iva or 0)
-            
-            # Intereses solo moratorios: calcular sobre capital con IVA solo si la cuota está vencida
-            interes = 0
-            if cuota.fecha_vencimiento and fecha_cobro > cuota.fecha_vencimiento:
-                # Cuota vencida: calcular interés moratorio sobre (capital + iva)
-                venta = cuota.venta
-                if venta and venta.porcentaje_interes and venta.cobrar_interes:
-                    base_interes = capital + iva  # Calcular sobre capital con IVA
-                    interes = base_interes * (venta.porcentaje_interes / 100)
-            else:
-                # Si el frontend envía interés explícitamente, usarlo (para compatibilidad)
-                interes = float(cuota_info.get('interes') if cuota_info.get('interes') is not None else 0)
-            otros_cargos = float(cuota_info.get('otros_cargos') or 0)
-            descuento_capital = float(cuota_info.get('descuento_capital') or 0)
-            descuento_interes = float(cuota_info.get('descuento_interes') or 0)
-
-            # Calcular subtotal (capital + interes + otros - descuentos)
-            subtotal = capital + interes + otros_cargos - descuento_capital - descuento_interes
-            if subtotal < 0:
-                subtotal = 0
-            
-            # El total a cobrar es subtotal + IVA (este es el monto total que se paga)
-            total_linea = subtotal + iva
-            total_calculado_backend += total_linea
-            
-            cuotas_info.append({
-                'cuota': cuota,
-                'cuota_info': cuota_info,
-                'capital': capital,
-                'interes': interes,
-                'iva': iva,
-                'otros_cargos': otros_cargos,
-                'descuento_capital': descuento_capital,
-                'descuento_interes': descuento_interes,
-                'subtotal': subtotal,
-                'total_linea': total_linea
-            })
+        try:
+            total_cobrar = float(data.get('total_cobrar') or 0)  # Total a cobrar desde el frontend
+        except (ValueError, TypeError):
+            total_cobrar = 0
         
-        # Acumular totales de todas las cuotas
-        total_capital_acumulado = 0
-        total_interes_acumulado = 0
-        total_iva_acumulado = 0
-        total_otros_acumulado = 0
-        total_descuento_capital_acumulado = 0
-        total_descuento_interes_acumulado = 0
-        total_subtotal_acumulado = 0
-        primera_cuota = None
+        try:
+            monto_adelantado = float(data.get('monto_adelantado') or 0)  # Monto adelantado opcional
+        except (ValueError, TypeError):
+            monto_adelantado = 0
         
-        # Procesar cada cuota para actualizar su estado y saldo
-        for idx, info in enumerate(cuotas_info, start=1):
-            cuota = info['cuota']
-            cuota_info = info['cuota_info']
-            capital = info['capital']
-            interes = info['interes']
-            iva = info['iva']
-            otros_cargos = info['otros_cargos']
-            descuento_capital = info['descuento_capital']
-            descuento_interes = info['descuento_interes']
-            subtotal = info['subtotal']
-            total_linea = info['total_linea']
+        cliente_id = data.get('cliente_id')
+        venta_id = data.get('venta_id')
 
-            # Guardar la primera cuota para asociarla a la cobranza
-            if idx == 1:
-                primera_cuota = cuota
+        total_cobrado = 0
+        total_iva = 0
+        total_interes = 0
+        recibos = []
 
-            # Obtener el saldo actual de la cuota (si es None, usar el total original)
-            saldo_anterior = cuota.saldo if cuota.saldo is not None else cuota.total
+        if cuotas_detalle and isinstance(cuotas_detalle, list):
+            # Obtener número de factura base (se incrementará para cada cuota si es necesario)
+            # Para evitar conflictos de unique, generamos un número base y luego lo incrementamos
+            numero_factura_base = _obtener_siguiente_numero_factura()
             
-            # Lo que se aplica al saldo es el capital + interes + iva (sin descuentos)
-            # Los descuentos reducen el monto a cobrar pero no afectan directamente el saldo
-            aplicado_al_saldo = capital + interes + iva
+            # Calcular totales primero para determinar proporciones si hay total_cobrar del frontend
+            total_calculado_backend = 0
+            cuotas_info = []
             
-            # Calcular nuevo saldo restando lo aplicado
-            nuevo_saldo = max(0, (saldo_anterior or 0) - aplicado_al_saldo)
+            for idx, cuota_info in enumerate(cuotas_detalle, start=1):
+                cuota_id = cuota_info.get('cuota_id')
+                cuota = Cuota.query.get(cuota_id)
+                if not cuota:
+                    continue
+
+                # Obtener los valores a cobrar (lo que realmente se está pagando)
+                capital = float(cuota_info.get('capital') if cuota_info.get('capital') is not None else cuota.capital or 0)
+                iva = float(cuota_info.get('iva') if cuota_info.get('iva') is not None else cuota.iva or 0)
+                
+                # Intereses solo moratorios: calcular sobre capital con IVA solo si la cuota está vencida
+                interes = 0
+                try:
+                    if cuota.fecha_vencimiento and fecha_cobro > cuota.fecha_vencimiento:
+                        # Cuota vencida: calcular interés moratorio sobre (capital + iva)
+                        venta = cuota.venta
+                        if venta and hasattr(venta, 'porcentaje_interes') and hasattr(venta, 'cobrar_interes'):
+                            if venta.porcentaje_interes is not None and venta.cobrar_interes:
+                                try:
+                                    base_interes = capital + iva  # Calcular sobre capital con IVA
+                                    porcentaje_interes = float(venta.porcentaje_interes or 0)
+                                    interes = base_interes * (porcentaje_interes / 100)
+                                except (ValueError, TypeError, AttributeError) as e:
+                                    logging.warning(f"Error calculando interés moratorio para cuota {cuota.id}: {e}")
+                                    interes = 0
+                    else:
+                        # Si el frontend envía interés explícitamente, usarlo (para compatibilidad)
+                        try:
+                            interes = float(cuota_info.get('interes') if cuota_info.get('interes') is not None else 0)
+                        except (ValueError, TypeError):
+                            interes = 0
+                except Exception as e:
+                    logging.warning(f"Error procesando interés para cuota {cuota.id}: {e}")
+                    interes = 0
+                try:
+                    otros_cargos = float(cuota_info.get('otros_cargos') or 0)
+                except (ValueError, TypeError):
+                    otros_cargos = 0
+                
+                try:
+                    descuento_capital = float(cuota_info.get('descuento_capital') or 0)
+                except (ValueError, TypeError):
+                    descuento_capital = 0
+                
+                try:
+                    descuento_interes = float(cuota_info.get('descuento_interes') or 0)
+                except (ValueError, TypeError):
+                    descuento_interes = 0
+
+                # Calcular subtotal (capital + interes + otros - descuentos)
+                subtotal = capital + interes + otros_cargos - descuento_capital - descuento_interes
+                if subtotal < 0:
+                    subtotal = 0
+                
+                # El total a cobrar es subtotal + IVA (este es el monto total que se paga)
+                total_linea = subtotal + iva
+                total_calculado_backend += total_linea
+                
+                cuotas_info.append({
+                    'cuota': cuota,
+                    'cuota_info': cuota_info,
+                    'capital': capital,
+                    'interes': interes,
+                    'iva': iva,
+                    'otros_cargos': otros_cargos,
+                    'descuento_capital': descuento_capital,
+                    'descuento_interes': descuento_interes,
+                    'subtotal': subtotal,
+                    'total_linea': total_linea
+                })
             
-            # Actualizar el saldo de la cuota
-            cuota.saldo = nuevo_saldo
+            # Acumular totales de todas las cuotas
+            total_capital_acumulado = 0
+            total_interes_acumulado = 0
+            total_iva_acumulado = 0
+            total_otros_acumulado = 0
+            total_descuento_capital_acumulado = 0
+            total_descuento_interes_acumulado = 0
+            total_subtotal_acumulado = 0
+            primera_cuota = None
             
-            # Si el saldo es 0 o muy cercano a 0 (menor a 0.01), marcar como pagada
-            if nuevo_saldo <= 0.01:
-                cuota.estado = 'Pagada'
-                cuota.saldo = 0  # Asegurar que sea exactamente 0
+            # Procesar cada cuota para actualizar su estado y saldo
+            for idx, info in enumerate(cuotas_info, start=1):
+                cuota = info['cuota']
+                cuota_info = info['cuota_info']
+                capital = info['capital']
+                interes = info['interes']
+                iva = info['iva']
+                otros_cargos = info['otros_cargos']
+                descuento_capital = info['descuento_capital']
+                descuento_interes = info['descuento_interes']
+                subtotal = info['subtotal']
+                total_linea = info['total_linea']
+
+                # Guardar la primera cuota para asociarla a la cobranza
+                if idx == 1:
+                    primera_cuota = cuota
+
+                # Obtener el saldo actual de la cuota (si es None, usar el total original)
+                saldo_anterior = cuota.saldo if cuota.saldo is not None else cuota.total
+                
+                # Lo que se aplica al saldo es el capital + interes + iva (sin descuentos)
+                # Los descuentos reducen el monto a cobrar pero no afectan directamente el saldo
+                aplicado_al_saldo = capital + interes + iva
+                
+                # Calcular nuevo saldo restando lo aplicado
+                nuevo_saldo = max(0, (saldo_anterior or 0) - aplicado_al_saldo)
+                
+                # Actualizar el saldo de la cuota
+                cuota.saldo = nuevo_saldo
+                
+                # Si el saldo es 0 o muy cercano a 0 (menor a 0.01), marcar como pagada
+                if nuevo_saldo <= 0.01:
+                    cuota.estado = 'Pagada'
+                    cuota.saldo = 0  # Asegurar que sea exactamente 0
+                
+                # IMPORTANTE: Si el capital aplicado es igual o mayor al total de la cuota, también marcar como pagada
+                # Esto asegura que las cuotas se marquen correctamente incluso con descuentos
+                if aplicado_al_saldo >= (cuota.total or 0):
+                    cuota.estado = 'Pagada'
+                    cuota.saldo = 0
+
+                # Acumular totales para la cobranza única
+                total_capital_acumulado += capital
+                total_interes_acumulado += interes
+                total_iva_acumulado += iva
+                total_otros_acumulado += otros_cargos
+                total_descuento_capital_acumulado += descuento_capital
+                total_descuento_interes_acumulado += descuento_interes
+                total_subtotal_acumulado += subtotal
+                
+                # Agregar la cuota a la sesión para actualizar su estado
+                db.session.add(cuota)
             
-            # IMPORTANTE: Si el capital aplicado es igual o mayor al total de la cuota, también marcar como pagada
-            # Esto asegura que las cuotas se marquen correctamente incluso con descuentos
-            if aplicado_al_saldo >= (cuota.total or 0):
+            # Si hay monto adelantado, aplicarlo a la siguiente cuota pendiente ANTES de crear la cobranza
+            proxima_cuota_adelantado = None
+            nuevo_saldo_adelantado = None
+            capital_original_adelantado = None  # Guardar el capital original para verificación
+            if monto_adelantado > 0 and cliente_id and venta_id:
+                try:
+                    # Buscar la siguiente cuota pendiente de la venta (que no esté en las cuotas ya procesadas)
+                    cuotas_procesadas_ids = [info['cuota'].id for info in cuotas_info]
+                    cuotas_pendientes = Cuota.query.filter(
+                        Cuota.venta_id == venta_id,
+                        Cuota.estado.in_(['Pendiente', 'Vencida']),
+                        Cuota.id.notin_(cuotas_procesadas_ids),  # Excluir las cuotas ya procesadas
+                        db.or_(
+                            Cuota.saldo > 0,
+                            Cuota.saldo.is_(None)
+                        )
+                    ).order_by(Cuota.numero_cuota.asc()).all()
+                    
+                    if cuotas_pendientes:
+                        proxima_cuota_adelantado = cuotas_pendientes[0]
+                        saldo_anterior = proxima_cuota_adelantado.saldo if proxima_cuota_adelantado.saldo is not None else proxima_cuota_adelantado.total
+                        
+                        # Guardar valores originales antes de modificar
+                        capital_original_adelantado = proxima_cuota_adelantado.capital or 0
+                        total_original = proxima_cuota_adelantado.total or 0
+                        
+                        # Validar que el monto adelantado no exceda el saldo de la cuota
+                        if monto_adelantado > (saldo_anterior or 0):
+                            raise ValueError(f'El monto adelantado ({monto_adelantado:,.2f}) no puede ser mayor al saldo disponible de la cuota (${saldo_anterior:,.2f}).')
+                        
+                        # IMPORTANTE: Descontar el monto adelantado del TOTAL de la cuota
+                        # El total se calcula como: capital + interes + iva
+                        # Descontamos el monto adelantado del capital (y por tanto del total)
+                        capital_anterior = capital_original_adelantado
+                        
+                        # Descontar el monto adelantado del capital
+                        nuevo_capital = max(0, capital_anterior - monto_adelantado)
+                        proxima_cuota_adelantado.capital = nuevo_capital
+                        
+                        # Recalcular el total: capital + interes + iva (con el capital ya descontado)
+                        nuevo_total = nuevo_capital + (proxima_cuota_adelantado.interes or 0) + (proxima_cuota_adelantado.iva or 0)
+                        proxima_cuota_adelantado.total = nuevo_total
+                        
+                        # Aplicar el monto adelantado al saldo de la siguiente cuota
+                        nuevo_saldo_adelantado = max(0, (saldo_anterior or 0) - monto_adelantado)
+                        proxima_cuota_adelantado.saldo = nuevo_saldo_adelantado
+                        
+                        # Si el saldo queda en 0, marcar como pagada
+                        if nuevo_saldo_adelantado <= 0.01:
+                            proxima_cuota_adelantado.estado = 'Pagada'
+                            proxima_cuota_adelantado.saldo = 0
+                        else:
+                            # Si aún tiene saldo, asegurar que el estado sea Pendiente o Vencida
+                            if proxima_cuota_adelantado.estado == 'Pagada':
+                                # Si estaba pagada pero ahora tiene saldo, cambiar a Pendiente
+                                proxima_cuota_adelantado.estado = 'Pendiente'
+                        
+                        # Marcar la cuota como modificada para que SQLAlchemy la actualice
+                        # Esto es importante para asegurar que los cambios se persistan
+                        from sqlalchemy.orm.attributes import flag_modified
+                        flag_modified(proxima_cuota_adelantado, 'capital')
+                        flag_modified(proxima_cuota_adelantado, 'total')
+                        flag_modified(proxima_cuota_adelantado, 'saldo')
+                        flag_modified(proxima_cuota_adelantado, 'estado')
+                        
+                        # Agregar la cuota a la sesión (si no está ya)
+                        db.session.add(proxima_cuota_adelantado)
+                        
+                        # Hacer flush para asegurar que los cambios se guarden antes del commit
+                        db.session.flush()
+                        
+                        # Refrescar la cuota desde la base de datos para verificar que se guardó
+                        db.session.refresh(proxima_cuota_adelantado)
+                except Exception as e:
+                    db.session.rollback()
+                    return jsonify({'error': f'Error al aplicar pago adelantado: {str(e)}'}), 500
+
+            # Crear UNA SOLA cobranza con el total acumulado de todas las cuotas + monto adelantado
+            if primera_cuota:
+                numero_recibo = _generar_numero_recibo()
+                numero_factura = numero_factura_base
+                
+                # Calcular el total a cobrar (incluye monto adelantado si existe)
+                if total_cobrar > 0:
+                    # Usar el total_cobrar del frontend (ya incluye el monto adelantado)
+                    total_cobrado_final = total_cobrar
+                else:
+                    # Usar el total calculado (subtotal + IVA) + monto adelantado
+                    total_cobrado_final = total_subtotal_acumulado + total_iva_acumulado + monto_adelantado
+                
+                # Actualizar concepto si hay monto adelantado
+                concepto_final = concepto_base
+                if monto_adelantado > 0 and proxima_cuota_adelantado:
+                    concepto_final = f"{concepto_base} - Incluye pago adelantado de Cuota {proxima_cuota_adelantado.numero_cuota}"
+                
+                # Calcular otros_cargos: incluir el monto adelantado si existe
+                # IMPORTANTE: Si hay monto adelantado, lo guardamos en otros_cargos
+                # Si también hay otros_cargos reales, se suman ambos
+                # En get_cobranzas, si el concepto menciona adelantado, asumimos que otros_cargos contiene el adelantado
+                # (esto funciona si no hay otros cargos reales, o si el adelantado se suma a otros_cargos)
+                otros_cargos_final = total_otros_acumulado + monto_adelantado
+                
+                # Crear la cobranza única con todos los totales acumulados + monto adelantado
+                # (El nuevo_saldo se calculará después de hacer flush de todas las cuotas)
+                cobranza = Cobranza(
+                    numero_recibo=numero_recibo,
+                    numero_factura=numero_factura,
+                    cuota_id=primera_cuota.id,  # Asociar a la primera cuota
+                    fecha_cobro=fecha_cobro,
+                    cobrador_id=cobrador_id,
+                    concepto=concepto_final,  # El concepto incluye todas las cuotas y el adelantado si existe
+                    importe_cuota=total_capital_acumulado + monto_adelantado,  # Capital total cobrado + adelantado
+                    iva_cobrado=total_iva_acumulado,  # IVA total cobrado (el adelantado no tiene IVA)
+                    interes_cobrado=total_interes_acumulado,  # Interés total cobrado
+                    otros_cargos=otros_cargos_final,  # Otros cargos totales + monto adelantado
+                    descuento_capital=total_descuento_capital_acumulado,  # Descuento en capital total
+                    descuento_interes=total_descuento_interes_acumulado,  # Descuento en interés total
+                    subtotal=total_subtotal_acumulado + monto_adelantado,  # Subtotal total (antes de IVA) + adelantado
+                    total_cobrado=total_cobrado_final,  # TOTAL PAGADO (todas las cuotas + adelantado)
+                    nuevo_saldo=0  # Se calculará después
+                )
+                
+                db.session.add(cobranza)
+                db.session.flush()
+                
+                # Calcular el nuevo saldo total DESPUÉS de actualizar todas las cuotas
+                # Sumar los saldos de todas las cuotas pendientes de la venta
+                nuevo_saldo_total = 0
+                if venta_id:
+                    from models import Venta
+                    venta = Venta.query.get(venta_id)
+                    if venta:
+                        # Obtener todas las cuotas de la venta y sumar sus saldos
+                        # Usar refresh para asegurar que tenemos los datos actualizados
+                        todas_las_cuotas = Cuota.query.filter_by(venta_id=venta_id).all()
+                        for cuota in todas_las_cuotas:
+                            # Refrescar la cuota para obtener el estado más reciente
+                            db.session.refresh(cuota)
+                            if cuota.estado in ['Pendiente', 'Vencida']:
+                                saldo_cuota = cuota.saldo if cuota.saldo is not None else cuota.total
+                                nuevo_saldo_total += (saldo_cuota or 0)
+                
+                # Actualizar el nuevo_saldo de la cobranza con el valor calculado
+                cobranza.nuevo_saldo = nuevo_saldo_total
+                db.session.add(cobranza)
+                db.session.flush()
+                
+                recibos.append(cobranza.to_dict())
+                total_cobrado = total_cobrado_final
+                total_iva = total_iva_acumulado
+                total_interes = total_interes_acumulado
+                
+                # Hacer commit de todos los cambios
+                try:
+                    db.session.commit()
+                    
+                    # Después del commit, verificar que la cuota adelantada se actualizó correctamente
+                    if monto_adelantado > 0 and proxima_cuota_adelantado and nuevo_saldo_adelantado is not None:
+                        try:
+                            # Obtener la cuota fresca desde la base de datos para verificar
+                            cuota_verificacion = Cuota.query.get(proxima_cuota_adelantado.id)
+                            if cuota_verificacion:
+                                # Verificar que el total y el saldo se hayan actualizado correctamente
+                                total_actual = cuota_verificacion.total or 0
+                                saldo_actual = cuota_verificacion.saldo if cuota_verificacion.saldo is not None else cuota_verificacion.total
+                                saldo_esperado = nuevo_saldo_adelantado if nuevo_saldo_adelantado > 0.01 else 0
+                                
+                                # Calcular el total esperado (capital - monto_adelantado + interes + iva)
+                                # Usar el capital original guardado antes de la modificación
+                                if capital_original_adelantado is not None:
+                                    capital_esperado = max(0, capital_original_adelantado - monto_adelantado)
+                                    total_esperado = capital_esperado + (cuota_verificacion.interes or 0) + (cuota_verificacion.iva or 0)
+                                else:
+                                    # Si no tenemos el capital original, calcular desde el capital actual
+                                    capital_actual_verificacion = cuota_verificacion.capital or 0
+                                    capital_esperado = max(0, capital_actual_verificacion)
+                                    total_esperado = capital_esperado + (cuota_verificacion.interes or 0) + (cuota_verificacion.iva or 0)
+                                
+                                # Si el total o el saldo no coinciden, forzar la actualización
+                                if abs(total_actual - total_esperado) > 0.01 or abs((saldo_actual or 0) - saldo_esperado) > 0.01:
+                                    cuota_verificacion.capital = capital_esperado
+                                    cuota_verificacion.total = total_esperado
+                                    cuota_verificacion.saldo = saldo_esperado
+                                    if saldo_esperado <= 0.01:
+                                        cuota_verificacion.estado = 'Pagada'
+                                        cuota_verificacion.saldo = 0
+                                    db.session.add(cuota_verificacion)
+                                    db.session.commit()
+                        except Exception as e:
+                            # Si falla la verificación, no es crítico, solo loguear
+                            logging.warning(f"Error verificando cuota adelantada: {e}")
+                except Exception as e:
+                    db.session.rollback()
+                    logging.error(f"Error al guardar las cobranzas: {e}", exc_info=True)
+                    return jsonify({'error': f'Error al guardar las cobranzas: {str(e)}'}), 500
+
+                # El total final ya incluye el monto adelantado si se procesó
+                total_final = total_cobrado
+
+                return jsonify({
+                    'recibos': recibos,
+                    'resumen': {
+                        'cantidad': len(recibos),
+                        'total_cobrado': total_final,
+                        'total_iva': total_iva,
+                        'total_interes': total_interes,
+                        'monto_adelantado': monto_adelantado if monto_adelantado > 0 else 0
+                    }
+                }), 201
+
+        # Compatibilidad hacia atrás (solo lista de IDs) - Este código nunca se ejecutará porque hay un return arriba
+        # Se mantiene por si se necesita en el futuro
+        cuotas_ids = cuotas_ids or []
+        
+        for i, cuota_id in enumerate(cuotas_ids):
+            try:
+                cuota = Cuota.query.get(cuota_id)
+                if not cuota:
+                    continue
+                
+                numero_recibo = f"RCP-{date.today().strftime('%Y%m%d')}-{i+1}"
+                cobranza = Cobranza(
+                    numero_recibo=numero_recibo,
+                    cuota_id=cuota_id,
+                    fecha_cobro=fecha_cobro,
+                    cobrador_id=cobrador_id,
+                    concepto=concepto_base,
+                    importe_cuota=cuota.capital or 0,
+                    iva_cobrado=cuota.iva or 0,
+                    interes_cobrado=cuota.interes or 0,
+                    otros_cargos=otros_global
+                )
+                
+                cobranza.subtotal = (cuota.capital or 0) + (cuota.interes or 0) + otros_global
+                cobranza.total_cobrado = cobranza.subtotal + (cuota.iva or 0)
                 cuota.estado = 'Pagada'
                 cuota.saldo = 0
-
-            # Acumular totales para la cobranza única
-            total_capital_acumulado += capital
-            total_interes_acumulado += interes
-            total_iva_acumulado += iva
-            total_otros_acumulado += otros_cargos
-            total_descuento_capital_acumulado += descuento_capital
-            total_descuento_interes_acumulado += descuento_interes
-            total_subtotal_acumulado += subtotal
-            
-            # Agregar la cuota a la sesión para actualizar su estado
-            db.session.add(cuota)
-        
-        # Si hay monto adelantado, aplicarlo a la siguiente cuota pendiente ANTES de crear la cobranza
-        proxima_cuota_adelantado = None
-        nuevo_saldo_adelantado = None
-        capital_original_adelantado = None  # Guardar el capital original para verificación
-        if monto_adelantado > 0 and cliente_id and venta_id:
-            try:
-                # Buscar la siguiente cuota pendiente de la venta (que no esté en las cuotas ya procesadas)
-                cuotas_procesadas_ids = [info['cuota'].id for info in cuotas_info]
-                cuotas_pendientes = Cuota.query.filter(
-                    Cuota.venta_id == venta_id,
-                    Cuota.estado.in_(['Pendiente', 'Vencida']),
-                    Cuota.id.notin_(cuotas_procesadas_ids),  # Excluir las cuotas ya procesadas
-                    db.or_(
-                        Cuota.saldo > 0,
-                        Cuota.saldo.is_(None)
-                    )
-                ).order_by(Cuota.numero_cuota.asc()).all()
                 
-                if cuotas_pendientes:
-                    proxima_cuota_adelantado = cuotas_pendientes[0]
-                    saldo_anterior = proxima_cuota_adelantado.saldo if proxima_cuota_adelantado.saldo is not None else proxima_cuota_adelantado.total
-                    
-                    # Guardar valores originales antes de modificar
-                    capital_original_adelantado = proxima_cuota_adelantado.capital or 0
-                    total_original = proxima_cuota_adelantado.total or 0
-                    
-                    # Validar que el monto adelantado no exceda el saldo de la cuota
-                    if monto_adelantado > (saldo_anterior or 0):
-                        raise ValueError(f'El monto adelantado ({monto_adelantado:,.2f}) no puede ser mayor al saldo disponible de la cuota (${saldo_anterior:,.2f}).')
-                    
-                    # IMPORTANTE: Descontar el monto adelantado del TOTAL de la cuota
-                    # El total se calcula como: capital + interes + iva
-                    # Descontamos el monto adelantado del capital (y por tanto del total)
-                    capital_anterior = capital_original_adelantado
-                    
-                    # Descontar el monto adelantado del capital
-                    nuevo_capital = max(0, capital_anterior - monto_adelantado)
-                    proxima_cuota_adelantado.capital = nuevo_capital
-                    
-                    # Recalcular el total: capital + interes + iva (con el capital ya descontado)
-                    nuevo_total = nuevo_capital + (proxima_cuota_adelantado.interes or 0) + (proxima_cuota_adelantado.iva or 0)
-                    proxima_cuota_adelantado.total = nuevo_total
-                    
-                    # Aplicar el monto adelantado al saldo de la siguiente cuota
-                    nuevo_saldo_adelantado = max(0, (saldo_anterior or 0) - monto_adelantado)
-                    proxima_cuota_adelantado.saldo = nuevo_saldo_adelantado
-                    
-                    # Si el saldo queda en 0, marcar como pagada
-                    if nuevo_saldo_adelantado <= 0.01:
-                        proxima_cuota_adelantado.estado = 'Pagada'
-                        proxima_cuota_adelantado.saldo = 0
-                    else:
-                        # Si aún tiene saldo, asegurar que el estado sea Pendiente o Vencida
-                        if proxima_cuota_adelantado.estado == 'Pagada':
-                            # Si estaba pagada pero ahora tiene saldo, cambiar a Pendiente
-                            proxima_cuota_adelantado.estado = 'Pendiente'
-                    
-                    # Marcar la cuota como modificada para que SQLAlchemy la actualice
-                    # Esto es importante para asegurar que los cambios se persistan
-                    from sqlalchemy.orm.attributes import flag_modified
-                    flag_modified(proxima_cuota_adelantado, 'capital')
-                    flag_modified(proxima_cuota_adelantado, 'total')
-                    flag_modified(proxima_cuota_adelantado, 'saldo')
-                    flag_modified(proxima_cuota_adelantado, 'estado')
-                    
-                    # Agregar la cuota a la sesión (si no está ya)
-                    db.session.add(proxima_cuota_adelantado)
-                    
-                    # Hacer flush para asegurar que los cambios se guarden antes del commit
-                    db.session.flush()
-                    
-                    # Refrescar la cuota desde la base de datos para verificar que se guardó
-                    db.session.refresh(proxima_cuota_adelantado)
+                db.session.add(cobranza)
+                
+                total_cobrado += cobranza.total_cobrado
+                total_iva += cobranza.iva_cobrado
+                total_interes += cobranza.interes_cobrado
+                recibos.append(cobranza.to_dict())
             except Exception as e:
-                db.session.rollback()
-                return jsonify({'error': f'Error al aplicar pago adelantado: {str(e)}'}), 500
-
-        # Crear UNA SOLA cobranza con el total acumulado de todas las cuotas + monto adelantado
-        if primera_cuota:
-            numero_recibo = _generar_numero_recibo()
-            numero_factura = numero_factura_base
-            
-            # Calcular el total a cobrar (incluye monto adelantado si existe)
-            if total_cobrar > 0:
-                # Usar el total_cobrar del frontend (ya incluye el monto adelantado)
-                total_cobrado_final = total_cobrar
-            else:
-                # Usar el total calculado (subtotal + IVA) + monto adelantado
-                total_cobrado_final = total_subtotal_acumulado + total_iva_acumulado + monto_adelantado
-            
-            # Actualizar concepto si hay monto adelantado
-            concepto_final = concepto_base
-            if monto_adelantado > 0 and proxima_cuota_adelantado:
-                concepto_final = f"{concepto_base} - Incluye pago adelantado de Cuota {proxima_cuota_adelantado.numero_cuota}"
-            
-            # Calcular otros_cargos: incluir el monto adelantado si existe
-            # IMPORTANTE: Si hay monto adelantado, lo guardamos en otros_cargos
-            # Si también hay otros_cargos reales, se suman ambos
-            # En get_cobranzas, si el concepto menciona adelantado, asumimos que otros_cargos contiene el adelantado
-            # (esto funciona si no hay otros cargos reales, o si el adelantado se suma a otros_cargos)
-            otros_cargos_final = total_otros_acumulado + monto_adelantado
-            
-            # Crear la cobranza única con todos los totales acumulados + monto adelantado
-            # (El nuevo_saldo se calculará después de hacer flush de todas las cuotas)
-            cobranza = Cobranza(
-                numero_recibo=numero_recibo,
-                numero_factura=numero_factura,
-                cuota_id=primera_cuota.id,  # Asociar a la primera cuota
-                fecha_cobro=fecha_cobro,
-                cobrador_id=cobrador_id,
-                concepto=concepto_final,  # El concepto incluye todas las cuotas y el adelantado si existe
-                importe_cuota=total_capital_acumulado + monto_adelantado,  # Capital total cobrado + adelantado
-                iva_cobrado=total_iva_acumulado,  # IVA total cobrado (el adelantado no tiene IVA)
-                interes_cobrado=total_interes_acumulado,  # Interés total cobrado
-                otros_cargos=otros_cargos_final,  # Otros cargos totales + monto adelantado
-                descuento_capital=total_descuento_capital_acumulado,  # Descuento en capital total
-                descuento_interes=total_descuento_interes_acumulado,  # Descuento en interés total
-                subtotal=total_subtotal_acumulado + monto_adelantado,  # Subtotal total (antes de IVA) + adelantado
-                total_cobrado=total_cobrado_final,  # TOTAL PAGADO (todas las cuotas + adelantado)
-                nuevo_saldo=0  # Se calculará después
-            )
-            
-            db.session.add(cobranza)
-            db.session.flush()
-            
-            # Calcular el nuevo saldo total DESPUÉS de actualizar todas las cuotas
-            # Sumar los saldos de todas las cuotas pendientes de la venta
-            nuevo_saldo_total = 0
-            if venta_id:
-                from models import Venta
-                venta = Venta.query.get(venta_id)
-                if venta:
-                    # Obtener todas las cuotas de la venta y sumar sus saldos
-                    # Usar refresh para asegurar que tenemos los datos actualizados
-                    todas_las_cuotas = Cuota.query.filter_by(venta_id=venta_id).all()
-                    for cuota in todas_las_cuotas:
-                        # Refrescar la cuota para obtener el estado más reciente
-                        db.session.refresh(cuota)
-                        if cuota.estado in ['Pendiente', 'Vencida']:
-                            saldo_cuota = cuota.saldo if cuota.saldo is not None else cuota.total
-                            nuevo_saldo_total += (saldo_cuota or 0)
-            
-            # Actualizar el nuevo_saldo de la cobranza con el valor calculado
-            cobranza.nuevo_saldo = nuevo_saldo_total
-            db.session.add(cobranza)
-            db.session.flush()
-            
-            recibos.append(cobranza.to_dict())
-            total_cobrado = total_cobrado_final
-            total_iva = total_iva_acumulado
-            total_interes = total_interes_acumulado
+                logging.error(f"Error procesando cuota {cuota_id}: {e}", exc_info=True)
+                continue
         
-        # Hacer commit de todos los cambios
         try:
             db.session.commit()
-            
-            # Después del commit, verificar que la cuota adelantada se actualizó correctamente
-            if monto_adelantado > 0 and proxima_cuota_adelantado and nuevo_saldo_adelantado is not None:
-                # Obtener la cuota fresca desde la base de datos para verificar
-                cuota_verificacion = Cuota.query.get(proxima_cuota_adelantado.id)
-                if cuota_verificacion:
-                    # Verificar que el total y el saldo se hayan actualizado correctamente
-                    total_actual = cuota_verificacion.total or 0
-                    saldo_actual = cuota_verificacion.saldo if cuota_verificacion.saldo is not None else cuota_verificacion.total
-                    saldo_esperado = nuevo_saldo_adelantado if nuevo_saldo_adelantado > 0.01 else 0
-                    
-                    # Calcular el total esperado (capital - monto_adelantado + interes + iva)
-                    # Usar el capital original guardado antes de la modificación
-                    if capital_original_adelantado is not None:
-                        capital_esperado = max(0, capital_original_adelantado - monto_adelantado)
-                        total_esperado = capital_esperado + (cuota_verificacion.interes or 0) + (cuota_verificacion.iva or 0)
-                    else:
-                        # Si no tenemos el capital original, calcular desde el capital actual
-                        capital_actual_verificacion = cuota_verificacion.capital or 0
-                        capital_esperado = max(0, capital_actual_verificacion)
-                        total_esperado = capital_esperado + (cuota_verificacion.interes or 0) + (cuota_verificacion.iva or 0)
-                    
-                    # Si el total o el saldo no coinciden, forzar la actualización
-                    if abs(total_actual - total_esperado) > 0.01 or abs((saldo_actual or 0) - saldo_esperado) > 0.01:
-                        cuota_verificacion.capital = capital_esperado
-                        cuota_verificacion.total = total_esperado
-                        cuota_verificacion.saldo = saldo_esperado
-                        if saldo_esperado <= 0.01:
-                            cuota_verificacion.estado = 'Pagada'
-                            cuota_verificacion.saldo = 0
-                        db.session.add(cuota_verificacion)
-                        db.session.commit()
         except Exception as e:
             db.session.rollback()
+            logging.error(f"Error al guardar cobranzas (compatibilidad): {e}", exc_info=True)
             return jsonify({'error': f'Error al guardar las cobranzas: {str(e)}'}), 500
-
-        # El total final ya incluye el monto adelantado si se procesó
-        total_final = total_cobrado
-
+        
         return jsonify({
             'recibos': recibos,
             'resumen': {
                 'cantidad': len(recibos),
-                'total_cobrado': total_final,
+                'total_cobrado': total_cobrado,
                 'total_iva': total_iva,
-                'total_interes': total_interes,
-                'monto_adelantado': monto_adelantado if monto_adelantado > 0 else 0
+                'total_interes': total_interes
             }
         }), 201
-
-    # Compatibilidad hacia atrás (solo lista de IDs)
-    cuotas_ids = cuotas_ids or []
-    
-    for i, cuota_id in enumerate(cuotas_ids):
-        cuota = Cuota.query.get(cuota_id)
-        if not cuota:
-            continue
-        
-        numero_recibo = f"RCP-{date.today().strftime('%Y%m%d')}-{i+1}"
-        cobranza = Cobranza(
-            numero_recibo=numero_recibo,
-            cuota_id=cuota_id,
-            fecha_cobro=fecha_cobro,
-            cobrador_id=cobrador_id,
-            concepto=concepto_base,
-            importe_cuota=cuota.capital,
-            iva_cobrado=cuota.iva,
-            interes_cobrado=cuota.interes,
-            otros_cargos=otros_global
-        )
-        
-        cobranza.subtotal = cuota.capital + cuota.interes + otros_global
-        cobranza.total_cobrado = cobranza.subtotal + cuota.iva
-        cuota.estado = 'Pagada'
-        cuota.saldo = 0
-        
-        db.session.add(cobranza)
-        
-        total_cobrado += cobranza.total_cobrado
-        total_iva += cobranza.iva_cobrado
-        total_interes += cobranza.interes_cobrado
-        recibos.append(cobranza.to_dict())
-    
-    db.session.commit()
-    
-    return jsonify({
-        'recibos': recibos,
-        'resumen': {
-            'cantidad': len(recibos),
-            'total_cobrado': total_cobrado,
-            'total_iva': total_iva,
-            'total_interes': total_interes
-        }
-    }), 201
+    except Exception as e:
+        db.session.rollback()
+        logging.error(f"Error crítico en registrar_cobranzas_multiples: {e}", exc_info=True)
+        return jsonify({'error': f'Error al procesar la solicitud: {str(e)}'}), 500
 
 @cobranzas_bp.route('/pago-adelantado', methods=['POST'])
 @token_required

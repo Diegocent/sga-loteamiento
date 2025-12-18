@@ -394,13 +394,22 @@ export function useCatalogos(): CatalogosContextValue {
         }
         case "usuarios": {
           const resp = await apiService.getUsuarios();
-          setUsuarios(normalizeResp(resp));
+          const raw = normalizeResp(resp) || [];
+          const mapped = (raw || []).map((u: any) => ({
+            ...u,
+            codigo: u.codigo != null ? String(u.codigo) : (u.usuario ?? String(u.id ?? "")),
+            nivelAcceso: u.nivel_acceso ?? u.nivelAcceso ?? 4,
+          }));
+          setUsuarios(mapped);
           break;
         }
       }
+      // Solo mostrar éxito si llegamos aquí sin errores
       showNotification("success", "Registro eliminado correctamente");
     } catch (err) {
+      // Si hay un error, NO recargar la lista ni mostrar éxito
       const msg = err && (err as any).message ? (err as any).message : String(err);
+      console.error('[confirmDelete] Error al eliminar:', err);
       showNotification("error", `Error al eliminar: ${msg}`);
     } finally {
       setDeleteTarget({});
@@ -484,39 +493,36 @@ export function useCatalogos(): CatalogosContextValue {
   };
 
   const handleDelete = async (tab: TabName, id: number) => {
-    try {
-      switch (tab) {
-        case "fracciones":
-          await apiService.deleteFraccion(id);
-          setFracciones((s) => s.filter((r) => r.id !== id));
-          break;
-        case "lotes":
-          await apiService.deleteLote(id);
-          setLotes((s) => s.filter((r) => r.id !== id));
-          break;
-        case "clientes":
-          await apiService.deleteCliente(id);
-          setClientes((s) => s.filter((r) => r.id !== id));
-          break;
-        case "vendedores":
-          await apiService.deleteVendedor(id);
-          setVendedores((s) => s.filter((r) => r.id !== id));
-          break;
-        case "cobradores":
-          await apiService.deleteCobrador(id);
-          setCobradores((s) => s.filter((r) => r.id !== id));
-          break;
-        case "comisiones":
-          await apiService.deleteTipoComision(id);
-          setComisiones((s) => s.filter((r) => r.id !== id));
-          break;
-        case "usuarios":
-          await apiService.deleteUsuario(id);
-          setUsuarios((s) => s.filter((r) => r.id !== id));
-          break;
-      }
-    } catch (err) {
-      // Error handling
+    // Esta función solo hace la llamada al API, los errores se propagan
+    switch (tab) {
+      case "fracciones":
+        await apiService.deleteFraccion(id);
+        setFracciones((s) => s.filter((r) => r.id !== id));
+        break;
+      case "lotes":
+        await apiService.deleteLote(id);
+        setLotes((s) => s.filter((r) => r.id !== id));
+        break;
+      case "clientes":
+        await apiService.deleteCliente(id);
+        setClientes((s) => s.filter((r) => r.id !== id));
+        break;
+      case "vendedores":
+        await apiService.deleteVendedor(id);
+        setVendedores((s) => s.filter((r) => r.id !== id));
+        break;
+      case "cobradores":
+        await apiService.deleteCobrador(id);
+        setCobradores((s) => s.filter((r) => r.id !== id));
+        break;
+      case "comisiones":
+        await apiService.deleteTipoComision(id);
+        setComisiones((s) => s.filter((r) => r.id !== id));
+        break;
+      case "usuarios":
+        await apiService.deleteUsuario(id);
+        // No actualizar el estado aquí, se actualizará en confirmDelete después de recargar
+        break;
     }
   };
 

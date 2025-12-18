@@ -7,7 +7,30 @@ import logoImage from '@/assets/logo.png';
 import { numeroALetrasGuaranies } from './numberToWords';
 import { logger } from './logger';
 
+// Polyfill de Buffer para navegador (necesario para @react-pdf/renderer)
+// @react-pdf/renderer usa Buffer internamente, pero no está disponible en navegadores
+if (typeof window !== 'undefined' && typeof (window as any).Buffer === 'undefined') {
+  try {
+    // Intentar importar buffer dinámicamente
+    import('buffer').then(({ Buffer }) => {
+      (window as any).Buffer = Buffer;
+      if (typeof global !== 'undefined') {
+        (global as any).Buffer = Buffer;
+      }
+      if (typeof globalThis !== 'undefined') {
+        (globalThis as any).Buffer = Buffer;
+      }
+      logger.debug('Polyfill de Buffer cargado exitosamente');
+    }).catch((err) => {
+      logger.warn('No se pudo cargar buffer, @react-pdf/renderer puede tener problemas', { error: err });
+    });
+  } catch (e) {
+    logger.warn('Error al cargar polyfill de Buffer', { error: e });
+  }
+}
+
 // Función para convertir imagen a base64 (necesario para React-PDF en Tauri)
+// Retorna un data URL completo que React-PDF puede procesar sin Buffer
 function getLogoBase64(): Promise<string> {
   logger.debug('Iniciando conversión de logo a base64');
   return new Promise((resolve, reject) => {
@@ -17,7 +40,14 @@ function getLogoBase64(): Promise<string> {
       logger.debug('Imagen DOM creada, configurando propiedades');
       img.crossOrigin = "anonymous";
       
+      // Timeout para evitar que se quede colgado
+      const timeout = setTimeout(() => {
+        logger.warn('Timeout al cargar imagen del logo, usando placeholder vacío');
+        resolve(""); // Si falla, retornar string vacío
+      }, 5000);
+      
       img.onload = () => {
+        clearTimeout(timeout);
         logger.debug('Imagen cargada, creando canvas', { width: img.width, height: img.height });
         try {
           const canvas = document.createElement("canvas");
@@ -26,20 +56,28 @@ function getLogoBase64(): Promise<string> {
           const ctx = canvas.getContext("2d");
           if (ctx) {
             ctx.drawImage(img, 0, 0);
+            // Asegurar que el data URL esté completo (incluye el prefijo data:image/png;base64,)
             const base64 = canvas.toDataURL("image/png");
-            logger.info('Logo convertido a base64 exitosamente', { base64Length: base64.length });
+            logger.info('Logo convertido a base64 exitosamente', { 
+              base64Length: base64.length,
+              hasDataPrefix: base64.startsWith('data:image')
+            });
+            // React-PDF necesita el data URL completo, no solo el base64
             resolve(base64);
           } else {
+            clearTimeout(timeout);
             logger.error('No se pudo crear contexto del canvas');
             reject(new Error("No se pudo crear contexto del canvas"));
           }
         } catch (error: any) {
+          clearTimeout(timeout);
           logger.error('Error al procesar imagen en canvas', { error: error?.message });
           reject(error);
         }
       };
       
       img.onerror = (error) => {
+        clearTimeout(timeout);
         logger.warn('Error al cargar imagen del logo, usando placeholder vacío', { error });
         resolve(""); // Si falla, retornar string vacío
       };
@@ -130,7 +168,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   signatureBox: {
-    width: '45%',
+    width: '30%',
     textAlign: 'center',
   },
   signatureLine: {
@@ -808,12 +846,15 @@ const ContratoDocument = ({ datosVenta, contratoConfig, numeroContrato, tamañoL
         {/* Firmas */}
         <View style={styles.signatures}>
           <View style={styles.signatureBox}>
-            <Text style={styles.signatureLine}>EL VENDEDOR</Text>
+            <Text style={styles.signatureLine}>Vendedor</Text>
+          </View>
+          <View style={styles.signatureBox}>
+            <Text style={styles.signatureLine}>Administradora</Text>
           </View>
           <View style={styles.signatureBox}>
             <Text style={styles.signatureLine}>
               {(() => {
-                if (!datosVenta.cliente?.sexo) return "EL COMPRADOR";
+                if (!datosVenta.cliente?.sexo) return "Comprador/a";
                 const sexo = String(datosVenta.cliente.sexo).toUpperCase().trim();
                 const esFemenino = sexo === "F" || 
                                   sexo === "FEMENINO" || 
@@ -822,7 +863,7 @@ const ContratoDocument = ({ datosVenta, contratoConfig, numeroContrato, tamañoL
                                   sexo === "FEMENINA" ||
                                   sexo.includes("FEMENINO") ||
                                   sexo.includes("FEMALE");
-                return esFemenino ? "LA COMPRADORA" : "EL COMPRADOR";
+                return esFemenino ? "Compradora" : "Comprador";
               })()}
             </Text>
           </View>
@@ -1034,7 +1075,7 @@ export async function generarContratoPersonalizadoReactPDF(
       const pdfDataUrl = `data:application/pdf;base64,${base64}`;
       logger.debug('PDF data URL creado');
 
-      // Crear HTML para la previsualización del PDF
+      // Crear HTML para la previsualización del PDF (sin botones personalizados)
       const filename = `Contrato_${numeroContrato}.pdf`;
       const htmlContent = `
 <!DOCTYPE html>
@@ -1046,134 +1087,20 @@ export async function generarContratoPersonalizadoReactPDF(
     * { margin: 0; padding: 0; box-sizing: border-box; }
     body {
       font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-      display: flex;
-      flex-direction: column;
       height: 100vh;
-      background: #f5f5f5;
-      overflow: hidden;
-    }
-    .toolbar {
-      background: white;
-      padding: 12px 16px;
-      border-bottom: 1px solid #e0e0e0;
-      display: flex;
-      gap: 8px;
-      align-items: center;
-      box-shadow: 0 2px 4px rgba(0,0,0,0.1);
-      flex-shrink: 0;
-    }
-    .toolbar button {
-      padding: 8px 16px;
-      border: 1px solid #d0d0d0;
-      background: white;
-      border-radius: 4px;
-      cursor: pointer;
-      font-size: 14px;
-      transition: all 0.2s;
-    }
-    .toolbar button:hover {
-      background: #f0f0f0;
-      border-color: #0891b2;
-    }
-    .toolbar button.primary {
-      background: #0891b2;
-      color: white;
-      border-color: #0891b2;
-    }
-    .toolbar button.primary:hover {
-      background: #06b6d4;
-    }
-    .toolbar .filename {
-      flex: 1;
-      font-weight: 500;
-      color: #333;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-    .pdf-container {
-      flex: 1;
-      overflow: auto;
-      display: flex;
-      justify-content: center;
-      align-items: flex-start;
-      padding: 20px;
       background: #525252;
+      overflow: hidden;
     }
     iframe {
       border: none;
-      box-shadow: 0 4px 12px rgba(0,0,0,0.3);
-      background: white;
       width: 100%;
       height: 100%;
+      display: block;
     }
   </style>
 </head>
 <body>
-  <div class="toolbar">
-    <div class="filename">${filename}</div>
-    <button onclick="window.printPDF()">🖨️ Imprimir</button>
-    <button class="primary" onclick="window.downloadPDF()">💾 Guardar</button>
-    <button onclick="window.closeWindow()">✕ Cerrar</button>
-  </div>
-  <div class="pdf-container">
-    <iframe id="pdfFrame" src="${pdfDataUrl}" width="100%" height="100%"></iframe>
-  </div>
-  <script>
-    const filename = ${JSON.stringify(filename)};
-    const pdfBase64 = ${JSON.stringify(base64)};
-    
-    window.printPDF = () => {
-      const frame = document.getElementById('pdfFrame');
-      if (frame && frame.contentWindow) {
-        frame.contentWindow.print();
-      } else {
-        window.print();
-      }
-    };
-    
-    window.downloadPDF = async () => {
-      try {
-        const { invoke } = await import('@tauri-apps/api/core');
-        const { save } = await import('@tauri-apps/plugin-dialog');
-        
-        // Mostrar diálogo de guardado
-        const filePath = await save({
-          defaultPath: filename,
-          filters: [{
-            name: 'PDF',
-            extensions: ['pdf']
-          }]
-        });
-        
-        if (filePath) {
-          // Guardar el PDF usando el base64 que ya tenemos en memoria
-          await invoke('plugin:fs|write_file', {
-            path: filePath,
-            contents: pdfBase64,
-            options: { encoding: 'base64' }
-          });
-          
-          alert('✓ PDF guardado exitosamente\\n' + filePath);
-        }
-      } catch (error) {
-        console.error('Error al guardar PDF:', error);
-        alert('✗ Error al guardar PDF: ' + (error?.message || error));
-      }
-    };
-    
-    window.closeWindow = async () => {
-      try {
-        const { getCurrentWindow } = await import('@tauri-apps/api/window');
-        const currentWindow = getCurrentWindow();
-        await currentWindow.close();
-      } catch (error) {
-        console.error('Error al cerrar ventana:', error);
-        window.close();
-      }
-    };
-    
-  </script>
+  <iframe src="${pdfDataUrl}" width="100%" height="100%"></iframe>
 </body>
 </html>`;
 
@@ -1182,41 +1109,114 @@ export async function generarContratoPersonalizadoReactPDF(
 
       // Crear ventana desde data URL
       const windowId = `contrato-preview-${Date.now()}`;
-      logger.debug('Creando WebviewWindow', { windowId, htmlDataUrlLength: htmlDataUrl.length });
+      logger.debug('Creando WebviewWindow', { 
+        windowId, 
+        htmlDataUrlLength: htmlDataUrl.length,
+        pdfBlobSize: blob.size,
+        base64Length: base64.length
+      });
       
-      const webview = new WebviewWindow(windowId, {
-        url: htmlDataUrl,
-        title: `Contrato ${numeroContrato}`,
-        width: 1000,
-        height: 700,
-        center: true,
-        resizable: true,
-        minimizable: true,
-        maximizable: true,
-        closable: true,
-        decorations: true,
-        transparent: false,
-        alwaysOnTop: false,
-      });
+      // Verificar si el data URL es demasiado grande (límite aproximado de 2MB para data URLs)
+      if (htmlDataUrl.length > 2 * 1024 * 1024) {
+        logger.warn('Data URL muy grande, usando método alternativo', { 
+          size: htmlDataUrl.length,
+          windowId 
+        });
+        // Si es muy grande, usar el método de blob URL en su lugar
+        const url = URL.createObjectURL(blob);
+        window.open(url, '_blank');
+        logger.info('PDF abierto en navegador (data URL muy grande)', { windowId });
+        return;
+      }
+      
+      let webview: any;
+      try {
+        webview = new WebviewWindow(windowId, {
+          url: htmlDataUrl,
+          title: `Contrato ${numeroContrato}`,
+          width: 1000,
+          height: 700,
+          center: true,
+          resizable: true,
+          minimizable: true,
+          maximizable: true,
+          closable: true,
+          decorations: true,
+          transparent: false,
+          alwaysOnTop: false,
+        });
 
-      logger.debug('WebviewWindow creado, estableciendo foco');
-      // Esperar a que la ventana se cree
-      await webview.setFocus();
-      logger.info('Ventana de previsualización de contrato abierta exitosamente', { windowId });
+        logger.debug('WebviewWindow creado, estableciendo foco');
+        
+        // Limpiar recursos cuando se cierra la ventana
+        webview.once('tauri://close-requested', () => {
+          logger.debug('Ventana de contrato cerrada, limpiando recursos', { windowId });
+          // Los recursos se limpiarán automáticamente cuando la ventana se cierre
+        });
+
+        // Escuchar errores de la ventana
+        webview.once('tauri://error', (error: any) => {
+          logger.error('Error en ventana de contrato', { windowId, error: error?.toString() || error });
+        });
+        
+        // Esperar un poco antes de establecer el foco para asegurar que la ventana esté lista
+        await new Promise(resolve => setTimeout(resolve, 100));
+        
+        // Intentar establecer el foco, pero no fallar si no se puede
+        try {
+          await webview.setFocus();
+          logger.info('Ventana de previsualización de contrato abierta exitosamente', { windowId });
+        } catch (focusError: any) {
+          logger.warn('No se pudo establecer foco en la ventana, pero la ventana se creó', { 
+            windowId, 
+            error: focusError?.message || focusError?.toString() || focusError 
+          });
+          // No lanzar error, la ventana se creó correctamente
+        }
+      } catch (webviewError: any) {
+        // Si hay un error al crear la ventana, lanzarlo para que se capture en el catch externo
+        logger.error('Error al crear WebviewWindow', { 
+          windowId,
+          error: webviewError?.message || webviewError?.toString() || String(webviewError),
+          stack: webviewError?.stack,
+          errorType: webviewError?.constructor?.name
+        });
+        throw webviewError;
+      }
     } catch (error: any) {
+      // Capturar el error de forma más robusta
+      const errorMessage = error?.message || error?.toString() || String(error) || 'Error desconocido';
+      const errorStack = error?.stack || 'No hay stack trace disponible';
+      const errorType = error?.constructor?.name || typeof error;
+      
       logger.error('Error al crear ventana de Tauri', { 
-        error: error?.message,
-        stack: error?.stack 
+        error: errorMessage,
+        stack: errorStack,
+        errorType,
+        errorObject: error
       });
+      
       // Fallback: intentar abrir en el navegador
       logger.warn('Intentando fallback: abrir en navegador');
       try {
         const url = URL.createObjectURL(blob);
-        window.open(url, '_blank');
-        logger.info('PDF abierto en navegador (fallback)');
+        const newWindow = window.open(url, '_blank');
+        if (newWindow) {
+          logger.info('PDF abierto en navegador (fallback)');
+          // Limpiar URL después de un tiempo
+          setTimeout(() => {
+            URL.revokeObjectURL(url);
+          }, 1000);
+        } else {
+          logger.error('No se pudo abrir ventana nueva (posible bloqueador de popups)');
+          throw new Error('No se pudo abrir el PDF. Por favor, verifica que los popups no estén bloqueados.');
+        }
       } catch (fallbackError: any) {
-        logger.error('Error en fallback de navegador', { error: fallbackError?.message });
-        throw new Error(`Error al abrir PDF: ${error?.message || 'Error desconocido'}`);
+        logger.error('Error en fallback de navegador', { 
+          error: fallbackError?.message || fallbackError?.toString() || String(fallbackError),
+          stack: fallbackError?.stack
+        });
+        throw new Error(`Error al abrir PDF: ${errorMessage}`);
       }
     }
   } else {

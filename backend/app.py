@@ -90,7 +90,20 @@ def not_found(error):
 
 @app.errorhandler(500)
 def internal_error(error):
-    db.session.rollback()
+    """Maneja errores 500 y previene que el servidor se cierre"""
+    import logging
+    import traceback
+    
+    logger = logging.getLogger(__name__)
+    try:
+        db.session.rollback()
+    except Exception as e:
+        logger.error(f"Error al hacer rollback: {e}")
+    
+    # Log del error completo
+    logger.error(f"Error 500: {str(error)}")
+    logger.error(f"Traceback: {traceback.format_exc()}")
+    
     # Include error detail to help debugging only when app is in debug mode
     payload = {'error': 'Error interno del servidor'}
     if app.debug:
@@ -98,6 +111,36 @@ def internal_error(error):
             payload['detail'] = str(error)
         except Exception:
             payload['detail'] = None
+    return jsonify(payload), 500
+
+# Manejador global de excepciones no capturadas
+@app.errorhandler(Exception)
+def handle_exception(e):
+    """Maneja todas las excepciones no capturadas y previene que el servidor se cierre"""
+    import logging
+    import traceback
+    
+    logger = logging.getLogger(__name__)
+    
+    # Log del error completo
+    logger.error(f"Excepción no capturada: {type(e).__name__}: {str(e)}")
+    logger.error(f"Traceback completo:\n{traceback.format_exc()}")
+    
+    # Intentar hacer rollback de la sesión
+    try:
+        db.session.rollback()
+    except Exception as rollback_error:
+        logger.error(f"Error al hacer rollback después de excepción: {rollback_error}")
+    
+    # Retornar respuesta de error sin cerrar el servidor
+    payload = {'error': 'Error interno del servidor'}
+    if app.debug:
+        try:
+            payload['detail'] = str(e)
+            payload['type'] = type(e).__name__
+        except Exception:
+            pass
+    
     return jsonify(payload), 500
 
 def create_app():

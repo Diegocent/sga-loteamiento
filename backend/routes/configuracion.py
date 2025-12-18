@@ -53,49 +53,118 @@ def _set_config(clave, valor, tipo='string', descripcion=''):
 @token_required
 def get_configuracion_sistema(current_user):
     """GET /api/configuracion/sistema - Obtiene toda la configuración del sistema"""
+    import logging
+    logger = logging.getLogger(__name__)
     
-    config = {
+    try:
+        # OPTIMIZACIÓN: Cargar todas las configuraciones en una sola consulta
+        # en lugar de hacer múltiples consultas individuales
+        todas_configs = ConfiguracionSistema.query.all()
+        config_dict = {cfg.clave: cfg for cfg in todas_configs}
+        
+        # Función helper para obtener valor de configuración desde el dict
+        def get_config_value(clave, default=None):
+            cfg = config_dict.get(clave)
+            if not cfg:
+                return default
+            if cfg.tipo == 'json':
+                if isinstance(cfg.valor, dict):
+                    return cfg.valor
+                if isinstance(cfg.valor, str):
+                    try:
+                        return json.loads(cfg.valor)
+                    except (json.JSONDecodeError, TypeError):
+                        return default
+                return default if cfg.valor is None else cfg.valor
+            return cfg.valor
+        
+        config = {
         # Deducciones
-        'resolucion_deduccion': _get_config('resolucion_deduccion', ''),
-        'porcentaje_deduccion': float(_get_config('porcentaje_deduccion', 0)),
-        'fecha_resolucion_deduccion': _get_config('fecha_resolucion_deduccion', ''),
-        'fecha_vigencia_deduccion': _get_config('fecha_vigencia_deduccion', ''),
-        'vigente_deduccion': _get_config('vigente_deduccion', 'true').lower() == 'true',
+        'resolucion_deduccion': get_config_value('resolucion_deduccion', ''),
+        'porcentaje_deduccion': float(get_config_value('porcentaje_deduccion', 0) or 0),
+        'fecha_resolucion_deduccion': get_config_value('fecha_resolucion_deduccion', ''),
+        'fecha_vigencia_deduccion': get_config_value('fecha_vigencia_deduccion', ''),
+        'vigente_deduccion': str(get_config_value('vigente_deduccion', 'true')).lower() == 'true',
         
         # IVA e Intereses
-        'iva_cuotas': int(_get_config('iva_cuotas', 10)),
-        'iva_intereses': int(_get_config('iva_intereses', 10)),
-        'aplicar_desde': _get_config('aplicar_desde', ''),
-        'mantener_config_antigua': _get_config('mantener_config_antigua', 'false').lower() == 'true',
+        'iva_cuotas': int(get_config_value('iva_cuotas', 10) or 10),
+        'iva_intereses': int(get_config_value('iva_intereses', 10) or 10),
+        'aplicar_desde': get_config_value('aplicar_desde', ''),
+        'mantener_config_antigua': str(get_config_value('mantener_config_antigua', 'false')).lower() == 'true',
         
         # Numeradores - Facturas
-        'numero_factura_actual': _get_config('numero_factura_actual', '001-001-0000001'),
-        'formato_numeracion': _get_config('formato_numeracion', '001-001-0000000'),
-        'reiniciar_anual': _get_config('reiniciar_anual', 'false').lower() == 'true',
+        'numero_factura_actual': get_config_value('numero_factura_actual', '001-001-0000001'),
+        'formato_numeracion': get_config_value('formato_numeracion', '001-001-0000000'),
+        'reiniciar_anual': str(get_config_value('reiniciar_anual', 'false')).lower() == 'true',
         # Numeradores - Contratos
-        'numero_contrato_actual': _get_config('numero_contrato_actual', '0000001'),
-        'formato_numeracion_contrato': _get_config('formato_numeracion_contrato', '0000000'),
-        'reiniciar_anual_contrato': _get_config('reiniciar_anual_contrato', 'false').lower() == 'true',
+        'numero_contrato_actual': get_config_value('numero_contrato_actual', '0000001'),
+        'formato_numeracion_contrato': get_config_value('formato_numeracion_contrato', '0000000'),
+        'reiniciar_anual_contrato': str(get_config_value('reiniciar_anual_contrato', 'false')).lower() == 'true',
         
         # Backup
-        'backup_automatico': _get_config('backup_automatico', 'diario'),
-        'hora_backup': _get_config('hora_backup', '02:00'),
-        'ubicacion_backup': _get_config('ubicacion_backup', ''),
-        'comprimir_backup': _get_config('comprimir_backup', 'true').lower() == 'true',
-        'backup_en_nube': _get_config('backup_en_nube', 'false').lower() == 'true',
-        'ultimo_backup': _get_config('ultimo_backup', ''),
+        'backup_automatico': get_config_value('backup_automatico', 'diario'),
+        'hora_backup': get_config_value('hora_backup', '02:00'),
+        'ubicacion_backup': get_config_value('ubicacion_backup', ''),
+        'comprimir_backup': str(get_config_value('comprimir_backup', 'true')).lower() == 'true',
+        'backup_en_nube': str(get_config_value('backup_en_nube', 'false')).lower() == 'true',
+        'ultimo_backup': get_config_value('ultimo_backup', ''),
         
-        # Permisos (JSON) - _get_config ya devuelve el diccionario parseado
-        'permisos_pantallas': _get_config('permisos_pantallas', {}) or {},
+        # Permisos (JSON) - get_config_value ya devuelve el diccionario parseado
+        'permisos_pantallas': get_config_value('permisos_pantallas', {}) or {},
         
         # Personalización de contratos
-        'plantilla_contrato': _get_config('plantilla_contrato', ''),
-        'imagenes_contrato': _get_config('imagenes_contrato', {}),
-        'contratos': _get_config('contratos', {}),
-        'tamaño_logo': _get_config('tamaño_logo', {'ancho': 80, 'alto': 80})  # Tamaño del logo en píxeles (ancho y alto)
-    }
-    
-    return jsonify(config), 200
+        'plantilla_contrato': get_config_value('plantilla_contrato', ''),
+        'imagenes_contrato': get_config_value('imagenes_contrato', {}),
+        'contratos': get_config_value('contratos', {}),
+        'tamaño_logo': get_config_value('tamaño_logo', {'ancho': 80, 'alto': 80})  # Tamaño del logo en píxeles (ancho y alto)
+        }
+        
+        return jsonify(config), 200
+    except Exception as e:
+        logger.error(f"Error al obtener configuración del sistema: {e}")
+        import traceback
+        logger.error(f"Traceback: {traceback.format_exc()}")
+        
+        # Intentar hacer rollback
+        try:
+            db.session.rollback()
+        except Exception as rollback_error:
+            logger.error(f"Error al hacer rollback: {rollback_error}")
+        
+        # Retornar configuración por defecto en caso de error
+        try:
+            default_config = {
+                'resolucion_deduccion': '',
+                'porcentaje_deduccion': 0.0,
+                'fecha_resolucion_deduccion': '',
+                'fecha_vigencia_deduccion': '',
+                'vigente_deduccion': True,
+                'iva_cuotas': 10,
+                'iva_intereses': 10,
+                'aplicar_desde': '',
+                'mantener_config_antigua': False,
+                'numero_factura_actual': '001-001-0000001',
+                'formato_numeracion': '001-001-0000000',
+                'reiniciar_anual': False,
+                'numero_contrato_actual': '0000001',
+                'formato_numeracion_contrato': '0000000',
+                'reiniciar_anual_contrato': False,
+                'backup_automatico': 'diario',
+                'hora_backup': '02:00',
+                'ubicacion_backup': '',
+                'comprimir_backup': True,
+                'backup_en_nube': False,
+                'ultimo_backup': '',
+                'permisos_pantallas': {},
+                'plantilla_contrato': '',
+                'imagenes_contrato': {},
+                'contratos': {},
+                'tamaño_logo': {'ancho': 80, 'alto': 80}
+            }
+            return jsonify(default_config), 200
+        except Exception as default_error:
+            logger.error(f"Error al retornar configuración por defecto: {default_error}")
+            return jsonify({'error': 'Error al obtener configuración'}), 500
 
 @configuracion_bp.route('/sistema', methods=['PUT'])
 @admin_required

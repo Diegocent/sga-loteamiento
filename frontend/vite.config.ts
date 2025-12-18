@@ -8,7 +8,13 @@ export default defineConfig({
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),
+      // Polyfill de Buffer para @react-pdf/renderer
+      "buffer": "buffer",
     },
+  },
+  define: {
+    // Hacer Buffer disponible globalmente
+    "global": "globalThis",
   },
   server: {
     port: 3000,

@@ -17,9 +17,9 @@ interface PlanPagosTabProps {
     aplicarDescuento: boolean
     ivasCuotas: number
     aplicarIva: boolean
-    cobrarInteres: boolean
-    porcentajeInteres: number
-    ivasSobreIntereses: boolean
+    cobrarInteres?: boolean
+    porcentajeInteres?: number
+    ivasSobreIntereses?: boolean
   }
   readOnly?: boolean
 }
@@ -72,8 +72,60 @@ export function PlanPagosTab({ data, onChange, datosFinancieros, readOnly = fals
   // En modo crear, siempre usar las cuotas generadas localmente
   const cuotasBackend = readOnly ? (data.cuotas || []) : []
 
+  // Calcular interés moratorio para cuotas vencidas del backend
+  const cuotasBackendConInteres = cuotasBackend.map((cuota: any) => {
+    // Verificar si la cuota está vencida (por estado o por fecha)
+    let estaVencida = false
+    
+    // Primero verificar por estado
+    if (cuota.estado === 'Vencida') {
+      estaVencida = true
+    } else if (cuota.fecha_vencimiento) {
+      // Si no tiene estado Vencida, verificar por fecha
+      try {
+        const fechaVencimiento = new Date(cuota.fecha_vencimiento)
+        if (!isNaN(fechaVencimiento.getTime())) {
+          fechaVencimiento.setHours(0, 0, 0, 0)
+          const fechaActual = new Date()
+          fechaActual.setHours(0, 0, 0, 0)
+          estaVencida = fechaVencimiento < fechaActual
+        }
+      } catch (e) {
+        // Si hay error parseando la fecha, no calcular interés
+        console.warn('Error parseando fecha de vencimiento:', e)
+      }
+    }
+    
+    // Si la cuota está vencida y tenemos datos financieros con interés configurado
+    if (estaVencida) {
+      // Verificar si hay interés configurado (puede venir de datosFinancieros o de la venta en data)
+      const cobrarInteres = datosFinancieros?.cobrarInteres || data.cobrar_interes || false
+      const porcentajeInteres = datosFinancieros?.porcentajeInteres || data.porcentaje_interes || 0
+      
+      if (cobrarInteres && porcentajeInteres > 0) {
+        const capital = Number(cuota.capital) || 0
+        const iva = Number(cuota.iva) || 0
+        const baseInteres = capital + iva  // Calcular sobre capital con IVA
+        const interesMoratorio = baseInteres * (porcentajeInteres / 100)
+        
+        return {
+          ...cuota,
+          interes: interesMoratorio,
+          total: capital + iva + interesMoratorio,
+          estado: 'Vencida' // Asegurar que el estado sea Vencida
+        }
+      }
+    }
+    
+    // Si no está vencida o no hay interés configurado, mantener interés en 0
+    return {
+      ...cuota,
+      interes: cuota.interes || 0
+    }
+  })
+
   // Determinar qué cuotas mostrar
-  const cuotasAMostrar = cuotasBackend.length > 0 ? cuotasBackend : cuotasGeneradas
+  const cuotasAMostrar = cuotasBackend.length > 0 ? cuotasBackendConInteres : cuotasGeneradas
 
   // Generar cuotas automáticamente cuando se completen los 3 campos
   useEffect(() => {
@@ -93,32 +145,26 @@ export function PlanPagosTab({ data, onChange, datosFinancieros, readOnly = fals
       const totalBasePorCuota = precioBase / cantidadCuotas
 
       // Cálculo de IVA según regla 70/30
-      // El 30% del total es la base gravada, y a eso se le saca el 5% (IVA incluido)
+      // El 30% del total es la base gravada, y a eso se le aplica el IVA seleccionado (5% o 10%)
       const baseGravada = totalBasePorCuota * 0.30
-      // IVA = BaseGravada - (BaseGravada / 1.05)
-      // O lo que es lo mismo: BaseGravada / 21
-      let ivaPorCuota = baseGravada / 21
+      // Obtener el porcentaje de IVA seleccionado (por defecto 5%)
+      const porcentajeIva = datosFinancieros.ivasCuotas || 5
+      // Calcular IVA sobre la base gravada según el porcentaje seleccionado
+      // El IVA se calcula directamente sobre la base gravada (no incluido)
+      let ivaPorCuota = baseGravada * (porcentajeIva / 100)
 
       // Capital es el total menos el IVA calculado
       const capitalPorCuota = totalBasePorCuota - ivaPorCuota
 
-      // Interés por cuota (si aplica)
-      let interesPorCuota = 0
-      if (datosFinancieros.cobrarInteres && datosFinancieros.porcentajeInteres) {
-        interesPorCuota = capitalPorCuota * (datosFinancieros.porcentajeInteres / 100)
-      }
-
-      // IVA sobre intereses (si aplica)
-      // Asumimos que el IVA sobre intereses sigue la misma lógica o la tasa general
-      // Por simplicidad y consistencia con el backend, usaremos 10% si iva_interes es true
-      if (datosFinancieros.ivasSobreIntereses && interesPorCuota > 0) {
-        // El backend usa 10% fijo para intereses en la línea 343 de ventas.py
-        ivaPorCuota += interesPorCuota * 0.10
-      }
+      // Obtener datos de interés para calcular moratorio en cuotas vencidas
+      const cobrarInteres = datosFinancieros?.cobrarInteres || false
+      const porcentajeInteres = datosFinancieros?.porcentajeInteres || 0
 
       // Generar las cuotas
       const cuotas: CuotaGenerada[] = []
       const fechaBase = parseFechaLocal(fechaInicio)
+      const fechaActual = new Date()
+      fechaActual.setHours(0, 0, 0, 0) // Normalizar a inicio del día
 
       for (let i = 1; i <= cantidadCuotas; i++) {
         // Calcular fecha de vencimiento
@@ -139,15 +185,29 @@ export function PlanPagosTab({ data, onChange, datosFinancieros, readOnly = fals
         const diaReal = Math.min(diaVencimiento, ultimoDiaMes)
 
         const fechaVencimiento = new Date(anoObjetivo, mesObjetivo, diaReal)
+        fechaVencimiento.setHours(0, 0, 0, 0) // Normalizar a inicio del día
+
+        // Determinar estado según fecha de vencimiento
+        // Si la fecha de vencimiento es menor a la fecha actual, está vencida
+        const estaVencida = fechaVencimiento < fechaActual
+        const estado = estaVencida ? "Vencida" : "Pendiente"
+
+        // Calcular interés moratorio solo si la cuota está vencida y hay interés configurado
+        let interesPorCuota = 0
+        if (estaVencida && cobrarInteres && porcentajeInteres > 0) {
+          // Calcular interés moratorio sobre (capital + iva)
+          const baseInteres = capitalPorCuota + ivaPorCuota
+          interesPorCuota = baseInteres * (porcentajeInteres / 100)
+        }
 
         cuotas.push({
           numero_cuota: i,
           fecha_vencimiento: formatFechaISO(fechaVencimiento),
           capital: Math.round(capitalPorCuota),
-          interes: Math.round(interesPorCuota),
+          interes: Math.round(interesPorCuota), // Interés moratorio si está vencida
           iva: Math.round(ivaPorCuota),
           total: Math.round(capitalPorCuota + interesPorCuota + ivaPorCuota),
-          estado: "Pendiente"
+          estado: estado
         })
       }
 

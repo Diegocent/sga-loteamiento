@@ -266,6 +266,19 @@ async function previewAndSavePDF(doc: jsPDF, filename: string) {
           logger.error('Error al crear ventana', { windowId, error });
         });
 
+        // Limpiar recursos cuando se cierra la ventana
+        webview.once('tauri://close-requested', () => {
+          logger.debug('Ventana cerrada, limpiando recursos', { windowId });
+          // Los recursos se limpiarán automáticamente cuando la ventana se cierre
+          // pero podemos forzar la limpieza del blob si es necesario
+          try {
+            // El blob ya está en el data URL, se limpiará cuando la ventana se cierre
+            logger.debug('Recursos de ventana marcados para limpieza', { windowId });
+          } catch (cleanupError) {
+            logger.warn('Error al limpiar recursos de ventana', { windowId, error: cleanupError });
+          }
+        });
+
         // Intentar mostrar inmediatamente (puede que la ventana ya esté lista)
         try {
           // Esperar un poco para que la ventana se cree
@@ -750,14 +763,14 @@ export async function generarPlanPagosPDF(datos: any) {
       4: { halign: "right" },   // IVA
       5: { halign: "right", fontStyle: "bold" }, // Total
       6: { halign: "center" },  // Estado
-    },
-    didParseCell: function (data) {
+      },
+      didParseCell: function (data) {
       // Fusionar las dos primeras celdas en la fila de foot para el texto "TOTALES"
       if (data.section === 'foot' && data.row.index === 0 && data.column.index === 0) {
-        data.cell.colSpan = 2;
+          data.cell.colSpan = 2;
+        }
       }
-    }
-  });
+    });
 
   logger.debug('Agregando footer al PDF');
   addFooter(doc);

@@ -1023,32 +1023,69 @@ def get_usuario(current_user, id):
 @admin_required
 def create_usuario(current_user):
     """POST /api/catalogos/usuarios - Crea nuevo usuario"""
-    data = request.get_json()
-    
-    # Validar que el password no esté vacío
-    if not password or (isinstance(password, str) and not password.strip()):
-        return jsonify({'errors': {'password': 'La contraseña es obligatoria'}}), 400
-    
-    # Check unique cedula
-    cedula = data.get('cedula')
-    if cedula:
-        if Usuario.query.filter_by(cedula=cedula).first():
-            return jsonify({'errors': {'cedula': 'Cédula ya registrada'}}), 400
+    try:
+        data = request.get_json()
+        
+        if not data:
+            return jsonify({'errors': {'general': 'No se recibieron datos'}}), 400
+        
+        # Obtener password del data
+        password = data.get('password')
+        
+        # Validar que el password no esté vacío
+        if not password or (isinstance(password, str) and not password.strip()):
+            return jsonify({'errors': {'password': 'La contraseña es obligatoria'}}), 400
+        
+        # Validar longitud mínima de contraseña
+        if len(password.strip()) < 6:
+            return jsonify({'errors': {'password': 'La contraseña debe tener al menos 6 caracteres'}}), 400
+        
+        # Validar que el usuario no esté vacío
+        usuario_input = data.get('usuario')
+        if not usuario_input or not usuario_input.strip():
+            return jsonify({'errors': {'usuario': 'El nombre de usuario es obligatorio'}}), 400
+        
+        # Check unique usuario
+        if Usuario.query.filter_by(usuario=usuario_input.strip()).first():
+            return jsonify({'errors': {'usuario': 'El nombre de usuario ya está en uso'}}), 400
+        
+        # Check unique cedula
+        cedula = data.get('cedula')
+        if cedula:
+            cedula = cedula.strip() if isinstance(cedula, str) else str(cedula).strip()
+            if cedula:  # Solo verificar si después de strip no está vacío
+                if Usuario.query.filter_by(cedula=cedula).first():
+                    return jsonify({'errors': {'cedula': 'Cédula ya registrada'}}), 400
+            else:
+                cedula = None  # Si después de strip está vacío, usar None
 
-    usuario = Usuario(
-        usuario=data.get('usuario'),
-        nombre=data.get('nombre'),
-        cedula=cedula,
-        iniciales=ensure_unique_initials(Usuario, data.get('iniciales')),
-        nivel_acceso=data.get('nivel_acceso', 4),
-        activo=data.get('activo', True)
-    )
-    usuario.set_password(password)
-    
-    db.session.add(usuario)
-    db.session.commit()
-    
-    return jsonify(usuario.to_dict()), 201
+        # Crear el usuario
+        usuario = Usuario(
+            usuario=usuario_input.strip(),
+            nombre=data.get('nombre', '').strip() if data.get('nombre') else '',
+            cedula=cedula,
+            iniciales=ensure_unique_initials(Usuario, data.get('iniciales')),
+            nivel_acceso=data.get('nivel_acceso', 4),
+            activo=data.get('activo', True)
+        )
+        usuario.set_password(password.strip())
+        
+        db.session.add(usuario)
+        db.session.commit()
+        
+        print(f"[CREATE_USUARIO] Usuario '{usuario.usuario}' (ID: {usuario.id}) creado exitosamente")
+        return jsonify(usuario.to_dict()), 201
+    except IntegrityError as e:
+        db.session.rollback()
+        logging.error(f"[CREATE_USUARIO] Error de integridad: {e}", exc_info=True)
+        return jsonify({'error': 'Error de integridad al crear usuario', 'detail': str(e)}), 400
+    except Exception as e:
+        db.session.rollback()
+        logging.error(f"[CREATE_USUARIO] Error inesperado: {e}", exc_info=True)
+        print(f"[CREATE_USUARIO] Error al crear usuario: {str(e)}")
+        import traceback
+        traceback.print_exc()
+        return jsonify({'error': 'Error al crear usuario', 'detail': str(e)}), 500
 
 @catalogos_bp.route('/usuarios/<int:id>', methods=['PUT'])
 @admin_required
@@ -1066,13 +1103,16 @@ def update_usuario(current_user, id):
                 errors['cedula'] = 'Cédula ya registrada'
 
     # password: solo actualizar si se proporciona y no está vacío
+    password_to_update = None
     if 'password' in data:
         password = data.get('password')
         if password and isinstance(password, str) and password.strip():
-            if len(password.strip()) < 6:
+            password_trimmed = password.strip()
+            if len(password_trimmed) < 6:
                 errors['password'] = 'La contraseña debe tener al menos 6 caracteres'
             else:
-                usuario.set_password(password)
+                # Guardar la contraseña para actualizarla después de validar todo
+                password_to_update = password_trimmed
 
     # usuario (login) should not be changed via update — reject attempts explicitly
     if 'usuario' in data:
@@ -1100,9 +1140,11 @@ def update_usuario(current_user, id):
         return jsonify({'errors': errors}), 400
 
     try:
-        # apply password last (will hash)
-        if 'password' in data:
-            usuario.set_password(data.get('password'))
+        # apply password last (will hash) - solo si se proporcionó y pasó validación
+        if password_to_update:
+            print(f"[UPDATE_USUARIO] Actualizando contraseña para usuario ID {id} ({usuario.usuario})")
+            usuario.set_password(password_to_update)
+            print(f"[UPDATE_USUARIO] Contraseña actualizada. Hash: {usuario.password_hash[:50]}...")
 
         for key, value in data.items():
             if key == 'password' or key == 'usuario':
@@ -1152,13 +1194,16 @@ def delete_usuario(current_user, id):
     if cobranzas_anula > 0:
         referencias.append(f"{cobranzas_anula} cobranza(s) como usuario que anuló")
     
-    # Verificar Venta (usuario_registra_id o usuario_cambio_id)
+    # Verificar Venta (usuario_registra_id)
     ventas_registra = Venta.query.filter_by(usuario_registra_id=id).count()
-    ventas_cambio = Venta.query.filter_by(usuario_cambio_id=id).count()
     if ventas_registra > 0:
         referencias.append(f"{ventas_registra} venta(s) registrada(s)")
-    if ventas_cambio > 0:
-        referencias.append(f"{ventas_cambio} venta(s) modificada(s)")
+    
+    # Verificar HistorialVenta (usuario_cambio_id está en HistorialVenta, no en Venta)
+    from models import HistorialVenta
+    historial_cambio = HistorialVenta.query.filter_by(usuario_cambio_id=id).count()
+    if historial_cambio > 0:
+        referencias.append(f"{historial_cambio} cambio(s) de venta(s)")
     
     # Si hay referencias, no se puede eliminar
     if referencias:
@@ -1167,12 +1212,18 @@ def delete_usuario(current_user, id):
     
     # Si no hay referencias, proceder con la eliminación
     try:
+        usuario_nombre = usuario.nombre or usuario.usuario
         db.session.delete(usuario)
         db.session.commit()
-        return '', 204
+        print(f"[DELETE_USUARIO] Usuario '{usuario_nombre}' (ID: {id}) eliminado exitosamente")
+        return jsonify({'message': 'Usuario eliminado correctamente'}), 200
     except IntegrityError as e:
         db.session.rollback()
+        print(f"[DELETE_USUARIO] Error de integridad al eliminar usuario ID {id}: {str(e)}")
         return jsonify({'error': 'Error de integridad al eliminar usuario', 'detail': str(e)}), 400
     except Exception as e:
         db.session.rollback()
+        print(f"[DELETE_USUARIO] Error al eliminar usuario ID {id}: {str(e)}")
+        import traceback
+        traceback.print_exc()
         return jsonify({'error': 'Error al eliminar usuario', 'detail': str(e)}), 500
