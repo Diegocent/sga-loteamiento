@@ -8,8 +8,12 @@
 4. [Registro de Ventas](#registro-de-ventas)
 5. [Gestión de Cobranzas](#gestión-de-cobranzas)
 6. [Cierre de Caja](#cierre-de-caja)
-7. [Flujo Completo de Trabajo](#flujo-completo-de-trabajo)
-8. [Preguntas Frecuentes](#preguntas-frecuentes)
+7. [Reportes](#reportes)
+8. [Configuración del Sistema](#configuración-del-sistema)
+9. [Sistema de Permisos](#sistema-de-permisos)
+10. [Backup y Restauración](#backup-y-restauración)
+11. [Flujo Completo de Trabajo](#flujo-completo-de-trabajo)
+12. [Preguntas Frecuentes](#preguntas-frecuentes)
 
 ---
 
@@ -25,6 +29,8 @@ El **Sistema de Gestión de Loteamiento (SGA)** es una aplicación de escritorio
 - ✅ Cobrar cuotas mensuales
 - ✅ Realizar cierres de caja diarios
 - ✅ Generar reportes y documentos
+- ✅ Configurar permisos por usuario y pantalla
+- ✅ Realizar backups automáticos y restaurar datos
 
 ---
 
@@ -372,6 +378,448 @@ El **cierre de caja** consolida todas las cobranzas del día y genera una planil
 
 ---
 
+## Reportes
+
+El sistema cuenta con múltiples reportes para análisis y control de la gestión.
+
+### Acceder a Reportes
+
+1. Vaya a **Menú → Reportes**
+2. Seleccione el tipo de reporte que necesita
+3. Configure los filtros según sus necesidades
+4. Haga clic en **"Generar Reporte"**
+
+### Tipos de Reportes Disponibles
+
+#### 📊 Estado de Cuenta
+Muestra el detalle completo de pagos y saldos de un cliente.
+
+**Filtros:**
+- Cliente (obligatorio)
+- Venta específica (opcional)
+- Incluir: Todas / Pendientes / Pagadas
+
+**Contenido:**
+- Resumen de la venta
+- Detalle de todas las cuotas
+- Estado de cada cuota (Pagada/Pendiente/Vencida)
+- Saldo total pendiente
+
+---
+
+#### 📋 Registro de Lotes
+Lista todos los lotes con su información completa.
+
+**Filtros:**
+- Fracción (opcional)
+
+**Contenido:**
+- Fracción, Manzana, Lote
+- Superficie y precio
+- Estado del lote
+- Observaciones
+
+---
+
+#### 💰 Comisión de Vendedores
+Calcula las comisiones a pagar a los vendedores.
+
+**Filtros:**
+- Fecha desde / hasta
+- Vendedor (opcional)
+- Fracción (opcional)
+
+**Contenido:**
+- Comisiones por vendedor
+- Detalle de ventas
+- Total general de comisiones
+
+---
+
+#### 📈 Ventas por Período
+Resumen de ventas realizadas en un rango de fechas.
+
+**Filtros:**
+- Fecha desde / hasta (obligatorio)
+- Fracción (opcional)
+- Vendedor (opcional)
+- Estado de cuotas (opcional)
+
+**Contenido:**
+- Lista de ventas
+- Montos totales
+- Cantidad de cuotas
+- Forma de pago
+
+---
+
+#### 💵 Cobranzas por Período
+Detalle de todos los cobros realizados.
+
+**Filtros:**
+- Fecha desde / hasta (obligatorio)
+- Fracción (opcional)
+- Estado: Todas / Pendientes / Pagadas
+
+**Contenido:**
+- Lista de cobranzas
+- Totales por concepto (Capital, Interés, IVA)
+- Resumen general
+
+---
+
+#### 🏘️ Lotes Disponibles
+Lista de lotes que están disponibles para venta.
+
+**Filtros:**
+- Fracción (opcional)
+
+**Contenido:**
+- Fracción, Manzana, Lote
+- Superficie
+- Precio
+- Estado
+
+---
+
+#### ⚠️ Clientes Atrasados
+Lista de clientes con cuotas vencidas.
+
+**Filtros:**
+- Fecha de corte (obligatorio)
+- Fracción (opcional)
+
+**Contenido:**
+- Datos del cliente
+- Cuotas vencidas
+- Monto total adeudado
+- Días de atraso
+
+---
+
+#### 📞 Clientes para Reclamo
+Clientes con cuotas vencidas para seguimiento.
+
+**Filtros:**
+- Fecha de corte (obligatorio)
+- Fracción (opcional)
+- Incluir teléfono y dirección (opcional)
+
+**Contenido:**
+- Datos de contacto
+- Cuotas vencidas
+- Último pago realizado
+- Monto adeudado
+
+---
+
+#### 📊 Saldo por Fracción
+Resumen de saldos pendientes agrupados por fracción.
+
+**Filtros:**
+- Fracción (obligatorio)
+- Fecha de corte (obligatorio)
+
+**Contenido:**
+- Saldo total por fracción
+- Cantidad de clientes
+- Monto pendiente
+
+---
+
+#### 📅 Cuadro Anual de Ingresos
+Resumen de ingresos mensuales por año.
+
+**Filtros:**
+- Año (obligatorio)
+
+**Contenido:**
+- Ingresos por mes
+- Total anual
+- Promedio mensual
+
+---
+
+#### 🔄 Consulta de Transferencias
+Historial de transferencias de lotes entre clientes.
+
+**Filtros:**
+- Cliente (opcional)
+- Fracción (opcional)
+- Fecha desde / hasta (opcional)
+
+**Contenido:**
+- Cliente anterior y nuevo
+- Fecha de transferencia
+- Detalles del lote
+- Observaciones
+
+---
+
+#### 📄 Planilla de Caja
+Detalle de cobranzas de un día específico.
+
+**Filtros:**
+- Fecha (obligatorio)
+
+**Contenido:**
+- Lista de cobranzas del día
+- Totales por concepto
+- Resumen general
+
+---
+
+#### 🏠 Rendición al Propietario
+Reporte de pagos y comisiones para propietarios de fracciones.
+
+**Filtros:**
+- Fracción (obligatorio)
+- Fecha desde / hasta (obligatorio)
+
+**Contenido:**
+- Pagos realizados
+- Comisiones aplicadas
+- Totales por mes
+- Resumen por fracción
+
+---
+
+#### 👥 Clientes por Fracción
+Lista de todos los clientes que tienen lotes en una fracción.
+
+**Filtros:**
+- Fracción (obligatorio)
+
+**Contenido:**
+- Datos del cliente
+- Información del lote
+- Estado de la venta
+
+---
+
+> 💡 **Tip:** Todos los reportes se generan en formato PDF y pueden ser impresos o guardados.
+
+---
+
+## Configuración del Sistema
+
+El sistema permite configurar parámetros importantes para el funcionamiento correcto.
+
+### Acceder a Configuración
+
+1. Vaya a **Menú → Configuración**
+2. Seleccione la pestaña que desea configurar
+
+### Pestañas de Configuración
+
+#### 💰 Deducciones
+Configura los parámetros de deducciones aplicables.
+
+| Campo | Descripción |
+|-------|-------------|
+| Resolución | Número de resolución municipal |
+| Porcentaje | % de deducción aplicable |
+| Fecha de Resolución | Fecha de la resolución |
+| Fecha de Vigencia | Desde cuándo aplica |
+| Vigente | Activar/desactivar deducciones |
+
+---
+
+#### 💸 Intereses
+Configura los parámetros de intereses y IVA.
+
+| Campo | Descripción |
+|-------|-------------|
+| IVA sobre Cuotas | % de IVA aplicable a cuotas |
+| IVA sobre Intereses | % de IVA aplicable a intereses |
+| Aplicar Desde | Fecha desde cuando aplicar |
+| Mantener Config Antigua | Conservar configuración anterior |
+
+---
+
+#### 🔢 Numeradores
+Control de numeración de facturas y contratos.
+
+**Facturas:**
+- Número actual de factura
+- Formato de numeración
+- Reiniciar anualmente
+
+**Contratos:**
+- Número actual de contrato
+- Formato de numeración
+- Reiniciar anualmente
+
+---
+
+#### 💾 Backup
+Configuración de respaldos automáticos.
+
+| Campo | Descripción |
+|-------|-------------|
+| Frecuencia | Diario / Semanal / Mensual / Manual |
+| Hora de Backup | Hora programada (ej: 02:00) |
+| Ubicación | Carpeta donde guardar (vacío = instalación) |
+| Comprimir | Siempre en formato ZIP |
+| Backup en Nube | Activar backup en nube (NEON) |
+
+**Backup Automático:**
+- El sistema puede realizar backups automáticos diarios
+- Para configurar backup independiente del sistema, ejecute el script `crear_tarea_backup_windows.bat` como administrador
+- Los backups se guardan en la carpeta `backups` del directorio de instalación
+
+**Restaurar Backup:**
+1. Vaya a **Configuración → Backup**
+2. Haga clic en **"Restaurar desde Backup"**
+3. Seleccione el archivo `.zip` del backup
+4. Confirme la restauración
+5. **Importante:** Reinicie la aplicación después de restaurar
+
+> ⚠️ **Advertencia:** La restauración reemplazará toda la base de datos actual. Se creará un respaldo automático antes de restaurar.
+
+---
+
+#### 🌍 Países
+Gestión de países para registro de clientes.
+
+- Agregar nuevos países
+- Eliminar países no utilizados
+
+---
+
+#### 📝 Contratos
+Configuración de plantillas y formatos de contratos.
+
+---
+
+> 💡 **Tip:** Solo los administradores pueden modificar la configuración del sistema.
+
+---
+
+## Sistema de Permisos
+
+El sistema cuenta con un control granular de permisos por pantalla y acción.
+
+### Niveles de Acceso
+
+| Nivel | Descripción | Permisos |
+|-------|-------------|----------|
+| 1 | Administrador | Acceso total a todas las funciones |
+| 2 | Supervisor | Acceso configurable por pantalla |
+| 3 | Operador | Acceso configurable por pantalla |
+| 4 | Consulta | Solo lectura (configurable) |
+
+### Acciones Disponibles
+
+Para cada pantalla, se pueden configurar las siguientes acciones:
+
+- **Listar:** Ver la lista de registros
+- **Agregar:** Crear nuevos registros
+- **Ver:** Ver detalles de un registro
+- **Editar:** Modificar registros existentes
+- **Eliminar:** Eliminar registros
+
+### Configurar Permisos
+
+> ⚠️ **Solo administradores pueden configurar permisos.**
+
+**Pasos:**
+
+1. Vaya a **Menú → Configuración → Permisos**
+2. Seleccione la **pantalla** que desea configurar
+3. Para cada **nivel de acceso** (2, 3, 4), marque las acciones permitidas:
+   - ✅ Listar
+   - ✅ Agregar
+   - ✅ Ver
+   - ✅ Editar
+   - ✅ Eliminar
+4. Haga clic en **"Guardar Configuración"**
+
+### Comportamiento por Defecto
+
+- **Sin configuración:** Todos los usuarios tienen acceso completo
+- **Con configuración:** Solo las acciones marcadas estarán disponibles
+- **Administradores (Nivel 1):** Siempre tienen acceso total, independientemente de la configuración
+
+### Pantallas Configurables
+
+- Dashboard
+- Gestión Comercial (Ventas)
+- Tesorería (Cobranzas)
+- Cierre de Caja
+- Base de Datos (Catálogos)
+- Reportes
+- Configuración
+
+### Restricciones Especiales
+
+- **Cambio de contraseñas:** Solo administradores pueden cambiar contraseñas de usuarios
+- **Configuración crítica:** Algunas configuraciones del sistema solo están disponibles para administradores
+
+---
+
+## Backup y Restauración
+
+El sistema cuenta con funcionalidades de backup automático y restauración de datos.
+
+### Backup Automático
+
+El sistema puede realizar backups automáticos de la base de datos.
+
+#### Configuración desde la Interfaz
+
+1. Vaya a **Configuración → Backup**
+2. Configure:
+   - **Frecuencia:** Diario / Semanal / Mensual / Manual
+   - **Hora:** Hora en que se ejecutará (formato 24h, ej: 02:00)
+   - **Ubicación:** Carpeta donde guardar (dejar vacío para usar carpeta de instalación)
+3. Haga clic en **"Guardar Configuración"**
+
+#### Backup Independiente del Sistema
+
+Para que el backup se ejecute automáticamente **sin necesidad de tener el sistema abierto**:
+
+1. Vaya a la carpeta `backend` de la instalación
+2. Busque el archivo `crear_tarea_backup_windows.bat`
+3. Haga clic derecho y seleccione **"Ejecutar como administrador"**
+4. El script creará una tarea programada en Windows
+5. La tarea se ejecutará diariamente a las 2:00 AM (o la hora configurada)
+
+> 💡 **Tip:** Los backups se guardan en la carpeta `backups` del directorio de instalación.
+
+#### Backup Manual
+
+1. Vaya a **Configuración → Backup**
+2. Haga clic en **"Ejecutar Backup Manual"**
+3. El sistema creará un archivo `.zip` con la base de datos
+4. El archivo se guardará en la ubicación configurada
+
+### Restaurar desde Backup
+
+> ⚠️ **Importante:** La restauración reemplazará toda la base de datos actual. Se creará un respaldo automático antes de restaurar.
+
+**Pasos:**
+
+1. Vaya a **Configuración → Backup**
+2. Haga clic en **"Restaurar desde Backup"**
+3. Seleccione el archivo `.zip` del backup que desea restaurar
+4. Confirme la restauración en el diálogo
+5. **Reinicie la aplicación** después de restaurar
+
+**Nota:** Solo se pueden restaurar backups de bases de datos SQLite. Si usa PostgreSQL, contacte al administrador.
+
+### Ubicación de Backups
+
+- **Por defecto:** `[Directorio de Instalación]/backups/`
+- **Formato de archivo:** `backup_YYYYMMDD_HHMMSS.zip`
+- **Retención:** El sistema mantiene backups de los últimos 30 días automáticamente
+
+### Verificar Último Backup
+
+En la pantalla de **Configuración → Backup**, puede ver la fecha y hora del último backup realizado.
+
+---
+
 ## Flujo Completo de Trabajo
 
 ### Diagrama del Flujo Diario
@@ -460,7 +908,31 @@ Contacte al administrador del sistema para anular la cobranza.
 
 ### ❓ ¿Cómo genero un reporte?
 
-Vaya a **Menú → Reportes** y seleccione el tipo de reporte que necesita.
+Vaya a **Menú → Reportes** y seleccione el tipo de reporte que necesita. Configure los filtros según sus necesidades y haga clic en "Generar Reporte".
+
+### ❓ ¿Cómo configuro los permisos de un usuario?
+
+Solo los administradores pueden configurar permisos. Vaya a **Configuración → Permisos**, seleccione la pantalla y configure las acciones permitidas para cada nivel de acceso.
+
+### ❓ ¿Cómo hago un backup de la base de datos?
+
+Puede hacer un backup manual desde **Configuración → Backup → Ejecutar Backup Manual**, o configurar backups automáticos. Para backups independientes del sistema, ejecute el script `crear_tarea_backup_windows.bat` como administrador.
+
+### ❓ ¿Cómo restauro un backup?
+
+Vaya a **Configuración → Backup → Restaurar desde Backup**, seleccione el archivo `.zip` del backup y confirme. **Importante:** Reinicie la aplicación después de restaurar.
+
+### ❓ ¿Qué pasa si olvido mi contraseña?
+
+Contacte al administrador del sistema. Solo los administradores pueden cambiar contraseñas de usuarios.
+
+### ❓ ¿Puedo ver reportes de períodos anteriores?
+
+**Sí.** Todos los reportes permiten seleccionar rangos de fechas para ver información histórica.
+
+### ❓ ¿El sistema funciona sin conexión a internet?
+
+**Sí.** El sistema funciona completamente sin conexión a internet. Solo requiere conexión si usa PostgreSQL en la nube o backups en nube.
 
 ---
 
@@ -474,5 +946,26 @@ Si tiene dudas o problemas con el sistema:
 
 ---
 
-*Manual de Usuario - Sistema de Gestión de Loteamiento v1.0*  
+*Manual de Usuario - Sistema de Gestión de Loteamiento v1.1*  
 *Última actualización: Diciembre 2025*
+
+---
+
+## Changelog
+
+### Versión 1.1 (Diciembre 2025)
+
+**Nuevas Funcionalidades:**
+- ✅ Sistema de permisos granular por pantalla y acción
+- ✅ Backup automático configurable
+- ✅ Restauración de backups desde la interfaz
+- ✅ Backup independiente del sistema (Tareas programadas de Windows)
+- ✅ Múltiples reportes mejorados (Consulta Transferencias, Rendición al Propietario, etc.)
+- ✅ Configuración avanzada de comisiones por fracción (Administración y Venta)
+- ✅ Mejoras en la interfaz de reportes con filtros dinámicos
+
+**Mejoras:**
+- Mejor manejo de errores en reportes
+- Logging mejorado para depuración
+- Validaciones adicionales en formularios
+- Optimización de consultas a la base de datos

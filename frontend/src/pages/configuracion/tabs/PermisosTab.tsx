@@ -1,16 +1,7 @@
 "use client";
 
-import { useState } from "react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import {
   Table,
   TableBody,
@@ -28,11 +19,11 @@ interface PermisosTabProps {
 }
 
 const ACCIONES = [
-  { id: "listar", nombre: "Listar" },
-  { id: "agregar", nombre: "Agregar" },
-  { id: "ver", nombre: "Ver" },
-  { id: "editar", nombre: "Editar" },
-  { id: "eliminar", nombre: "Eliminar" },
+  { id: "listar", nombre: "Listar", corto: "L" },
+  { id: "agregar", nombre: "Agregar", corto: "A" },
+  { id: "ver", nombre: "Ver", corto: "V" },
+  { id: "editar", nombre: "Editar", corto: "E" },
+  { id: "eliminar", nombre: "Eliminar", corto: "X" },
 ];
 
 export function PermisosTab({
@@ -41,151 +32,89 @@ export function PermisosTab({
   permisos,
   onPermisosChange,
 }: PermisosTabProps) {
-  const [pantallaSeleccionada, setPantallaSeleccionada] = useState<string>("");
-  const [nivelSeleccionado, setNivelSeleccionado] = useState<number | null>(null);
-
-  // Si no hay pantalla o nivel seleccionado, mostrar mensaje
-  if (!pantallaSeleccionada || nivelSeleccionado === null) {
-    return (
-      <Card>
-        <CardHeader>
-          <CardTitle>Configuración de Permisos</CardTitle>
-          <CardDescription>
-            Seleccione una pantalla y un nivel de acceso para configurar permisos
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="grid grid-cols-2 gap-4">
-            <div className="space-y-2">
-              <Label htmlFor="pantalla">Pantalla</Label>
-              <Select value={pantallaSeleccionada} onValueChange={setPantallaSeleccionada}>
-                <SelectTrigger>
-                  <SelectValue placeholder="Seleccionar pantalla" />
-                </SelectTrigger>
-                <SelectContent>
-                  {pantallas.map((pantalla) => (
-                    <SelectItem key={pantalla.id} value={pantalla.id}>
-                      {pantalla.nombre}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="nivel">Nivel de Acceso</Label>
-              <Select
-                value={nivelSeleccionado?.toString() || ""}
-                onValueChange={(value) => setNivelSeleccionado(Number(value))}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="Seleccionar nivel" />
-                </SelectTrigger>
-                <SelectContent>
-                  {nivelesAcceso
-                    .filter((nivel) => nivel.id !== 1) // Excluir administrador
-                    .map((nivel) => (
-                      <SelectItem key={nivel.id} value={nivel.id.toString()}>
-                        {nivel.nombre}
-                      </SelectItem>
-                    ))}
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-          <div className="text-sm text-muted-foreground">
-            <p className="font-semibold mb-2">Nota:</p>
-            <p>• El administrador (nivel 1) tiene acceso total irrebocable a todas las pantallas.</p>
-            <p>• Seleccione una pantalla y un nivel de acceso para configurar permisos específicos.</p>
-          </div>
-        </CardContent>
-      </Card>
-    );
-  }
-
-  // Obtener permisos actuales para la pantalla y nivel seleccionados
-  const permisosActuales =
-    permisos[pantallaSeleccionada]?.[nivelSeleccionado.toString()] || {};
-
-  const pantallaNombre = pantallas.find((p) => p.id === pantallaSeleccionada)?.nombre || "";
-  const nivelNombre = nivelesAcceso.find((n) => n.id === nivelSeleccionado)?.nombre || "";
+  // Roles editables (excluir Administrador = 1)
+  const rolesEditables = nivelesAcceso.filter((n) => n.id !== 1);
 
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Configuración de Permisos</CardTitle>
+        <CardTitle>Permisos por pantalla y rol</CardTitle>
         <CardDescription>
-          Configurar permisos para: <strong>{pantallaNombre}</strong> - Nivel:{" "}
-          <strong>{nivelNombre}</strong>
+          Marque o desmarque los permisos por pantalla y nivel de acceso. El administrador tiene acceso total y no se muestra aquí.
         </CardDescription>
       </CardHeader>
-      <CardContent className="space-y-4">
-        <div className="grid grid-cols-2 gap-4">
-          <div className="space-y-2">
-            <Label htmlFor="pantalla">Pantalla</Label>
-            <Select value={pantallaSeleccionada} onValueChange={setPantallaSeleccionada}>
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {pantallas.map((pantalla) => (
-                  <SelectItem key={pantalla.id} value={pantalla.id}>
-                    {pantalla.nombre}
-                  </SelectItem>
+      <CardContent>
+        <div className="overflow-x-auto rounded-md border">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead className="min-w-[180px] font-semibold sticky left-0 bg-muted/50 z-10">
+                  Pantalla
+                </TableHead>
+                {rolesEditables.map((rol) => (
+                  <TableHead key={rol.id} className="text-center whitespace-nowrap bg-muted/30">
+                    <span className="font-semibold">{rol.nombre}</span>
+                    <div className="flex gap-2 justify-center mt-1 text-xs font-normal text-muted-foreground">
+                      {ACCIONES.map((a) => (
+                        <span key={a.id} className="inline-block w-6 text-center" title={a.nombre}>
+                          {a.corto}
+                        </span>
+                      ))}
+                    </div>
+                  </TableHead>
                 ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="nivel">Nivel de Acceso</Label>
-            <Select
-              value={nivelSeleccionado?.toString() || ""}
-              onValueChange={(value) => setNivelSeleccionado(Number(value))}
-            >
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {nivelesAcceso
-                  .filter((nivel) => nivel.id !== 1) // Excluir administrador
-                  .map((nivel) => (
-                    <SelectItem key={nivel.id} value={nivel.id.toString()}>
-                      {nivel.nombre}
-                    </SelectItem>
-                  ))}
-              </SelectContent>
-            </Select>
-          </div>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {pantallas.map((pantalla) => (
+                <TableRow key={pantalla.id}>
+                  <TableCell className="font-medium sticky left-0 bg-background z-10 border-r">
+                    {pantalla.nombre}
+                  </TableCell>
+                  {rolesEditables.map((rol) => {
+                    const permisosRol = permisos[pantalla.id]?.[rol.id.toString()] ?? {};
+                    return (
+                      <TableCell key={rol.id} className="py-2">
+                        <div className="flex gap-2 justify-center flex-wrap">
+                          {ACCIONES.map((accion) => (
+                            <div
+                              key={accion.id}
+                              className="flex items-center space-x-1"
+                              title={`${pantalla.nombre} – ${rol.nombre}: ${accion.nombre}`}
+                            >
+                              <Checkbox
+                                id={`perm-${pantalla.id}-${rol.id}-${accion.id}`}
+                                checked={!!permisosRol[accion.id]}
+                                onCheckedChange={(checked) =>
+                                  onPermisosChange(
+                                    pantalla.id,
+                                    rol.id,
+                                    accion.id,
+                                    checked === true
+                                  )
+                                }
+                              />
+                              <label
+                                htmlFor={`perm-${pantalla.id}-${rol.id}-${accion.id}`}
+                                className="text-xs cursor-pointer w-5 text-center select-none"
+                              >
+                                {accion.corto}
+                              </label>
+                            </div>
+                          ))}
+                        </div>
+                      </TableCell>
+                    );
+                  })}
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
         </div>
-
-        <div className="border-t pt-4">
-          <Label className="text-lg font-semibold mb-4 block">Permisos Disponibles</Label>
-          <div className="space-y-3">
-            {ACCIONES.map((accion) => (
-              <div key={accion.id} className="flex items-center space-x-2">
-                <Checkbox
-                  id={`permiso-${accion.id}`}
-                  checked={permisosActuales[accion.id] || false}
-                  onCheckedChange={(checked) =>
-                    onPermisosChange(
-                      pantallaSeleccionada,
-                      nivelSeleccionado,
-                      accion.id,
-                      checked === true
-                    )
-                  }
-                />
-                <Label htmlFor={`permiso-${accion.id}`} className="cursor-pointer font-normal">
-                  {accion.nombre}
-                </Label>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        <div className="text-sm text-muted-foreground border-t pt-4">
-          <p className="font-semibold mb-2">Información:</p>
-          <p>• Marque las acciones permitidas para este nivel de acceso en esta pantalla.</p>
-          <p>• Los cambios se guardan al hacer clic en "Guardar Configuración".</p>
+        <div className="text-sm text-muted-foreground mt-4 border-t pt-4">
+          <p className="font-semibold mb-1">Leyenda:</p>
+          <p>L = Listar · A = Agregar · V = Ver · E = Editar · X = Eliminar</p>
+          <p className="mt-2">Los cambios se aplican al hacer clic en &quot;Guardar Configuración&quot;.</p>
         </div>
       </CardContent>
     </Card>

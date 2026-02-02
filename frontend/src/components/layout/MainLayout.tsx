@@ -6,7 +6,6 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/store/authStore";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import {
   LayoutDashboard,
   ShoppingCart,
@@ -19,7 +18,6 @@ import {
   User,
   DollarSign,
   Search,
-  X,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -37,7 +35,7 @@ import {
   CommandItem,
   CommandList,
 } from "@/components/ui/command";
-import { apiService } from "@/services/api";
+import { usePermisos } from "@/hooks/usePermisos";
 
 interface MainLayoutProps {
   children: ReactNode;
@@ -118,40 +116,17 @@ export function MainLayout({ children }: MainLayoutProps) {
   const navigate = useNavigate();
   const { user, logout } = useAuthStore();
   const [openSearch, setOpenSearch] = useState(false);
-  const [permisos, setPermisos] = useState<Record<string, number[]>>({});
+  
+  // Usar el hook de permisos unificado
+  const { tienePermiso: tienePermisoHook, loading: permisosLoading } = usePermisos();
 
-  useEffect(() => {
-    loadPermisos();
-  }, []);
-
-  async function loadPermisos() {
-    try {
-      const config = await apiService.getConfiguracionSistema();
-      const configData = (config as any)?.data || config || {};
-      setPermisos(configData.permisos_pantallas || {});
-    } catch (err) {
-      // Si no hay permisos configurados, todos tienen acceso
-      setPermisos({});
-    }
-  }
-
+  // Función helper para verificar permiso de listar en una pantalla
   function tienePermiso(pantallaId: string): boolean {
-    const nivelUsuario = user?.nivelAcceso || 4;
-    
-    // Si no hay permisos configurados, todos tienen acceso
-    if (Object.keys(permisos).length === 0) {
+    // Si aún está cargando, mostrar todo (se verificará en cada página)
+    if (permisosLoading) {
       return true;
     }
-
-    const permisosPantalla = permisos[pantallaId] || [];
-    
-    // Si la pantalla no tiene permisos configurados, todos tienen acceso
-    if (permisosPantalla.length === 0) {
-      return true;
-    }
-
-    // Verificar si el nivel del usuario está en los permisos
-    return permisosPantalla.includes(nivelUsuario);
+    return tienePermisoHook(pantallaId, "listar");
   }
 
   const handleLogout = () => {
@@ -160,7 +135,11 @@ export function MainLayout({ children }: MainLayoutProps) {
   };
 
   const filteredNavigation = navigation.filter((item) => {
-    const pantallaId = item.href === "/" ? "dashboard" : item.href.substring(1);
+    // Dashboard siempre visible para todos los usuarios autenticados
+    if (item.href === "/") {
+      return true;
+    }
+    const pantallaId = item.href.substring(1);
     return tienePermiso(pantallaId);
   });
 
@@ -243,9 +222,15 @@ export function MainLayout({ children }: MainLayoutProps) {
 
       {/* Dialog de búsqueda */}
       <CommandDialog open={openSearch} onOpenChange={setOpenSearch}>
-        <CommandInput placeholder="Buscar funcionalidad..." />
+        <CommandInput placeholder="Buscar funcionalidad... (escribe o haz clic)" />
         <CommandList>
-          <CommandEmpty>No se encontraron resultados.</CommandEmpty>
+          <CommandEmpty>
+            <div className="flex flex-col items-center gap-2 py-4">
+              <Search className="h-8 w-8 text-muted-foreground/50" />
+              <p>No se encontraron resultados.</p>
+              <p className="text-xs text-muted-foreground">Intenta con otro término de búsqueda</p>
+            </div>
+          </CommandEmpty>
           {(() => {
             // Combinar navegación y funcionalidades para búsqueda
             const allItems = [
@@ -265,9 +250,13 @@ export function MainLayout({ children }: MainLayoutProps) {
               })),
             ];
 
-            // Filtrar por permisos
+            // Filtrar por permisos (Dashboard siempre visible)
             const filtered = allItems.filter((item) => {
-              const pantallaId = item.href === "/" ? "dashboard" : item.href.substring(1);
+              // Dashboard siempre visible para todos los usuarios autenticados
+              if (item.href === "/") {
+                return true;
+              }
+              const pantallaId = item.href.substring(1);
               return tienePermiso(pantallaId);
             });
 
@@ -283,6 +272,7 @@ export function MainLayout({ children }: MainLayoutProps) {
             return Object.entries(grouped).map(([href, items]) => {
               const pantalla = navigation.find((n) => n.href === href);
               const pantallaName = pantalla?.name || href;
+              const PantallaIcon = pantalla?.icon;
               
               return (
                 <CommandGroup key={href} heading={pantallaName}>
@@ -294,9 +284,19 @@ export function MainLayout({ children }: MainLayoutProps) {
                         navigate(item.href);
                         setOpenSearch(false);
                       }}
+                      className="gap-2"
                     >
-                      {item.icon && <item.icon className="mr-2 h-4 w-4" />}
-                      <span>{item.name}</span>
+                      {item.icon ? (
+                        <item.icon className="h-4 w-4 text-muted-foreground" />
+                      ) : PantallaIcon ? (
+                        <PantallaIcon className="h-4 w-4 text-muted-foreground/50" />
+                      ) : null}
+                      <span className="flex-1">{item.name}</span>
+                      {item.type === "pantalla" && (
+                        <span className="text-xs text-muted-foreground bg-muted px-1.5 py-0.5 rounded">
+                          Pantalla
+                        </span>
+                      )}
                     </CommandItem>
                   ))}
                 </CommandGroup>

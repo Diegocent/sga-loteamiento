@@ -1,13 +1,14 @@
 from flask import Blueprint, jsonify
 from models import db, Lote, Cliente, Venta, Cobranza, Cuota
 from auth import token_required
+from utils.permisos import permiso_required
 from datetime import datetime, date, timedelta
 from sqlalchemy import func, and_
 
 dashboard_bp = Blueprint('dashboard', __name__, url_prefix='/api/dashboard')
 
 @dashboard_bp.route('/estadisticas', methods=['GET'])
-@token_required
+@permiso_required('dashboard', 'listar')
 def get_estadisticas(current_user):
     """GET /api/dashboard/estadisticas - Obtiene estadísticas para el dashboard"""
     

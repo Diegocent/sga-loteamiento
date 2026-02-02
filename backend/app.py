@@ -185,6 +185,15 @@ def create_app():
                     admin_verificado.set_password('admin123')
                     db.session.commit()
                     print("[OK] Contrasena del admin corregida")
+        
+        # Iniciar scheduler de backups automáticos (solo si es SQLite)
+        try:
+            db_uri = app.config.get('SQLALCHEMY_DATABASE_URI', '')
+            if db_uri.startswith('sqlite:///'):
+                from utils.backup_scheduler import iniciar_scheduler_backup
+                iniciar_scheduler_backup(app)
+        except Exception as e:
+            print(f"[WARNING] No se pudo iniciar el scheduler de backups: {e}")
     
     return app
 

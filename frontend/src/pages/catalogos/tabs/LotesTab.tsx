@@ -270,7 +270,7 @@ export function LotesTab({ catalogos, permisos }: LotesTabProps) {
               <DataGrid
                 rows={lotes}
                 columns={getLotesColumnsFor(lotesColumns)}
-                pageSizeOptions={[10, 25, 50]}
+                pageSizeOptions={[10, 25, 50, 100]}
                 disableRowSelectionOnClick
                 localeText={esGridLocale}
               />

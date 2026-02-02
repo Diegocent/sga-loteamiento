@@ -190,7 +190,7 @@ export function CobradoresTab({ catalogos, permisos }: CobradoresTabProps) {
               <DataGrid
                 rows={cobradores}
                 columns={getColumnsFor("cobradores", cobradoresColumns)}
-                pageSizeOptions={[10, 25, 50]}
+                pageSizeOptions={[10, 25, 50, 100]}
                 disableRowSelectionOnClick
                 localeText={esGridLocale}
               />

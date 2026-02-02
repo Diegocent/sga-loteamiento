@@ -101,15 +101,6 @@ export function Login() {
             <Button type="submit" className="w-full" disabled={loading}>
               {loading ? "Iniciando sesión..." : "Iniciar Sesión"}
             </Button>
-
-            <div className="text-center text-sm text-muted-foreground">
-              <p>
-                Usuario demo: <strong>admin</strong>
-              </p>
-              <p>
-                Contraseña: <strong>admin123</strong>
-              </p>
-            </div>
           </form>
         </CardContent>
       </Card>

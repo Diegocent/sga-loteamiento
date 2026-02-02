@@ -1,6 +1,7 @@
 from flask import Blueprint, request, jsonify
 from models import db, Cobranza, Cuota, Venta, Cliente, CierreCaja, ConfiguracionSistema
-from auth import token_required, supervisor_required
+from auth import token_required
+from utils.permisos import permiso_required
 from datetime import datetime, date
 from sqlalchemy.orm import joinedload
 import logging
@@ -101,7 +102,7 @@ def _obtener_siguiente_numero_factura():
 cobranzas_bp = Blueprint('cobranzas', __name__, url_prefix='/api/cobranzas')
 
 @cobranzas_bp.route('', methods=['GET'])
-@token_required
+@permiso_required('cobranzas', 'listar')
 def get_cobranzas(current_user):
     """GET /api/cobranzas - Lista todas las cobranzas"""
     from models import Lote, Manzana, Fraccion
@@ -171,7 +172,7 @@ def get_cobranzas(current_user):
     return jsonify(resultado), 200
 
 @cobranzas_bp.route('', methods=['POST'])
-@token_required
+@permiso_required('cobranzas', 'agregar')
 def create_cobranza(current_user):
     """POST /api/cobranzas - Registra nueva cobranza"""
     try:
@@ -275,7 +276,7 @@ def create_cobranza(current_user):
         return jsonify({'error': f'Error al crear la cobranza: {str(e)}'}), 500
 
 @cobranzas_bp.route('/cuotas-vencidas', methods=['GET'])
-@token_required
+@permiso_required('cobranzas', 'listar')
 def get_cuotas_vencidas(current_user):
     """GET /api/cobranzas/cuotas-vencidas - Obtiene cuotas pendientes y venta activa"""
     fraccion_id = request.args.get('fraccion_id', type=int)
@@ -433,7 +434,7 @@ def get_cuotas_vencidas(current_user):
 #     return jsonify({'error': 'Este endpoint está deprecado. Use /cuotas-vencidas con fracción-manzana-lote'}), 410
 
 @cobranzas_bp.route('/registrar-multiple', methods=['POST'])
-@token_required
+@permiso_required('cobranzas', 'agregar')
 def registrar_cobranzas_multiples(current_user):
     """POST /api/cobranzas/registrar-multiple - Registra múltiples cuotas (puede incluir pago adelantado)"""
     try:
@@ -891,7 +892,7 @@ def registrar_cobranzas_multiples(current_user):
         return jsonify({'error': f'Error al procesar la solicitud: {str(e)}'}), 500
 
 @cobranzas_bp.route('/pago-adelantado', methods=['POST'])
-@token_required
+@permiso_required('cobranzas', 'agregar')
 def registrar_pago_adelantado(current_user):
     """POST /api/cobranzas/pago-adelantado - Registra un pago adelantado que se descuenta de próximas cuotas"""
     data = request.get_json()
@@ -1049,7 +1050,7 @@ def registrar_pago_adelantado(current_user):
     }), 201
 
 @cobranzas_bp.route('/<int:cobranza_id>/anular', methods=['POST'])
-@token_required
+@permiso_required('cobranzas', 'editar')
 def anular_cobranza(current_user, cobranza_id):
     """POST /api/cobranzas/<cobranza_id>/anular - Anula una cobranza y restaura el estado de la cuota"""
     cobranza = Cobranza.query.get(cobranza_id)

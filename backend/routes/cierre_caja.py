@@ -1,15 +1,16 @@
 from flask import Blueprint, request, jsonify
 from models import db, CierreCaja, Cobranza, Usuario, Cuota, Venta
-from auth import token_required, admin_required
+from auth import token_required
+from utils.permisos import permiso_required
 from datetime import datetime, date
 from sqlalchemy.orm import joinedload
 
 cierre_caja_bp = Blueprint('cierre_caja', __name__, url_prefix='/api/cierre-caja')
 
 @cierre_caja_bp.route('', methods=['POST'])
-@admin_required
+@permiso_required('cierre-caja', 'agregar')
 def crear_cierre_caja(current_user):
-    """POST /api/cierre-caja - Ejecuta cierre de caja (solo admin)"""
+    """POST /api/cierre-caja - Ejecuta cierre de caja"""
     data = request.get_json()
     
     # Obtener TODAS las cobranzas pendientes sin cierre (no solo las de hoy)
@@ -64,7 +65,7 @@ def crear_cierre_caja(current_user):
         return jsonify({'error': f'Error al crear el cierre de caja: {str(e)}'}), 500
 
 @cierre_caja_bp.route('/ultimo', methods=['GET'])
-@token_required
+@permiso_required('cierre-caja', 'listar')
 def get_ultimo_cierre(current_user):
     """GET /api/cierre-caja/ultimo - Obtiene último cierre realizado"""
     cierre = CierreCaja.query.order_by(CierreCaja.fecha_cierre.desc()).first()
@@ -75,7 +76,7 @@ def get_ultimo_cierre(current_user):
     return jsonify(cierre.to_dict()), 200
 
 @cierre_caja_bp.route('/planilla/<int:numero_planilla>', methods=['GET'])
-@admin_required
+@permiso_required('cierre-caja', 'ver')
 def get_planilla(current_user, numero_planilla):
     """GET /api/cierre-caja/planilla/<numero_planilla> - Obtiene planilla para imprimir"""
     try:
@@ -143,7 +144,7 @@ def get_planilla(current_user, numero_planilla):
         return jsonify({'error': f'Error al obtener la planilla: {str(e)}'}), 500
 
 @cierre_caja_bp.route('/pendientes', methods=['GET'])
-@admin_required
+@permiso_required('cierre-caja', 'listar')
 def get_pendientes(current_user):
     """GET /api/cierre-caja/pendientes - Cobranzas sin asignar a un cierre"""
     cobranzas = Cobranza.query.filter(Cobranza.cierre_caja_id == None).order_by(Cobranza.fecha_cobro.asc()).all()
@@ -160,7 +161,7 @@ def get_pendientes(current_user):
     }), 200
 
 @cierre_caja_bp.route('', methods=['GET'])
-@admin_required
+@permiso_required('cierre-caja', 'listar')
 def get_cierres(current_user):
     """GET /api/cierre-caja - Lista todos los cierres de caja"""
     cierres = CierreCaja.query.order_by(CierreCaja.fecha_cierre.desc()).all()

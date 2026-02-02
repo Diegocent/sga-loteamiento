@@ -227,14 +227,23 @@ const cobranzasColumns: GridColDef[] = [
   },
 ]
 
+interface PermisosCobranzas {
+  listar: boolean
+  agregar: boolean
+  ver: boolean
+  editar: boolean
+  eliminar: boolean
+}
+
 interface ListaCobranzasProps {
   cobranzas: any[]
   loading: boolean
   onCobranzaAnulada?: () => void
   showNotification: (type: "success" | "error", message?: string, title?: string) => void
+  permisos?: PermisosCobranzas
 }
 
-export function ListaCobranzas({ cobranzas, loading, onCobranzaAnulada, showNotification }: ListaCobranzasProps) {
+export function ListaCobranzas({ cobranzas, loading, onCobranzaAnulada, showNotification, permisos }: ListaCobranzasProps) {
   const [selectedCobranza, setSelectedCobranza] = useState<any | null>(null)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [anulando, setAnulando] = useState(false)
@@ -288,7 +297,7 @@ export function ListaCobranzas({ cobranzas, loading, onCobranzaAnulada, showNoti
           <DataGrid
               rows={cobranzasConHandlers}
             columns={cobranzasColumns}
-            pageSizeOptions={[10, 25, 50]}
+            pageSizeOptions={[10, 25, 50, 100]}
             disableRowSelectionOnClick
             localeText={esGridLocale}
             loading={loading}

@@ -2,6 +2,8 @@
 // Este archivo contiene funciones preparadas para conectar con tu API
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:5000/api"
+// Solo en desarrollo: evita ruido en consola que puede afectar rendimiento e interfaz
+const DEBUG_NETWORK = import.meta.env.DEV && !!import.meta.env.VITE_DEBUG_NETWORK
 
 import { useAuthStore } from "@/store/authStore"
 
@@ -59,7 +61,9 @@ class ApiService {
     }, timeout);
 
     try {
-      console.log('[ApiService] Realizando petición:', { method: options.method || 'GET', url });
+      if (DEBUG_NETWORK) {
+        console.log('[ApiService] Realizando petición:', { method: options.method || 'GET', url });
+      }
       const response = await fetch(url, {
         ...config,
         signal: controller.signal
@@ -87,12 +91,14 @@ class ApiService {
           /* ignore parse errors */
         }
 
-        console.error('[ApiService] Error en petición:', {
-          url,
-          status: response.status,
-          statusText: response.statusText,
-          errorBody
-        });
+        if (DEBUG_NETWORK) {
+          console.error('[ApiService] Error en petición:', {
+            url,
+            status: response.status,
+            statusText: response.statusText,
+            errorBody
+          });
+        }
 
         const errMessage =
           (errorBody && (errorBody.error || errorBody.message || null)) ||
@@ -113,21 +119,21 @@ class ApiService {
       // Manejar respuestas vacías (204 No Content)
       const contentType = response.headers.get('content-type');
       if (response.status === 204 || !contentType || !contentType.includes('application/json')) {
-        // Si es 204 o no hay contenido JSON, retornar un objeto vacío o mensaje de éxito
-        console.log('[ApiService] Respuesta exitosa (sin contenido):', { url, status: response.status });
         return { message: 'Operación exitosa' };
       }
       
       const data = await response.json()
-      console.log('[ApiService] Respuesta exitosa:', { url, dataKeys: Object.keys(data || {}) });
       return data
     } catch (error: any) {
       clearTimeout(timeoutId);
-      console.error('[ApiService] Error en request:', { url, error });
+      if (DEBUG_NETWORK) {
+        console.error('[ApiService] Error en request:', { url, error });
+      }
       
-      // Si es un error de timeout, no desloguear - solo mostrar error
       if (error?.name === 'AbortError' || error?.message?.includes('timeout')) {
-        console.warn('[ApiService] Timeout en petición, pero NO deslogueando', { url });
+        if (DEBUG_NETWORK) {
+          console.warn('[ApiService] Timeout en petición, pero NO deslogueando', { url });
+        }
         throw new Error('La petición tardó demasiado tiempo. El servidor puede estar ocupado. Por favor, intente nuevamente.');
       }
       
@@ -157,16 +163,14 @@ class ApiService {
         ));
       
       if (!isLoginRequest && isAuthError && !isConnectionError) {
-        // Solo desloguear si es un error de autenticación real (no de conexión)
         if (this.getAuthToken()) {
-          console.warn('[ApiService] Error de autenticación. Deslogueando usuario...');
+          if (DEBUG_NETWORK) {
+            console.warn('[ApiService] Error de autenticación. Deslogueando usuario...');
+          }
           this.handleLogout()
         }
-      } else if (isConnectionError) {
-        // Para errores de conexión, solo loguear pero NO desloguear
-        console.warn('[ApiService] Error de conexión con el backend. El servidor puede estar temporalmente no disponible.');
-        // No desloguear - el usuario puede seguir trabajando cuando el backend vuelva
       }
+      // isConnectionError: no desloguear, no loguear en consola para no interferir con la interfaz
       
       throw error
     }
@@ -449,8 +453,12 @@ class ApiService {
     return this.getClientesAtrasados(fechaCorte, fraccionId, incluirTelefono, incluirDireccion)
   }
 
-  async getComisionVendedores() {
-    return this.request('/reportes/comision-vendedores')
+  async getComisionVendedores(fechaDesde?: string, fechaHasta?: string) {
+    const params = new URLSearchParams()
+    if (fechaDesde) params.append('fecha_desde', fechaDesde)
+    if (fechaHasta) params.append('fecha_hasta', fechaHasta)
+    const queryString = params.toString()
+    return this.request(`/reportes/comision-vendedores${queryString ? '?' + queryString : ''}`)
   }
 
   async getSaldoFraccion(fraccionId?: number, fechaCorte?: string) {
@@ -667,6 +675,67 @@ class ApiService {
       method: "POST",
       body: JSON.stringify({ backup_en_nube: backupEnNube }),
     })
+  }
+
+  async restaurarBackup(archivo: File): Promise<any> {
+    const formData = new FormData();
+    formData.append('backup_file', archivo);
+    
+    const token = this.getAuthToken();
+    const response = await fetch(`${this.baseURL}/configuracion/restore`, {
+      method: "POST",
+      headers: {
+        'Authorization': `Bearer ${token}`,
+      },
+      body: formData,
+    });
+
+    if (!response.ok) {
+      const error = await response.json();
+      throw new Error(error.error || 'Error al restaurar backup');
+    }
+
+    return response.json();
+  }
+
+  async programarTareaBackup(): Promise<any> {
+    return this.request("/configuracion/backup/programar-tarea", {
+      method: "POST",
+    });
+  }
+
+  async getEstadoTareaBackup(): Promise<any> {
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      const result = await invoke("get_estado_tarea_backup_windows");
+      return result as any;
+    } catch (_e) {
+      // Sin Tauri o comando no disponible: usar API del backend
+      return this.request("/configuracion/backup/estado-tarea");
+    }
+  }
+
+  async editarTareaBackup(hora_backup: string, backup_automatico: string): Promise<any> {
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      const result = await invoke("editar_tarea_backup_windows", {
+        hora: hora_backup,
+        frecuencia: backup_automatico,
+      }) as { mensaje?: string; error?: string };
+      if (result?.error) {
+        throw new Error(result.error);
+      }
+      return result ?? { mensaje: "Horario actualizado correctamente" };
+    } catch (e: any) {
+      const msg = e?.message ?? e?.toString?.() ?? (typeof e === "string" ? e : JSON.stringify(e));
+      if (DEBUG_NETWORK) {
+        console.warn("[ApiService] editar_tarea_backup_windows:", e);
+      }
+      if (/permisos|actualizar|Windows|Hora|denied|Acceso|Error al/i.test(msg)) {
+        throw new Error(msg);
+      }
+      return this.request("/configuracion/backup/editar-tarea", { method: "POST" });
+    }
   }
 
   async getSiguienteNumeroFactura() {

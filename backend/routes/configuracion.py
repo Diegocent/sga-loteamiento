@@ -4,8 +4,10 @@ from auth import token_required, admin_required
 from datetime import datetime
 import json
 import os
+import logging
 
 configuracion_bp = Blueprint('configuracion', __name__, url_prefix='/api/configuracion')
+logger = logging.getLogger(__name__)
 
 def _get_config(clave, default=None):
     """Obtiene un valor de configuración"""
@@ -392,6 +394,543 @@ def ejecutar_backup(current_user):
             'error': f'Error al realizar backup: {str(e)}',
             'traceback': traceback.format_exc()
         }), 500
+
+@configuracion_bp.route('/restore', methods=['POST'])
+@admin_required
+def restaurar_backup(current_user):
+    """POST /api/configuracion/restore - Restaura base de datos desde un backup"""
+    import os
+    import zipfile
+    import shutil
+    from flask import current_app
+    
+    try:
+        # Verificar que se subió un archivo
+        if 'backup_file' not in request.files:
+            return jsonify({'error': 'No se proporcionó archivo de backup'}), 400
+        
+        archivo = request.files['backup_file']
+        
+        if archivo.filename == '':
+            return jsonify({'error': 'No se seleccionó ningún archivo'}), 400
+        
+        if not archivo.filename.endswith('.zip'):
+            return jsonify({'error': 'El archivo debe ser un backup en formato ZIP'}), 400
+        
+        # Obtener ruta de la base de datos
+        db_uri = current_app.config.get('SQLALCHEMY_DATABASE_URI', '')
+        
+        # Solo restaurar si es SQLite
+        if not db_uri.startswith('sqlite:///'):
+            return jsonify({'error': 'La restauración solo está disponible para SQLite'}), 400
+        
+        # Extraer ruta del archivo SQLite
+        db_path = db_uri.replace('sqlite:///', '')
+        if not os.path.isabs(db_path):
+            app_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            db_path = os.path.join(app_dir, db_path)
+        
+        # Crear directorio temporal para extraer el backup
+        import tempfile
+        temp_dir = tempfile.mkdtemp()
+        
+        try:
+            # Guardar archivo temporalmente
+            backup_temp = os.path.join(temp_dir, archivo.filename)
+            archivo.save(backup_temp)
+            
+            # Extraer el ZIP
+            with zipfile.ZipFile(backup_temp, 'r') as zipf:
+                # Verificar que contiene db.sqlite
+                if 'db.sqlite' not in zipf.namelist():
+                    return jsonify({'error': 'El archivo de backup no contiene db.sqlite'}), 400
+                
+                # Hacer backup de la base de datos actual antes de restaurar
+                timestamp_respaldo = datetime.now().strftime('%Y%m%d_%H%M%S')
+                if os.path.exists(db_path):
+                    respaldo_actual = f"{db_path}.respaldo_antes_restore_{timestamp_respaldo}"
+                    shutil.copy2(db_path, respaldo_actual)
+                    print(f"[RESTORE] Respaldo de BD actual creado: {respaldo_actual}")
+                
+                # Extraer archivos del backup
+                zipf.extractall(temp_dir)
+                
+                # Copiar db.sqlite a la ubicación final
+                db_temp = os.path.join(temp_dir, 'db.sqlite')
+                if os.path.exists(db_temp):
+                    # Cerrar todas las conexiones a la BD antes de reemplazar
+                    db.session.close()
+                    
+                    # Reemplazar la base de datos
+                    shutil.copy2(db_temp, db_path)
+                    
+                    # Eliminar archivos WAL y SHM si existen (para empezar limpio)
+                    for ext in ['-wal', '-shm']:
+                        wal_path = db_path + ext
+                        if os.path.exists(wal_path):
+                            try:
+                                os.remove(wal_path)
+                            except:
+                                pass
+                    
+                    # Si el backup incluye archivos WAL/SHM, copiarlos también
+                    for ext in ['-wal', '-shm']:
+                        wal_temp = os.path.join(temp_dir, f'db.sqlite{ext}')
+                        if os.path.exists(wal_temp):
+                            shutil.copy2(wal_temp, db_path + ext)
+            
+            return jsonify({
+                'mensaje': 'Backup restaurado correctamente',
+                'fecha': datetime.now().isoformat(),
+                'respaldo_anterior': f"db.sqlite.respaldo_antes_restore_{timestamp_respaldo}"
+            }), 200
+            
+        finally:
+            # Limpiar directorio temporal
+            try:
+                shutil.rmtree(temp_dir)
+            except:
+                pass
+        
+    except zipfile.BadZipFile:
+        return jsonify({'error': 'El archivo no es un ZIP válido'}), 400
+    except Exception as e:
+        import traceback
+        return jsonify({
+            'error': f'Error al restaurar backup: {str(e)}',
+            'traceback': traceback.format_exc()
+        }), 500
+
+@configuracion_bp.route('/backup/programar-tarea', methods=['POST'])
+@admin_required
+def programar_tarea_backup(current_user):
+    """POST /api/configuracion/backup/programar-tarea - Crea o actualiza la tarea programada de Windows"""
+    import subprocess
+    import sys
+    import platform
+    import logging
+    
+    logger = logging.getLogger(__name__)
+    
+    try:
+        # Solo disponible en Windows
+        if platform.system() != 'Windows':
+            return jsonify({
+                'error': 'La programación de tareas solo está disponible en Windows',
+                'sistema': platform.system()
+            }), 400
+        
+        # Obtener configuración de backup
+        frecuencia = _get_config('backup_automatico', 'diario')
+        hora_backup = _get_config('hora_backup', '02:00')
+        ubicacion_backup = _get_config('ubicacion_backup', '')
+        
+        logger.info(f"[BACKUP_TAREA] Configuración: frecuencia={frecuencia}, hora={hora_backup}, ubicacion={ubicacion_backup}")
+        
+        # Nombre de la tarea
+        task_name = 'SGA-Loteamiento-Backup'
+        
+        # Si frecuencia es "manual", eliminar la tarea programada
+        if frecuencia == 'manual':
+            try:
+                # Usar PowerShell para eliminar
+                ps_delete = f'Unregister-ScheduledTask -TaskName "{task_name}" -Confirm:$false -ErrorAction SilentlyContinue'
+                subprocess.run(
+                    ['powershell', '-ExecutionPolicy', 'Bypass', '-Command', ps_delete],
+                    capture_output=True,
+                    text=True
+                )
+            except Exception as del_err:
+                logger.warning(f"[BACKUP_TAREA] No se pudo eliminar tarea: {del_err}")
+            
+            return jsonify({
+                'mensaje': 'Tarea programada eliminada (modo manual seleccionado)',
+                'frecuencia': frecuencia
+            }), 200
+        
+        # Obtener rutas
+        backend_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        backup_script = os.path.join(backend_dir, 'backup_standalone.py')
+        db_path = os.path.join(backend_dir, 'db.sqlite')
+        
+        # Verificar que el script existe
+        if not os.path.exists(backup_script):
+            return jsonify({
+                'error': f'No se encontró el script de backup',
+                'detalle': 'El archivo backup_standalone.py debe existir en la carpeta backend'
+            }), 400
+        
+        # Si no hay ubicación configurada, usar carpeta de backups
+        if not ubicacion_backup:
+            ubicacion_backup = os.path.join(backend_dir, 'backups')
+        
+        # Asegurar que el directorio de backups existe
+        if not os.path.exists(ubicacion_backup):
+            os.makedirs(ubicacion_backup, exist_ok=True)
+        
+        # Obtener la ruta de Python
+        python_exe = sys.executable
+        
+        # Usar pythonw para que no muestre ventana
+        pythonw_exe = python_exe.replace('python.exe', 'pythonw.exe')
+        if not os.path.exists(pythonw_exe):
+            pythonw_exe = python_exe
+        
+        # SOLUCIÓN: Crear archivo .bat en ubicación corta para evitar límite de schtasks
+        # Usar carpeta del usuario que tiene ruta más corta
+        user_home = os.path.expanduser('~')
+        sga_folder = os.path.join(user_home, '.sga-backup')
+        if not os.path.exists(sga_folder):
+            os.makedirs(sga_folder, exist_ok=True)
+        
+        bat_file = os.path.join(sga_folder, 'backup.bat')
+        bat_content = f'''@echo off
+cd /d "{backend_dir}"
+"{pythonw_exe}" "{backup_script}" --db-path "{db_path}" --output-dir "{ubicacion_backup}"
+'''
+        
+        with open(bat_file, 'w', encoding='utf-8') as f:
+            f.write(bat_content)
+        
+        logger.info(f"[BACKUP_TAREA] Archivo BAT creado: {bat_file}")
+        
+        # Usar PowerShell para crear la tarea (sin límites de longitud)
+        hora_parts = hora_backup.split(':')
+        hora = hora_parts[0] if hora_parts else '02'
+        minuto = hora_parts[1] if len(hora_parts) > 1 else '00'
+        
+        # Mapear frecuencia a trigger de PowerShell
+        if frecuencia == 'diario':
+            trigger_ps = f'New-ScheduledTaskTrigger -Daily -At "{hora}:{minuto}"'
+        elif frecuencia == 'semanal':
+            trigger_ps = f'New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday -At "{hora}:{minuto}"'
+        elif frecuencia == 'mensual':
+            trigger_ps = f'New-ScheduledTaskTrigger -Weekly -WeeksInterval 4 -DaysOfWeek Monday -At "{hora}:{minuto}"'
+        else:
+            trigger_ps = f'New-ScheduledTaskTrigger -Daily -At "{hora}:{minuto}"'
+        
+        # Script PowerShell para crear la tarea
+        ps_script = f'''
+$taskName = "{task_name}"
+$batPath = "{bat_file.replace(chr(92), chr(92)+chr(92))}"
+
+# Eliminar tarea existente si existe
+Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
+
+# Crear acción
+$action = New-ScheduledTaskAction -Execute $batPath
+
+# Crear trigger
+$trigger = {trigger_ps}
+
+# Crear configuración
+$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
+
+# Registrar tarea
+Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Settings $settings -Description "Backup automático de SGA Loteamiento"
+'''
+        
+        logger.info(f"[BACKUP_TAREA] Ejecutando PowerShell para crear tarea")
+        
+        result = subprocess.run(
+            ['powershell', '-ExecutionPolicy', 'Bypass', '-Command', ps_script],
+            capture_output=True,
+            text=True
+        )
+        
+        logger.info(f"[BACKUP_TAREA] Resultado: code={result.returncode}, stdout={result.stdout}, stderr={result.stderr}")
+        
+        # PowerShell puede retornar 0 incluso con errores, verificar stderr
+        if result.returncode == 0 and 'error' not in result.stderr.lower():
+            _set_config('tarea_backup_programada', 'true', 'boolean', 'Tarea de backup programada en Windows')
+            _set_config('fecha_programacion_backup', datetime.now().isoformat(), 'string', 'Fecha de última programación')
+            
+            return jsonify({
+                'mensaje': 'Tarea programada creada correctamente',
+                'tarea': task_name,
+                'frecuencia': frecuencia,
+                'hora': hora_backup,
+                'ubicacion': ubicacion_backup,
+                'archivo_bat': bat_file
+            }), 200
+        else:
+            error_msg = result.stderr or result.stdout or 'Error desconocido'
+            
+            if 'Access' in error_msg or 'denied' in error_msg or 'Acceso' in error_msg:
+                return jsonify({
+                    'error': 'Se requieren permisos de administrador',
+                    'detalle': 'Ejecute la aplicación como administrador para crear la tarea programada',
+                    'stderr': error_msg
+                }), 403
+            
+            return jsonify({
+                'error': f'Error al crear la tarea programada',
+                'detalle': error_msg,
+                'returncode': result.returncode
+            }), 500
+            
+    except Exception as e:
+        import traceback
+        error_trace = traceback.format_exc()
+        logger.error(f"[BACKUP_TAREA] Excepción: {e}")
+        logger.error(error_trace)
+        return jsonify({
+            'error': f'Error al programar tarea: {str(e)}',
+            'traceback': error_trace
+        }), 500
+
+
+def _query_scheduled_task_windows(task_name):
+    """
+    Consulta si existe la tarea programada en Windows.
+    Usa ruta completa a schtasks y encoding correcto para funcionar desde la app instalada (Tauri).
+    """
+    import subprocess
+    import sys
+    
+    # Ruta completa a schtasks (en app instalada el PATH puede estar vacío)
+    schtasks_exe = 'schtasks.exe'
+    for candidate in (os.environ.get('SystemRoot'), 'C:\\Windows', 'C:/Windows'):
+        if candidate:
+            path = os.path.join(candidate, 'System32', 'schtasks.exe')
+            if os.path.isfile(path):
+                schtasks_exe = path
+                break
+    
+    args = [schtasks_exe, '/query', '/tn', task_name, '/fo', 'LIST', '/v']
+    # No usar CREATE_NO_WINDOW: schtasks puede no escribir en stdout si no hay consola
+    creationflags = 0
+
+    # Encoding Windows (español suele ser cp1252)
+    encoding = 'cp1252' if sys.platform == 'win32' else 'utf-8'
+
+    try:
+        result = subprocess.run(
+            args,
+            capture_output=True,
+            timeout=10,
+            creationflags=creationflags,
+        )
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        # Fallback: ejecutar vía cmd para tener PATH completo
+        result = subprocess.run(
+            ['cmd', '/c', 'schtasks', '/query', '/tn', task_name, '/fo', 'LIST', '/v'],
+            capture_output=True,
+            timeout=10,
+            creationflags=creationflags,
+        )
+    
+    if result.returncode != 0:
+        stderr = result.stderr.decode(encoding, errors='replace') if result.stderr else ''
+        logger.warning(
+            '[backup/estado-tarea] schtasks returncode=%s stderr=%r',
+            result.returncode, stderr[:500]
+        )
+        return None
+
+    try:
+        output = result.stdout.decode(encoding, errors='replace')
+    except Exception as e:
+        logger.warning('[backup/estado-tarea] decode error: %s', e)
+        return None
+
+    if not output.strip():
+        # stdout vacío con returncode 0: intentar vía cmd (mejor contexto de consola)
+        logger.info('[backup/estado-tarea] stdout vacío, reintentando vía cmd')
+        result = subprocess.run(
+            ['cmd', '/c', 'schtasks', '/query', '/tn', task_name, '/fo', 'LIST', '/v'],
+            capture_output=True,
+            timeout=10,
+            creationflags=0,
+        )
+        if result.returncode != 0 or not result.stdout:
+            logger.warning('[backup/estado-tarea] cmd fallback: returncode=%s len(stdout)=%s',
+                          result.returncode, len(result.stdout or b''))
+            return None
+        output = result.stdout.decode(encoding, errors='replace')
+    
+    # Parsear salida (español e inglés)
+    proxima = ''
+    ultima = ''
+    estado = 'Listo'
+    
+    for line in output.split('\n'):
+        line = line.strip()
+        lower = line.lower()
+        # Próxima ejecución (es: "Próxima vez de ejecución", en: "Next Run Time")
+        if ('pr' in lower and 'ejecuci' in lower and 'xima' in lower) or ('next' in lower and 'run' in lower):
+            parts = line.split(':', 1)
+            if len(parts) > 1:
+                proxima = parts[1].strip()
+        # Última/Último tiempo de ejecución (es) o Last Run Time (en)
+        elif ('ltim' in lower and 'ejecuci' in lower) or ('last' in lower and 'run' in lower):
+            parts = line.split(':', 1)
+            if len(parts) > 1:
+                ultima = parts[1].strip()
+                if not ultima or ultima in ('N/D', 'N/A') or 'nunca' in lower or 'never' in lower:
+                    ultima = ''
+        # Estado (es: "Estado", en: "Status")
+        elif 'estado' in lower or ('status' in lower and ':' in line):
+            parts = line.split(':', 1)
+            if len(parts) > 1:
+                estado = parts[1].strip()
+    
+    return {
+        'existe': True,
+        'nombre': task_name,
+        'estado': estado,
+        'proxima_ejecucion': proxima,
+        'ultima_ejecucion': ultima,
+        'resultado_ultimo': ''
+    }
+
+
+@configuracion_bp.route('/backup/estado-tarea', methods=['GET'])
+@token_required
+def estado_tarea_backup(current_user):
+    """GET /api/configuracion/backup/estado-tarea - Obtiene el estado de la tarea programada"""
+    import platform
+    
+    try:
+        if platform.system() != 'Windows':
+            return jsonify({
+                'existe': False,
+                'sistema': platform.system(),
+                'mensaje': 'Las tareas programadas solo están disponibles en Windows'
+            }), 200
+        
+        task_name = 'SGA-Loteamiento-Backup'
+        # Probar con barra inicial primero (schtasks muestra "\SGA-Loteamiento-Backup") y luego sin barra
+        for name in ('\\' + task_name, task_name):
+            info = _query_scheduled_task_windows(name)
+            if info:
+                break
+        else:
+            info = None
+        
+        if info:
+            return jsonify(info), 200
+        
+        return jsonify({
+            'existe': False,
+            'mensaje': 'La tarea programada no existe. Ejecute crear_tarea_backup.bat como Administrador.'
+        }), 200
+        
+    except Exception as e:
+        return jsonify({
+            'existe': False,
+            'error': str(e)
+        }), 200
+
+
+@configuracion_bp.route('/backup/editar-tarea', methods=['POST'])
+@admin_required
+def editar_tarea_backup(current_user):
+    """POST /api/configuracion/backup/editar-tarea - Edita la hora/frecuencia de la tarea programada existente"""
+    import subprocess
+    import platform
+    import logging
+    
+    logger = logging.getLogger(__name__)
+    
+    try:
+        if platform.system() != 'Windows':
+            return jsonify({
+                'error': 'La edición de tareas solo está disponible en Windows'
+            }), 400
+        
+        task_name = 'SGA-Loteamiento-Backup'
+        
+        # Obtener configuración de backup
+        frecuencia = _get_config('backup_automatico', 'diario')
+        hora_backup = _get_config('hora_backup', '02:00')
+        
+        logger.info(f"[EDITAR_TAREA] Editando tarea: frecuencia={frecuencia}, hora={hora_backup}")
+        
+        # Verificar que la tarea existe
+        ps_check = f'Get-ScheduledTask -TaskName "{task_name}" -ErrorAction SilentlyContinue'
+        check_result = subprocess.run(
+            ['powershell', '-ExecutionPolicy', 'Bypass', '-Command', ps_check],
+            capture_output=True,
+            text=True
+        )
+        
+        if task_name not in check_result.stdout:
+            return jsonify({
+                'error': 'La tarea no existe. Primero debe crearla ejecutando crear_tarea_backup.bat como administrador.',
+                'existe': False
+            }), 400
+        
+        # Parsear hora
+        hora_parts = hora_backup.split(':')
+        hora = hora_parts[0] if hora_parts else '02'
+        minuto = hora_parts[1] if len(hora_parts) > 1 else '00'
+        
+        # Mapear frecuencia a trigger de PowerShell
+        if frecuencia == 'diario':
+            trigger_ps = f'New-ScheduledTaskTrigger -Daily -At "{hora}:{minuto}"'
+        elif frecuencia == 'semanal':
+            trigger_ps = f'New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday -At "{hora}:{minuto}"'
+        elif frecuencia == 'mensual':
+            trigger_ps = f'New-ScheduledTaskTrigger -Monthly -DaysOfMonth 1 -At "{hora}:{minuto}"'
+        else:
+            trigger_ps = f'New-ScheduledTaskTrigger -Daily -At "{hora}:{minuto}"'
+        
+        # Script PowerShell para actualizar solo el trigger
+        ps_script = f'''
+$taskName = "{task_name}"
+$trigger = {trigger_ps}
+
+# Actualizar el trigger de la tarea existente
+Set-ScheduledTask -TaskName $taskName -Trigger $trigger
+if ($?) {{
+    @{{ success = $true; mensaje = "Tarea actualizada correctamente" }} | ConvertTo-Json
+}} else {{
+    @{{ success = $false; error = "No se pudo actualizar la tarea" }} | ConvertTo-Json
+}}
+'''
+        
+        result = subprocess.run(
+            ['powershell', '-ExecutionPolicy', 'Bypass', '-Command', ps_script],
+            capture_output=True,
+            text=True
+        )
+        
+        logger.info(f"[EDITAR_TAREA] Resultado: code={result.returncode}, stdout={result.stdout}, stderr={result.stderr}")
+        
+        if result.returncode == 0:
+            try:
+                response_data = json.loads(result.stdout.strip())
+                if response_data.get('success'):
+                    return jsonify({
+                        'mensaje': 'Horario de backup actualizado correctamente',
+                        'frecuencia': frecuencia,
+                        'hora': hora_backup
+                    }), 200
+            except json.JSONDecodeError:
+                pass
+        
+        # Si llegamos aquí, hubo un error
+        error_msg = result.stderr or result.stdout or 'Error desconocido'
+        
+        if 'Access' in error_msg or 'denied' in error_msg or 'Acceso' in error_msg:
+            return jsonify({
+                'error': 'Se requieren permisos de administrador para editar la tarea',
+                'detalle': 'Ejecute la aplicación como administrador'
+            }), 403
+        
+        return jsonify({
+            'error': f'Error al editar la tarea: {error_msg}'
+        }), 500
+        
+    except Exception as e:
+        import traceback
+        logger.error(f"[EDITAR_TAREA] Excepción: {e}")
+        logger.error(traceback.format_exc())
+        return jsonify({
+            'error': f'Error al editar tarea: {str(e)}'
+        }), 500
+
 
 @configuracion_bp.route('/numerador-factura/siguiente', methods=['GET'])
 @token_required

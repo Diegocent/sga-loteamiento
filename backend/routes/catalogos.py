@@ -1,8 +1,13 @@
 from flask import Blueprint, request, jsonify
 from sqlalchemy.exc import IntegrityError
 from datetime import datetime, date
+import logging
+import traceback
 from models import db, Fraccion, Manzana, Lote, Cliente, Vendedor, Cobrador, TipoComision, Usuario, Pais, Interes, Venta, Cobranza, CierreCaja
-from auth import token_required, admin_required, supervisor_required
+from auth import token_required, admin_required
+from utils.permisos import permiso_required
+
+logger = logging.getLogger(__name__)
 
 def ensure_unique_initials(model_class, initials, exclude_id=None):
     """Helper: Ensure initials are unique for the given model.
@@ -59,14 +64,14 @@ def _parse_date(val):
 # ============ FRACCIONES ============
 
 @catalogos_bp.route('/fracciones', methods=['GET'])
-@token_required
+@permiso_required('fracciones', 'listar')
 def get_fracciones(current_user):
     """GET /api/catalogos/fracciones - Lista todas las fracciones"""
     fracciones = Fraccion.query.all()
     return jsonify([f.to_dict() for f in fracciones]), 200
 
 @catalogos_bp.route('/fracciones', methods=['POST'])
-@supervisor_required
+@permiso_required('fracciones', 'agregar')
 def create_fraccion(current_user):
     """POST /api/catalogos/fracciones - Crea nueva fracción"""
     data = request.get_json()
@@ -124,14 +129,14 @@ def create_fraccion(current_user):
     return jsonify(fraccion.to_dict()), 201
 
 @catalogos_bp.route('/fracciones/<int:id>', methods=['GET'])
-@token_required
+@permiso_required('fracciones', 'ver')
 def get_fraccion(current_user, id):
     """GET /api/catalogos/fracciones/<id> - Obtiene detalles de fracción"""
     fraccion = Fraccion.query.get_or_404(id)
     return jsonify(fraccion.to_dict()), 200
 
 @catalogos_bp.route('/fracciones/<int:id>', methods=['PUT'])
-@supervisor_required
+@permiso_required('fracciones', 'editar')
 def update_fraccion(current_user, id):
     """PUT /api/catalogos/fracciones/<id> - Actualiza fracción"""
     fraccion = Fraccion.query.get_or_404(id)
@@ -173,7 +178,7 @@ def update_fraccion(current_user, id):
     return jsonify(fraccion.to_dict()), 200
 
 @catalogos_bp.route('/fracciones/<int:id>', methods=['DELETE'])
-@admin_required
+@permiso_required('fracciones', 'eliminar')
 def delete_fraccion(current_user, id):
     """DELETE /api/catalogos/fracciones/<id> - Elimina fracción"""
     fraccion = Fraccion.query.get_or_404(id)
@@ -184,7 +189,7 @@ def delete_fraccion(current_user, id):
 # ============ LOTES ============
 
 @catalogos_bp.route('/lotes', methods=['GET'])
-@token_required
+@permiso_required('lotes', 'listar')
 def get_lotes(current_user):
     """GET /api/catalogos/lotes - Lista todos los lotes"""
     lotes = Lote.query.all()
@@ -192,7 +197,7 @@ def get_lotes(current_user):
 
 
 @catalogos_bp.route('/lotes', methods=['POST'])
-@supervisor_required
+@permiso_required('lotes', 'agregar')
 def create_lote(current_user):
     """POST /api/catalogos/lotes - Crea nuevo lote"""
     data = request.get_json()
@@ -268,7 +273,7 @@ def create_lote(current_user):
 
 
 @catalogos_bp.route('/lotes/<int:id>', methods=['GET'])
-@token_required
+@permiso_required('lotes', 'ver')
 def get_lote(current_user, id):
     """GET /api/catalogos/lotes/<id> - Obtiene detalle de lote"""
     lote = Lote.query.get_or_404(id)
@@ -276,7 +281,7 @@ def get_lote(current_user, id):
 
 
 @catalogos_bp.route('/lotes/<int:id>', methods=['PUT'])
-@supervisor_required
+@permiso_required('lotes', 'editar')
 def update_lote(current_user, id):
     """PUT /api/catalogos/lotes/<id> - Actualiza lote"""
     lote = Lote.query.get_or_404(id)
@@ -387,7 +392,7 @@ def update_lote(current_user, id):
 
 
 @catalogos_bp.route('/lotes/<int:id>', methods=['DELETE'])
-@admin_required
+@permiso_required('lotes', 'eliminar')
 def delete_lote(current_user, id):
     """DELETE /api/catalogos/lotes/<id> - Elimina lote"""
     lote = Lote.query.get_or_404(id)
@@ -398,14 +403,14 @@ def delete_lote(current_user, id):
 # ============ CLIENTES ============
 
 @catalogos_bp.route('/clientes', methods=['GET'])
-@token_required
+@permiso_required('clientes', 'listar')
 def get_clientes(current_user):
     """GET /api/catalogos/clientes - Lista todos los clientes"""
     clientes = Cliente.query.all()
     return jsonify([c.to_dict() for c in clientes]), 200
 
 @catalogos_bp.route('/clientes', methods=['POST'])
-@token_required
+@permiso_required('clientes', 'agregar')
 def create_cliente(current_user):
     """POST /api/catalogos/clientes - Crea nuevo cliente"""
     data = request.get_json()
@@ -468,7 +473,7 @@ def create_cliente(current_user):
 
 
 @catalogos_bp.route('/paises', methods=['GET'])
-@token_required
+@permiso_required('paises', 'listar')
 def get_paises(current_user):
     """GET /api/catalogos/paises - Lista todos los paises"""
     paises = Pais.query.order_by(Pais.nombre).all()
@@ -476,7 +481,7 @@ def get_paises(current_user):
 
 
 @catalogos_bp.route('/paises', methods=['POST'])
-@supervisor_required
+@permiso_required('paises', 'agregar')
 def create_pais(current_user):
     """POST /api/catalogos/paises - Crea nuevo pais"""
     data = request.get_json()
@@ -491,7 +496,7 @@ def create_pais(current_user):
 
 
 @catalogos_bp.route('/paises/<int:id>', methods=['DELETE'])
-@admin_required
+@permiso_required('paises', 'eliminar')
 def delete_pais(current_user, id):
     """DELETE /api/catalogos/paises/<id> - Elimina pais"""
     pais = Pais.query.get_or_404(id)
@@ -503,7 +508,7 @@ def delete_pais(current_user, id):
 # ============ INTERESES ============
 
 @catalogos_bp.route('/intereses', methods=['GET'])
-@token_required
+@permiso_required('intereses', 'listar')
 def get_intereses(current_user):
     """GET /api/catalogos/intereses - Lista todos los intereses"""
     intereses = Interes.query.filter_by(activo=True).order_by(Interes.porcentaje).all()
@@ -511,7 +516,7 @@ def get_intereses(current_user):
 
 
 @catalogos_bp.route('/intereses', methods=['POST'])
-@supervisor_required
+@permiso_required('intereses', 'agregar')
 def create_interes(current_user):
     """POST /api/catalogos/intereses - Crea nuevo interes"""
     data = request.get_json()
@@ -540,7 +545,7 @@ def create_interes(current_user):
 
 
 @catalogos_bp.route('/intereses/<int:id>', methods=['DELETE'])
-@admin_required
+@permiso_required('intereses', 'eliminar')
 def delete_interes(current_user, id):
     """DELETE /api/catalogos/intereses/<id> - Elimina interes"""
     interes = Interes.query.get_or_404(id)
@@ -549,14 +554,14 @@ def delete_interes(current_user, id):
     return '', 204
 
 @catalogos_bp.route('/clientes/<int:id>', methods=['GET'])
-@token_required
+@permiso_required('clientes', 'ver')
 def get_cliente(current_user, id):
     """GET /api/catalogos/clientes/<id> - Obtiene detalles de cliente"""
     cliente = Cliente.query.get_or_404(id)
     return jsonify(cliente.to_dict()), 200
 
 @catalogos_bp.route('/clientes/<int:id>', methods=['PUT'])
-@token_required
+@permiso_required('clientes', 'editar')
 def update_cliente(current_user, id):
     """PUT /api/catalogos/clientes/<id> - Actualiza cliente"""
     cliente = Cliente.query.get_or_404(id)
@@ -606,7 +611,7 @@ def update_cliente(current_user, id):
     return jsonify(cliente.to_dict()), 200
 
 @catalogos_bp.route('/clientes/<int:id>', methods=['DELETE'])
-@supervisor_required
+@permiso_required('clientes', 'eliminar')
 def delete_cliente(current_user, id):
     """DELETE /api/catalogos/clientes/<id> - Elimina cliente"""
     cliente = Cliente.query.get_or_404(id)
@@ -617,14 +622,14 @@ def delete_cliente(current_user, id):
 # ============ VENDEDORES ============
 
 @catalogos_bp.route('/vendedores', methods=['GET'])
-@token_required
+@permiso_required('vendedores', 'listar')
 def get_vendedores(current_user):
     """GET /api/catalogos/vendedores - Lista todos los vendedores"""
     vendedores = Vendedor.query.all()
     return jsonify([v.to_dict() for v in vendedores]), 200
 
 @catalogos_bp.route('/vendedores', methods=['POST'])
-@supervisor_required
+@permiso_required('vendedores', 'agregar')
 def create_vendedor(current_user):
     """POST /api/catalogos/vendedores - Crea nuevo vendedor"""
     data = request.get_json()
@@ -674,14 +679,14 @@ def create_vendedor(current_user):
 
 
 @catalogos_bp.route('/vendedores/<int:id>', methods=['GET'])
-@token_required
+@permiso_required('vendedores', 'ver')
 def get_vendedor(current_user, id):
     """GET /api/catalogos/vendedores/<id> - Obtiene detalles de vendedor"""
     vendedor = Vendedor.query.get_or_404(id)
     return jsonify(vendedor.to_dict()), 200
 
 @catalogos_bp.route('/vendedores/<int:id>', methods=['PUT'])
-@supervisor_required
+@permiso_required('vendedores', 'editar')
 def update_vendedor(current_user, id):
     """PUT /api/catalogos/vendedores/<id> - Actualiza vendedor"""
     vendedor = Vendedor.query.get_or_404(id)
@@ -705,7 +710,7 @@ def update_vendedor(current_user, id):
 
 
 @catalogos_bp.route('/vendedores/<int:id>', methods=['DELETE'])
-@supervisor_required
+@permiso_required('vendedores', 'eliminar')
 def delete_vendedor(current_user, id):
     """DELETE /api/catalogos/vendedores/<id> - Elimina vendedor"""
     vendedor = Vendedor.query.get_or_404(id)
@@ -717,14 +722,14 @@ def delete_vendedor(current_user, id):
 # ============ COBRADORES ============
 
 @catalogos_bp.route('/cobradores', methods=['GET'])
-@token_required
+@permiso_required('cobradores', 'listar')
 def get_cobradores(current_user):
     """GET /api/catalogos/cobradores - Lista todos los cobradores"""
     cobradores = Cobrador.query.all()
     return jsonify([c.to_dict() for c in cobradores]), 200
 
 @catalogos_bp.route('/cobradores', methods=['POST'])
-@supervisor_required
+@permiso_required('cobradores', 'agregar')
 def create_cobrador(current_user):
     """POST /api/catalogos/cobradores - Crea nuevo cobrador"""
     data = request.get_json()
@@ -775,14 +780,14 @@ def create_cobrador(current_user):
 
 
 @catalogos_bp.route('/cobradores/<int:id>', methods=['GET'])
-@token_required
+@permiso_required('cobradores', 'ver')
 def get_cobrador(current_user, id):
     """GET /api/catalogos/cobradores/<id> - Obtiene detalles de cobrador"""
     cobrador = Cobrador.query.get_or_404(id)
     return jsonify(cobrador.to_dict()), 200
 
 @catalogos_bp.route('/cobradores/<int:id>', methods=['PUT'])
-@supervisor_required
+@permiso_required('cobradores', 'editar')
 def update_cobrador(current_user, id):
     """PUT /api/catalogos/cobradores/<id> - Actualiza cobrador"""
     cobrador = Cobrador.query.get_or_404(id)
@@ -806,7 +811,7 @@ def update_cobrador(current_user, id):
 
 
 @catalogos_bp.route('/cobradores/<int:id>', methods=['DELETE'])
-@supervisor_required
+@permiso_required('cobradores', 'eliminar')
 def delete_cobrador(current_user, id):
     """DELETE /api/catalogos/cobradores/<id> - Elimina cobrador"""
     cobrador = Cobrador.query.get_or_404(id)
@@ -816,7 +821,7 @@ def delete_cobrador(current_user, id):
 
 
 @catalogos_bp.route('/tipos-comision/<int:id>', methods=['GET'])
-@token_required
+@permiso_required('tipos-comision', 'ver')
 def get_tipo_comision(current_user, id):
     """GET /api/catalogos/tipos-comision/<id> - Obtiene detalle de tipo de comisión"""
     tipo = TipoComision.query.get_or_404(id)
@@ -824,7 +829,7 @@ def get_tipo_comision(current_user, id):
 
 
 @catalogos_bp.route('/tipos-comision', methods=['GET'])
-@token_required
+@permiso_required('tipos-comision', 'listar')
 def get_tipos_comision(current_user):
     """GET /api/catalogos/tipos-comision - Lista todos los tipos de comisión"""
     tipos = TipoComision.query.order_by(TipoComision.id.desc()).all()
@@ -832,7 +837,7 @@ def get_tipos_comision(current_user):
 
 
 @catalogos_bp.route('/tipos-comision', methods=['POST'])
-@supervisor_required
+@permiso_required('tipos-comision', 'agregar')
 def create_tipo_comision(current_user):
     """POST /api/catalogos/tipos-comision - Crea nuevo tipo de comisión"""
     data = request.get_json() or {}
@@ -924,7 +929,7 @@ def create_tipo_comision(current_user):
     return jsonify(tipo.to_dict()), 201
 
 @catalogos_bp.route('/tipos-comision/<int:id>', methods=['PUT'])
-@supervisor_required
+@permiso_required('tipos-comision', 'editar')
 def update_tipo_comision(current_user, id):
     """PUT /api/catalogos/tipos-comision/<id> - Actualiza tipo de comisión"""
     tipo = TipoComision.query.get_or_404(id)
@@ -994,7 +999,7 @@ def update_tipo_comision(current_user, id):
         return jsonify({'error': 'Error al actualizar TipoComision', 'detail': str(e)}), 500
 
 @catalogos_bp.route('/tipos-comision/<int:id>', methods=['DELETE'])
-@admin_required
+@permiso_required('tipos-comision', 'eliminar')
 def delete_tipo_comision(current_user, id):
     """DELETE /api/catalogos/tipos-comision/<id> - Elimina tipo de comisión"""
     tipo = TipoComision.query.get_or_404(id)
@@ -1005,22 +1010,22 @@ def delete_tipo_comision(current_user, id):
 # ============ USUARIOS ============
 
 @catalogos_bp.route('/usuarios', methods=['GET'])
-@admin_required
+@permiso_required('usuarios', 'listar')
 def get_usuarios(current_user):
-    """GET /api/catalogos/usuarios - Lista todos los usuarios (solo admin)"""
+    """GET /api/catalogos/usuarios - Lista todos los usuarios"""
     usuarios = Usuario.query.all()
     return jsonify([u.to_dict() for u in usuarios]), 200
 
 
 @catalogos_bp.route('/usuarios/<int:id>', methods=['GET'])
-@admin_required
+@permiso_required('usuarios', 'ver')
 def get_usuario(current_user, id):
-    """GET /api/catalogos/usuarios/<id> - Obtiene detalle de usuario (solo admin)"""
+    """GET /api/catalogos/usuarios/<id> - Obtiene detalle de usuario"""
     usuario = Usuario.query.get_or_404(id)
     return jsonify(usuario.to_dict()), 200
 
 @catalogos_bp.route('/usuarios', methods=['POST'])
-@admin_required
+@permiso_required('usuarios', 'agregar')
 def create_usuario(current_user):
     """POST /api/catalogos/usuarios - Crea nuevo usuario"""
     try:
@@ -1049,15 +1054,21 @@ def create_usuario(current_user):
         if Usuario.query.filter_by(usuario=usuario_input.strip()).first():
             return jsonify({'errors': {'usuario': 'El nombre de usuario ya está en uso'}}), 400
         
-        # Check unique cedula
+        # Validar nombre obligatorio
+        nombre = data.get('nombre')
+        if not nombre or not nombre.strip():
+            return jsonify({'errors': {'nombre': 'El nombre es obligatorio'}}), 400
+        
+        # Validar cedula obligatoria
         cedula = data.get('cedula')
-        if cedula:
-            cedula = cedula.strip() if isinstance(cedula, str) else str(cedula).strip()
-            if cedula:  # Solo verificar si después de strip no está vacío
-                if Usuario.query.filter_by(cedula=cedula).first():
-                    return jsonify({'errors': {'cedula': 'Cédula ya registrada'}}), 400
-            else:
-                cedula = None  # Si después de strip está vacío, usar None
+        if not cedula or (isinstance(cedula, str) and not cedula.strip()):
+            return jsonify({'errors': {'cedula': 'La cédula es obligatoria'}}), 400
+        
+        cedula = cedula.strip() if isinstance(cedula, str) else str(cedula).strip()
+        
+        # Check unique cedula
+        if Usuario.query.filter_by(cedula=cedula).first():
+            return jsonify({'errors': {'cedula': 'Cédula ya registrada'}}), 400
 
         # Crear el usuario
         usuario = Usuario(
@@ -1088,31 +1099,47 @@ def create_usuario(current_user):
         return jsonify({'error': 'Error al crear usuario', 'detail': str(e)}), 500
 
 @catalogos_bp.route('/usuarios/<int:id>', methods=['PUT'])
-@admin_required
+@token_required
 def update_usuario(current_user, id):
     """PUT /api/catalogos/usuarios/<id> - Actualiza usuario"""
     usuario = Usuario.query.get_or_404(id)
     data = request.get_json()
     errors = {}
 
-    # Check unique cedula if changed
-    if 'cedula' in data:
-        new_cedula = data.get('cedula')
-        if new_cedula and new_cedula != usuario.cedula:
-            if Usuario.query.filter_by(cedula=new_cedula).first():
-                errors['cedula'] = 'Cédula ya registrada'
-
-    # password: solo actualizar si se proporciona y no está vacío
+    # Verificar si se está intentando cambiar la contraseña
     password_to_update = None
     if 'password' in data:
         password = data.get('password')
         if password and isinstance(password, str) and password.strip():
+            # Solo administradores pueden cambiar contraseñas
+            if current_user.nivel_acceso != 1:
+                return jsonify({'error': 'Solo administradores pueden cambiar contraseñas'}), 403
+            
             password_trimmed = password.strip()
             if len(password_trimmed) < 6:
                 errors['password'] = 'La contraseña debe tener al menos 6 caracteres'
             else:
                 # Guardar la contraseña para actualizarla después de validar todo
                 password_to_update = password_trimmed
+
+    # Validar nombre obligatorio
+    if 'nombre' in data:
+        nombre = data.get('nombre')
+        if not nombre or (isinstance(nombre, str) and not nombre.strip()):
+            errors['nombre'] = 'El nombre es obligatorio'
+
+    # Validar cedula obligatoria y única
+    if 'cedula' in data:
+        new_cedula = data.get('cedula')
+        # Verificar que no esté vacía
+        if not new_cedula or (isinstance(new_cedula, str) and not new_cedula.strip()):
+            errors['cedula'] = 'La cédula es obligatoria'
+        else:
+            new_cedula = new_cedula.strip() if isinstance(new_cedula, str) else str(new_cedula).strip()
+            # Verificar unicidad si cambió
+            if new_cedula != usuario.cedula:
+                if Usuario.query.filter_by(cedula=new_cedula).first():
+                    errors['cedula'] = 'Cédula ya registrada por otro usuario'
 
     # usuario (login) should not be changed via update — reject attempts explicitly
     if 'usuario' in data:
@@ -1142,9 +1169,14 @@ def update_usuario(current_user, id):
     try:
         # apply password last (will hash) - solo si se proporcionó y pasó validación
         if password_to_update:
-            print(f"[UPDATE_USUARIO] Actualizando contraseña para usuario ID {id} ({usuario.usuario})")
-            usuario.set_password(password_to_update)
-            print(f"[UPDATE_USUARIO] Contraseña actualizada. Hash: {usuario.password_hash[:50]}...")
+            logger.info(f"[UPDATE_USUARIO] Actualizando contraseña para usuario ID {id} ({usuario.usuario})")
+            try:
+                usuario.set_password(password_to_update)
+                logger.info(f"[UPDATE_USUARIO] Contraseña actualizada exitosamente")
+            except Exception as pwd_error:
+                logger.error(f"[UPDATE_USUARIO] Error al hashear contraseña: {pwd_error}")
+                logger.error(traceback.format_exc())
+                return jsonify({'error': 'Error al procesar la contraseña', 'detail': str(pwd_error)}), 500
 
         for key, value in data.items():
             if key == 'password' or key == 'usuario':
@@ -1159,10 +1191,13 @@ def update_usuario(current_user, id):
                     elif key == 'iniciales':
                         setattr(usuario, key, ensure_unique_initials(Usuario, value, exclude_id=id))
                     elif key == 'cedula':
-                        setattr(usuario, key, value)
+                        # Limpiar y asignar cédula (ya validamos que no esté vacía)
+                        cedula_clean = value.strip() if isinstance(value, str) else str(value).strip()
+                        setattr(usuario, key, cedula_clean)
                     else:
                         setattr(usuario, key, value)
-                except Exception:
+                except Exception as attr_error:
+                    logger.warning(f"[UPDATE_USUARIO] Error al asignar {key}={value}: {attr_error}")
                     # skip invalid assignments
                     continue
 
@@ -1170,10 +1205,12 @@ def update_usuario(current_user, id):
         return jsonify(usuario.to_dict()), 200
     except Exception as e:
         db.session.rollback()
+        logger.error(f"[UPDATE_USUARIO] Error general: {e}")
+        logger.error(traceback.format_exc())
         return jsonify({'error': 'Error al actualizar usuario', 'detail': str(e)}), 500
 
 @catalogos_bp.route('/usuarios/<int:id>', methods=['DELETE'])
-@admin_required
+@permiso_required('usuarios', 'eliminar')
 def delete_usuario(current_user, id):
     """DELETE /api/catalogos/usuarios/<id> - Elimina usuario"""
     usuario = Usuario.query.get_or_404(id)

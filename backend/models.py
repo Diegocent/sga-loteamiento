@@ -21,10 +21,25 @@ class Usuario(db.Model):
     fecha_creacion = db.Column(db.DateTime, default=datetime.utcnow)
     
     def set_password(self, password):
-        self.password_hash = bcrypt.generate_password_hash(password).decode('utf-8')
+        """Establece la contraseña hasheada. Usa bcrypt o fallback a werkzeug si falla."""
+        try:
+            # Intentar con Flask-Bcrypt
+            self.password_hash = bcrypt.generate_password_hash(password).decode('utf-8')
+        except Exception as e:
+            # Fallback a werkzeug.security si bcrypt falla
+            print(f"[Usuario.set_password] bcrypt falló, usando werkzeug: {e}")
+            from werkzeug.security import generate_password_hash
+            self.password_hash = generate_password_hash(password, method='pbkdf2:sha256')
     
     def verify_password(self, password):
-        return bcrypt.check_password_hash(self.password_hash, password)
+        """Verifica la contraseña. Compatible con bcrypt y werkzeug hashes."""
+        try:
+            # Intentar verificar con bcrypt primero
+            return bcrypt.check_password_hash(self.password_hash, password)
+        except Exception:
+            # Fallback a werkzeug si el hash no es de bcrypt
+            from werkzeug.security import check_password_hash
+            return check_password_hash(self.password_hash, password)
     
     def to_dict(self):
         return {

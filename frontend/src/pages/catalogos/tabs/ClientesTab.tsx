@@ -249,7 +249,7 @@ export function ClientesTab({ catalogos, permisos }: ClientesTabProps) {
               <DataGrid
                 rows={clientes}
                 columns={getColumnsFor("clientes", clientesColumns)}
-                pageSizeOptions={[10, 25, 50]}
+                pageSizeOptions={[10, 25, 50, 100]}
                 disableRowSelectionOnClick
                 localeText={esGridLocale}
               />

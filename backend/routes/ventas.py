@@ -1,13 +1,14 @@
 from flask import Blueprint, request, jsonify
 from models import db, Venta, Cuota, Cliente, Lote, Manzana, Fraccion, Vendedor, TipoComision, Usuario, HistorialVenta, ConfiguracionSistema
-from auth import token_required, supervisor_required
+from auth import token_required
+from utils.permisos import permiso_required
 from datetime import datetime, timedelta, date
 import json
 
 ventas_bp = Blueprint('ventas', __name__, url_prefix='/api/ventas')
 
 @ventas_bp.route('', methods=['GET'])
-@token_required
+@permiso_required('ventas', 'listar')
 def get_ventas(current_user):
     """GET /api/ventas - Lista todas las ventas"""
     # Ordenar por ID descendente (mayor a menor, más reciente primero)
@@ -55,7 +56,7 @@ def get_ventas(current_user):
     return jsonify(ventas_out), 200
 
 @ventas_bp.route('', methods=['POST'])
-@supervisor_required
+@permiso_required('ventas', 'agregar')
 def create_venta(current_user):
     """POST /api/ventas - Crea nueva venta"""
     data = request.get_json()
@@ -624,7 +625,7 @@ def create_venta(current_user):
 
 
 @ventas_bp.route('/<int:id>', methods=['GET'])
-@token_required
+@permiso_required('ventas', 'ver')
 def get_venta(current_user, id):
     """GET /api/ventas/<id> - Obtiene detalles de venta"""
     venta = Venta.query.get_or_404(id)
@@ -668,7 +669,7 @@ def get_venta(current_user, id):
     return jsonify(venta_data), 200
 
 @ventas_bp.route('/<int:id>', methods=['PUT'])
-@supervisor_required
+@permiso_required('ventas', 'editar')
 def update_venta(current_user, id):
     """PUT /api/ventas/<id> - Actualiza venta"""
     venta = Venta.query.get_or_404(id)
@@ -729,7 +730,7 @@ def update_venta(current_user, id):
     return jsonify(venta_dict), 200
 
 @ventas_bp.route('/<int:id>', methods=['DELETE'])
-@supervisor_required
+@permiso_required('ventas', 'eliminar')
 def delete_venta(current_user, id):
     """DELETE /api/ventas/<id> - Elimina venta"""
     venta = Venta.query.get_or_404(id)
@@ -738,7 +739,7 @@ def delete_venta(current_user, id):
     return '', 204
 
 @ventas_bp.route('/lote/<int:fraccion_id>/<int:manzana>/<int:lote>', methods=['GET'])
-@token_required
+@permiso_required('ventas', 'ver')
 def get_lote_por_ubicacion(current_user, fraccion_id, manzana, lote):
     """GET /api/ventas/lote/<fraccion_id>/<manzana>/<lote> - Obtiene lote por ubicación"""
     manzana_obj = Manzana.query.filter_by(fraccion_id=fraccion_id, numero=manzana).first()
@@ -753,7 +754,7 @@ def get_lote_por_ubicacion(current_user, fraccion_id, manzana, lote):
 
 
 @ventas_bp.route('/lote/<int:lote_id>/historial', methods=['GET'])
-@token_required
+@permiso_required('ventas', 'ver')
 def get_historial_lote(current_user, lote_id):
     """GET /api/ventas/lote/<lote_id>/historial - Obtiene historial de ventas de un lote"""
     lote = Lote.query.get_or_404(lote_id)
@@ -810,7 +811,7 @@ def get_historial_lote(current_user, lote_id):
     }), 200
 
 @ventas_bp.route('/<int:id>/historial', methods=['GET'])
-@token_required
+@permiso_required('ventas', 'ver')
 def get_historial_venta(current_user, id):
     """GET /api/ventas/<id>/historial - Obtiene historial de cambios de una venta"""
     venta = Venta.query.get_or_404(id)

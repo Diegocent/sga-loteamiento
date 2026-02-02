@@ -148,14 +148,18 @@ export function FraccionesTab({ catalogos, permisos }: FraccionesTabProps) {
           resolucionMunicipal: currentRecord.resolucion_municipal ?? "",
           fechaResolucion: currentRecord.fecha_resolucion ?? "",
           propietarios: currentRecord.propietarios ?? "",
-          porcentajeComision: currentRecord.porcentaje_comision?.toString() ?? "",
+          porcentajeComision: (currentRecord.comision_administracion || currentRecord.comision_venta || 0).toString(),
           cuotasComision: currentRecord.cuotas_comision ?? "",
           notas: currentRecord.notas ?? "",
         });
         setFraccionDepartamento(currentRecord.departamento ?? "");
         setFraccionDistrito(currentRecord.distrito ?? "");
-        setFraccionPorAdministracion(currentRecord.comision_administracion ?? false);
-        setFraccionPorVenta(currentRecord.comision_venta ?? false);
+        // Si tiene comision_administracion > 0, es por administración
+        // Si tiene comision_venta > 0, es por venta
+        const tieneComisionAdmin = (currentRecord.comision_administracion ?? 0) > 0;
+        const tieneComisionVenta = (currentRecord.comision_venta ?? 0) > 0;
+        setFraccionPorAdministracion(tieneComisionAdmin);
+        setFraccionPorVenta(tieneComisionVenta);
         setActiveFormTab("general");
       }
     }
@@ -245,8 +249,8 @@ export function FraccionesTab({ catalogos, permisos }: FraccionesTabProps) {
       resolucion_municipal: resolucionMunicipal,
       propietarios: propietarios,
       fecha_resolucion: fechaResolucion || null,
-      comision_administracion: fraccionPorAdministracion,
-      comision_venta: fraccionPorVenta,
+      comision_administracion: fraccionPorAdministracion ? Number(formFields.porcentajeComision) || 0 : 0,
+      comision_venta: fraccionPorVenta ? Number(formFields.porcentajeComision) || 0 : 0,
       cuotas_comision: formFields.cuotasComision,
       notas: formFields.notas,
     };
@@ -335,7 +339,7 @@ export function FraccionesTab({ catalogos, permisos }: FraccionesTabProps) {
               <DataGrid
                 rows={fracciones}
                 columns={getColumnsFor("fracciones", fraccionesColumns, permisos)}
-                pageSizeOptions={[10, 25, 50]}
+                pageSizeOptions={[10, 25, 50, 100]}
                 disableRowSelectionOnClick
                 localeText={esGridLocale}
               />

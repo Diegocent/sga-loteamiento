@@ -171,7 +171,7 @@ export function ComisionesTab({ catalogos, permisos }: ComisionesTabProps) {
               <DataGrid
                 rows={comisiones}
                 columns={getColumnsFor("comisiones", comisionesColumns)}
-                pageSizeOptions={[10, 25, 50]}
+                pageSizeOptions={[10, 25, 50, 100]}
                 disableRowSelectionOnClick
                 localeText={esGridLocale}
               />

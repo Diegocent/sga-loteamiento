@@ -138,12 +138,33 @@ def check_and_install_dependencies():
             # Limpiar el backend_dir también
             clean_backend_dir = clean_path(backend_dir)
             
-            # Intentar instalar primero sin --user (para instalación global)
-            # Si falla, intentar con --user
-            install_commands = [
-                [sys.executable, '-m', 'pip', 'install', '-r', requirements_file],
-                [sys.executable, '-m', 'pip', 'install', '-r', requirements_file, '--user']
-            ]
+            # Verificar si hay wheels locales para instalación offline
+            wheels_dir = os.path.join(backend_dir, 'wheels')
+            wheels_dir = clean_path(wheels_dir)
+            has_wheels = os.path.exists(wheels_dir) and os.path.isdir(wheels_dir)
+            
+            if has_wheels:
+                wheels_files = [f for f in os.listdir(wheels_dir) if f.endswith('.whl')]
+                if wheels_files:
+                    logger.info(f"Wheels locales encontrados: {len(wheels_files)} archivos")
+                    print(f"Instalando desde wheels locales ({len(wheels_files)} archivos)...")
+                    # Instalar desde wheels locales (offline)
+                    install_commands = [
+                        [sys.executable, '-m', 'pip', 'install', '--no-index', '--find-links', wheels_dir, '-r', requirements_file],
+                        [sys.executable, '-m', 'pip', 'install', '--no-index', '--find-links', wheels_dir, '-r', requirements_file, '--user']
+                    ]
+                else:
+                    has_wheels = False
+                    logger.warning("Carpeta wheels existe pero está vacía")
+            
+            if not has_wheels:
+                # Intentar instalar desde internet (requiere conexión)
+                logger.info("No se encontraron wheels locales, intentando instalar desde internet...")
+                print("Instalando desde internet (requiere conexión)...")
+                install_commands = [
+                    [sys.executable, '-m', 'pip', 'install', '-r', requirements_file],
+                    [sys.executable, '-m', 'pip', 'install', '-r', requirements_file, '--user']
+                ]
             
             result = None
             for install_cmd in install_commands:

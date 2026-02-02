@@ -11,17 +11,21 @@ export function LogViewer() {
   const [isOpen, setIsOpen] = useState(false);
 
   useEffect(() => {
-    if (isOpen) {
-      loadLogs();
-      // Actualizar logs cada segundo cuando está abierto
-      const interval = setInterval(loadLogs, 1000);
-      return () => clearInterval(interval);
-    }
+    if (!isOpen) return;
+    const loadLogs = () => {
+      const next = logger.getLogs();
+      setLogs(prev => {
+        if (prev.length !== next.length || (prev[prev.length - 1]?.timestamp !== next[next.length - 1]?.timestamp)) {
+          return next;
+        }
+        return prev;
+      });
+    };
+    loadLogs();
+    // Actualizar cada 5 segundos cuando está abierto para no provocar parpadeos
+    const interval = setInterval(loadLogs, 5000);
+    return () => clearInterval(interval);
   }, [isOpen]);
-
-  const loadLogs = () => {
-    setLogs(logger.getLogs());
-  };
 
   const clearLogs = () => {
     logger.clearLogs();
@@ -103,6 +107,8 @@ export function LogViewer() {
     </Card>
   );
 }
+
+
 
 
 

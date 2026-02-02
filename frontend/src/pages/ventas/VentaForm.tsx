@@ -20,14 +20,23 @@ import {
 } from "@/components/ui/dialog"
 import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert"
 
+interface PermisosVentas {
+  listar: boolean
+  agregar: boolean
+  ver: boolean
+  editar: boolean
+  eliminar: boolean
+}
+
 interface VentaFormProps {
   mode: "create" | "view" | "edit"
   ventaData?: any
   onClose: () => void
   onSave: () => void
+  permisos?: PermisosVentas
 }
 
-export function VentaForm({ mode, ventaData, onClose, onSave }: VentaFormProps) {
+export function VentaForm({ mode, ventaData, onClose, onSave, permisos }: VentaFormProps) {
   const [activeTab, setActiveTab] = useState("general")
   const [loading, setLoading] = useState(false)
   const [editMode, setEditMode] = useState(false)

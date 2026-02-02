@@ -111,6 +111,7 @@ def main():
     # Crear directorio si no existe
     if not os.path.exists(backup_dir):
         os.makedirs(backup_dir, exist_ok=True)
+        print(f"Directorio de backup creado: {backup_dir}")
     
     timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
     db_type = detect_database_type(args.db_uri)
@@ -127,9 +128,22 @@ def main():
                     # Ruta relativa, buscar en el directorio del script
                     script_dir = os.path.dirname(os.path.abspath(__file__))
                     db_path = os.path.join(script_dir, db_path)
+                    
+                    # Si no existe, intentar en resources (Tauri)
+                    if not os.path.exists(db_path):
+                        resources_path = os.path.join(script_dir, 'resources', 'db.sqlite')
+                        if os.path.exists(resources_path):
+                            db_path = resources_path
+            
+            if not os.path.exists(db_path):
+                print(f"ERROR: No se encontro la base de datos en: {db_path}")
+                sys.exit(1)
             
             backup_file = backup_sqlite(db_path, backup_dir, timestamp)
             print(f"✓ Backup SQLite realizado: {backup_file}")
+            
+            # Limpiar backups antiguos (mantener solo 30 días)
+            limpiar_backups_antiguos(backup_dir, dias_retener=30)
             
         elif db_type == 'postgresql':
             backup_file = backup_postgresql(args.db_uri, backup_dir, timestamp)
@@ -148,6 +162,39 @@ def main():
         import traceback
         traceback.print_exc()
         sys.exit(1)
+
+def limpiar_backups_antiguos(backup_dir, dias_retener=30):
+    """Elimina backups más antiguos que el número de días especificado"""
+    try:
+        if not os.path.exists(backup_dir):
+            return
+        
+        ahora = datetime.now()
+        archivos_eliminados = 0
+        
+        for archivo in os.listdir(backup_dir):
+            if archivo.startswith('backup_') and archivo.endswith('.zip'):
+                ruta_archivo = os.path.join(backup_dir, archivo)
+                try:
+                    # Extraer fecha del nombre del archivo (backup_YYYYMMDD_HHMMSS.zip)
+                    fecha_str = archivo.replace('backup_', '').replace('.zip', '')
+                    fecha_backup = datetime.strptime(fecha_str, '%Y%m%d_%H%M%S')
+                    
+                    # Calcular días de antigüedad
+                    dias_antiguedad = (ahora - fecha_backup).days
+                    
+                    if dias_antiguedad > dias_retener:
+                        os.remove(ruta_archivo)
+                        archivos_eliminados += 1
+                        print(f"  Eliminado backup antiguo: {archivo} ({dias_antiguedad} días)")
+                except Exception as e:
+                    pass  # Ignorar errores al procesar archivos
+        
+        if archivos_eliminados > 0:
+            print(f"  Limpieza completada: {archivos_eliminados} archivos eliminados")
+            
+    except Exception as e:
+        pass  # Ignorar errores en la limpieza
 
 if __name__ == '__main__':
     main()

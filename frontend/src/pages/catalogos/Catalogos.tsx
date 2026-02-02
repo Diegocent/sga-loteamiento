@@ -14,10 +14,11 @@ import {
   DialogClose,
 } from "@/components/ui/dialog";
 import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
-import { Save, Edit, Check, X } from "lucide-react";
+import { Save, Edit, Check, X, Loader2 } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
 import { useCatalogos } from "./useCatalogos";
 import { usePermisos } from "@/hooks/usePermisos";
+import { AccesoDenegado } from "@/components/AccesoDenegado";
 import { FraccionesTab } from "./tabs/FraccionesTab";
 import { LotesTab } from "./tabs/LotesTab";
 import { ClientesTab } from "./tabs/ClientesTab";
@@ -29,7 +30,7 @@ import type { TabName } from "./types";
 
 export function Catalogos() {
   const catalogos = useCatalogos();
-  const { tienePermiso } = usePermisos();
+  const { obtenerPermisosPantalla, loading: permisosLoading } = usePermisos();
   const {
     activeTab,
     setActiveTab,
@@ -53,25 +54,24 @@ export function Catalogos() {
     openEdit,
   } = catalogos;
 
-  // Verificar permisos para catálogos
-  const permisosCatalogos = {
-    listar: tienePermiso("catalogos", "listar"),
-    agregar: tienePermiso("catalogos", "agregar"),
-    ver: tienePermiso("catalogos", "ver"),
-    editar: tienePermiso("catalogos", "editar"),
-    eliminar: tienePermiso("catalogos", "eliminar"),
-  };
+  // Obtener permisos para catálogos
+  const permisosCatalogos = obtenerPermisosPantalla("catalogos");
 
-  // Si no tiene permiso para listar, mostrar mensaje
-  if (!permisosCatalogos.listar) {
+  // Mostrar loading mientras verificamos permisos
+  if (permisosLoading) {
     return (
-      <div className="space-y-6">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight">Administración de Base de Datos</h1>
-          <p className="text-muted-foreground">No tiene permiso para acceder a esta sección</p>
+      <div className="flex items-center justify-center min-h-[60vh]">
+        <div className="flex flex-col items-center gap-4">
+          <Loader2 className="h-8 w-8 animate-spin text-primary" />
+          <p className="text-muted-foreground">Cargando...</p>
         </div>
       </div>
     );
+  }
+
+  // Si no tiene permiso para listar, mostrar mensaje
+  if (!permisosCatalogos.listar) {
+    return <AccesoDenegado />;
   }
 
   return (

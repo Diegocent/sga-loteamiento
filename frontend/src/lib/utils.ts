@@ -5,12 +5,25 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
-export function formatCurrency(value: number): string {
+export function formatCurrency(value: number | string | null | undefined): string {
+  // Manejar valores null, undefined, NaN o strings vacíos
+  if (value === null || value === undefined || value === "" || value === "NaN") {
+    return "Gs. 0";
+  }
+  
+  // Convertir string a número si es necesario
+  const numValue = typeof value === "string" ? parseFloat(value) : value;
+  
+  // Verificar si es NaN después de la conversión
+  if (isNaN(numValue) || !isFinite(numValue)) {
+    return "Gs. 0";
+  }
+  
   return new Intl.NumberFormat("es-PY", {
     style: "currency",
     currency: "PYG",
     minimumFractionDigits: 0,
-  }).format(value);
+  }).format(numValue);
 }
 
 export function formatNumber(value: number | string | null | undefined): string {

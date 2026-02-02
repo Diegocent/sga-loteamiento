@@ -15,6 +15,8 @@ interface User {
 interface AuthState {
   user: User | null;
   isAuthenticated: boolean;
+  /** Solo true después de que persist haya rehidratado desde localStorage; evita parpadeo a login */
+  _hasHydrated: boolean;
   login: (usuario: string, password: string) => Promise<boolean>;
   logout: () => void;
 }
@@ -36,6 +38,7 @@ export const useAuthStore = create<AuthState>()(
     (set) => ({
       user: null,
       isAuthenticated: false,
+      _hasHydrated: false,
       login: async (usuario: string, password: string) => {
         try {
           const resp: any = await apiService.login(usuario, password);
@@ -74,16 +77,16 @@ export const useAuthStore = create<AuthState>()(
     }),
     {
       name: "auth-storage",
-      // Normalizar el usuario al cargar desde localStorage
       partialize: (state) => ({
         user: state.user ? normalizarUsuario(state.user) : null,
         isAuthenticated: state.isAuthenticated,
       }),
-      // Normalizar al rehidratar desde localStorage
       onRehydrateStorage: () => (state) => {
         if (state?.user) {
           state.user = normalizarUsuario(state.user);
         }
+        // Marcar rehidratación lista para no mostrar login/redirect hasta tener el estado real
+        useAuthStore.setState({ _hasHydrated: true });
       },
     }
   )

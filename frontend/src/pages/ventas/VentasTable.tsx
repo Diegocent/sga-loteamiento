@@ -8,12 +8,20 @@ import { esGridLocale } from "@/lib/gridLocale"
 import { apiService } from "@/services/api"
 import { formatCurrency } from "@/lib/utils"
 import { Plus, Eye, Edit } from "lucide-react"
-import { usePermisos } from "@/hooks/usePermisos"
+
+interface PermisosVentas {
+  listar: boolean
+  agregar: boolean
+  ver: boolean
+  editar: boolean
+  eliminar: boolean
+}
 
 interface VentasTableProps {
   onNewVenta: () => void
   onViewVenta: (venta: any) => void
   onEditVenta?: (venta: any) => void
+  permisos?: PermisosVentas
 }
 
 const ventasColumns: GridColDef[] = [
@@ -95,30 +103,14 @@ const ventasColumns: GridColDef[] = [
   },
 ]
 
-export function VentasTable({ onNewVenta, onViewVenta, onEditVenta }: VentasTableProps) {
-  const { tienePermiso } = usePermisos()
+export function VentasTable({ onNewVenta, onViewVenta, onEditVenta, permisos }: VentasTableProps) {
   const [ventas, setVentas] = useState<any[]>([])
   const [loading, setLoading] = useState(false)
 
-  // Verificar permisos
-  const puedeListar = tienePermiso("ventas", "listar")
-  const puedeAgregar = tienePermiso("ventas", "agregar")
-  const puedeVer = tienePermiso("ventas", "ver")
-  const puedeEditar = tienePermiso("ventas", "editar")
-
-  // Si no tiene permiso para listar, mostrar mensaje
-  if (!puedeListar) {
-    return (
-      <Card>
-        <CardHeader>
-          <CardTitle>Registro de Ventas</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <p className="text-muted-foreground">No tiene permiso para acceder a esta sección</p>
-        </CardContent>
-      </Card>
-    )
-  }
+  // Usar permisos pasados como prop (ya validados en el componente padre)
+  const puedeAgregar = permisos?.agregar ?? true
+  const puedeVer = permisos?.ver ?? true
+  const puedeEditar = permisos?.editar ?? true
 
   const normalizeVentas = async (ventasRaw: any[]) => {
     const ventasArr = (ventasRaw as any[]) || []
@@ -247,7 +239,7 @@ export function VentasTable({ onNewVenta, onViewVenta, onEditVenta }: VentasTabl
                 sortModel: [{ field: 'id', sort: 'desc' }],
               },
             }}
-            pageSizeOptions={[10, 25, 50]}
+            pageSizeOptions={[10, 25, 50, 100]}
           />
         </div>
       </CardContent>

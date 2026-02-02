@@ -2,15 +2,16 @@
 
 import { useState, useEffect } from "react"
 import { Button } from "@/components/ui/button"
-import { Plus, Check, X } from "lucide-react"
+import { Plus, Check, X, Loader2 } from "lucide-react"
 import { apiService } from "@/services/api"
 import { ListaCobranzas } from "./components/ListaCobranzas"
 import { FormularioCobranza } from "./components/FormularioCobranza"
 import { usePermisos } from "@/hooks/usePermisos"
 import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert"
+import { AccesoDenegado } from "@/components/AccesoDenegado"
 
 export function GestionCobranzas() {
-  const { tienePermiso } = usePermisos()
+  const { obtenerPermisosPantalla, loading: permisosLoading } = usePermisos()
   const [showForm, setShowForm] = useState(false)
   const [cobranzas, setCobranzas] = useState<any[]>([])
   const [loading, setLoading] = useState(false)
@@ -46,28 +47,15 @@ export function GestionCobranzas() {
     }, 5000);
   };
 
-  // Verificar permisos
-  const puedeListar = tienePermiso("cobranzas", "listar")
-  const puedeAgregar = tienePermiso("cobranzas", "agregar")
-
-  // Si no tiene permiso para listar, mostrar mensaje
-  if (!puedeListar) {
-    return (
-      <div className="space-y-6">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight">Gestión de Cobranzas</h1>
-          <p className="text-muted-foreground">No tiene permiso para acceder a esta sección</p>
-        </div>
-      </div>
-    )
-  }
+  // Obtener permisos de cobranzas
+  const permisosCobranzas = obtenerPermisosPantalla("cobranzas")
 
   // Cargar cobranzas al montar el componente
   useEffect(() => {
-    if (!showForm) {
+    if (!showForm && !permisosLoading && permisosCobranzas.listar) {
       cargarCobranzas()
     }
-  }, [showForm])
+  }, [showForm, permisosLoading, permisosCobranzas.listar])
 
   const cargarCobranzas = async () => {
     try {
@@ -100,6 +88,23 @@ export function GestionCobranzas() {
   const handleCobranzaGuardada = () => {
     setShowForm(false)
     cargarCobranzas()
+  }
+
+  // Mostrar loading mientras verificamos permisos
+  if (permisosLoading) {
+    return (
+      <div className="flex items-center justify-center min-h-[60vh]">
+        <div className="flex flex-col items-center gap-4">
+          <Loader2 className="h-8 w-8 animate-spin text-primary" />
+          <p className="text-muted-foreground">Cargando...</p>
+        </div>
+      </div>
+    )
+  }
+
+  // Si no tiene permiso para listar, mostrar mensaje
+  if (!permisosCobranzas.listar) {
+    return <AccesoDenegado />
   }
 
   return (
@@ -143,7 +148,7 @@ export function GestionCobranzas() {
           <h1 className="text-3xl font-bold tracking-tight">Gestión de Cobranzas</h1>
           <p className="text-muted-foreground">Registro y consulta de pagos de cuotas</p>
         </div>
-        {!showForm && puedeAgregar && (
+        {!showForm && permisosCobranzas.agregar && (
           <Button onClick={() => setShowForm(true)}>
             <Plus className="mr-2 h-4 w-4" />
             Generar Nuevo Cobro
@@ -157,6 +162,7 @@ export function GestionCobranzas() {
           loading={loading} 
           onCobranzaAnulada={handleCobranzaGuardada}
           showNotification={showNotification}
+          permisos={permisosCobranzas}
         />
       ) : (
         <FormularioCobranza 

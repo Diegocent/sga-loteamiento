@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { useAuthStore } from "@/store/authStore";
 import { ProtectedRoute } from "@/components/ProtectedRoute";
@@ -13,9 +14,30 @@ import { Configuracion } from "@/pages/configuracion/Configuracion";
 
 function App() {
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+  const hasHydrated = useAuthStore((state) => state._hasHydrated);
+
+  // Fallback: si tras 1.5s no se ha rehidratado (p. ej. sin localStorage), mostrar app igualmente
+  useEffect(() => {
+    const t = setTimeout(() => {
+      if (!useAuthStore.getState()._hasHydrated) {
+        useAuthStore.setState({ _hasHydrated: true });
+      }
+    }, 1500);
+    return () => clearTimeout(t);
+  }, []);
+
+  // No decidir rutas ni auth hasta que persist haya rehidratado desde localStorage.
+  // Evita el parpadeo a negro (redirect a login y desmontaje de toda la app).
+  if (!hasHydrated) {
+    return (
+      <div className="min-h-screen w-full bg-background flex items-center justify-center">
+        <div className="h-8 w-8 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+      </div>
+    );
+  }
 
   return (
-    <BrowserRouter>
+    <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
       <Routes>
         <Route
           path="/login"

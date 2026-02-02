@@ -78,9 +78,41 @@ async function addHeader(doc: jsPDF, titulo: string) {
   return yPos + 35; // Retorna la posición Y donde continuar
 }
 
-// Función para agregar el footer (deshabilitada - sin footer)
-function addFooter(doc: jsPDF) {
-  // Footer removido - no se agrega nada
+// Función para agregar el footer con información de generación
+function addFooter(doc: jsPDF, usuario?: string | null) {
+  const pageCount = doc.getNumberOfPages();
+  
+  for (let i = 1; i <= pageCount; i++) {
+    doc.setPage(i);
+    const pageWidth = doc.internal.pageSize.getWidth();
+    const pageHeight = doc.internal.pageSize.getHeight();
+    
+    // Información de generación en la parte inferior
+    doc.setFontSize(7);
+    doc.setFont("helvetica", "normal");
+    doc.setTextColor(100, 100, 100); // Gris
+    
+    const fechaGeneracion = new Date().toLocaleString('es-PY', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit'
+    });
+    
+    let footerText = `Generado el: ${fechaGeneracion}`;
+    if (usuario) {
+      footerText += ` | Usuario: ${usuario}`;
+    }
+    
+    // Alinear a la izquierda en la parte inferior
+    doc.text(footerText, 20, pageHeight - 10);
+    
+    // Número de página
+    doc.text(`Página ${i} de ${pageCount}`, pageWidth - 20, pageHeight - 10, {
+      align: "right"
+    });
+  }
 }
 
 // Función helper para detectar si estamos en Tauri
@@ -574,7 +606,8 @@ export async function generarContratoVenta(datosVenta: any) {
   doc.text("EL VENDEDOR", 45, yPos);
   doc.text("LA COMPRADORA", 130, yPos);
 
-  addFooter(doc);
+  const usuario = datos.usuario || datos.usuarioGenerador || '';
+  addFooter(doc, usuario);
 
   previewAndSavePDF(doc, `Contrato_${datosVenta.numeroVenta}.pdf`);
 }
@@ -586,7 +619,16 @@ export async function generarReporteSaldoPorFraccion(datos: any) {
   let yPos = await addHeader(doc, "Saldo por Fracción");
 
   doc.setFontSize(10);
-  doc.text(`Fracción: ${datos.fraccion || "-"}`, 20, yPos);
+  // Mostrar número y nombre de la fracción
+  let fraccionTexto = "-";
+  if (datos.fraccionNumero || datos.fraccionNombre) {
+    const numero = datos.fraccionNumero || datos.fraccion || "";
+    const nombre = datos.fraccionNombre || "";
+    fraccionTexto = nombre ? `${numero} - ${nombre}` : numero;
+  } else if (datos.fraccion) {
+    fraccionTexto = datos.fraccion.toString();
+  }
+  doc.text(`Fracción: ${fraccionTexto}`, 20, yPos);
   doc.text(
     `Corte: ${datos.fechaCorte || format(new Date(), "dd/MM/yyyy")}`,
     120,
@@ -651,7 +693,8 @@ export async function generarReporteSaldoPorFraccion(datos: any) {
     finalY + 10
   );
 
-  addFooter(doc);
+  const usuario = datos.usuario || datos.usuarioGenerador || '';
+  addFooter(doc, usuario);
   previewAndSavePDF(doc,
     `Saldo_Fraccion_${(datos.fraccion || "fraccion")
       .toString()
@@ -773,7 +816,8 @@ export async function generarPlanPagosPDF(datos: any) {
     });
 
   logger.debug('Agregando footer al PDF');
-  addFooter(doc);
+  const usuario = datos.usuario || datos.usuarioGenerador || '';
+  addFooter(doc, usuario);
   
   const filename = `Plan_Pagos_${format(new Date(), "ddMMyyyy_HHmm")}.pdf`;
   logger.info('Plan de Pagos PDF generado, abriendo previsualización', { filename });
@@ -848,7 +892,8 @@ export async function generarComparativoCobranza(datos: any) {
     yPos = finalY + 20;
   }
 
-  addFooter(doc);
+  const usuario = datos.usuario || datos.usuarioGenerador || '';
+  addFooter(doc, usuario);
   previewAndSavePDF(doc, `Comparativo_Cobranza_${format(new Date(), "ddMMyyyy")}.pdf`);
 }
 
@@ -957,7 +1002,8 @@ export async function generarEstadoCuenta(datos: any) {
   doc.text(`Total Adeudado: ${formatCurrency(totales.totalAdeudado)}`, 25, totalY);
   doc.setTextColor(COLORS.text);
 
-  addFooter(doc);
+  const usuario = datos.usuario || datos.usuarioGenerador || '';
+  addFooter(doc, usuario);
   previewAndSavePDF(doc, `Estado_Cuenta_${datos.cliente.nombre.replace(/\s+/g, '_')}.pdf`);
 }
 
@@ -1058,7 +1104,8 @@ export async function generarPlanillaCaja(cierre: CierreCaja, cobranzas: Pago[])
     doc.text(obsLines, 20, finalY + 16);
   }
 
-  addFooter(doc);
+  const usuario = cierre.usuarioNombre || '';
+  addFooter(doc, usuario);
 
   // Abrir PDF en nueva ventana en lugar de solo descargarlo
   const pdfBlob = doc.output('blob');
@@ -1150,13 +1197,14 @@ export async function generarClientesAtrasados(datos: any) {
   doc.setFont("helvetica", "bold");
   doc.text(`Total a Reclamar: ${formatCurrency(totales.totalReclamar)}`, 25, totalY);
 
-  addFooter(doc);
+  const usuario = datos.usuario || datos.usuarioGenerador || '';
+  addFooter(doc, usuario);
   previewAndSavePDF(doc, `Clientes_Atrasados_${datos.fecha || datos.fechaCorte || format(new Date(), "ddMMyyyy")}.pdf`);
 }
 
 // Generar Liquidación de Comisión por Vendedor
 export async function generarLiquidacionComision(datos: any) {
-  const doc = new jsPDF();
+  const doc = new jsPDF("landscape");
 
   let yPos = await addHeader(doc, "Liquidación de Comisión por Vendedor");
 
@@ -1165,52 +1213,83 @@ export async function generarLiquidacionComision(datos: any) {
   doc.text(`Hasta el: ${datos.fechaHasta}`, 120, yPos);
   yPos += 10;
 
-  doc.setFont("helvetica", "bold");
-  doc.text(`Manzana, Lote y Cliente`, 20, yPos);
-  doc.text(`Cuota`, 100, yPos);
-  doc.text(`%`, 120, yPos);
-  doc.text(`Importe y Cuota`, 140, yPos);
-  doc.text(`Fec. Pago`, 170, yPos);
-  doc.text(`Comisión`, 190, yPos);
-  yPos += 6;
-
-  doc.setFont("helvetica", "normal");
+  // Procesar cada vendedor
   datos.comisiones.forEach((c: any) => {
-    if (yPos > 270) {
+    // Verificar si necesitamos una nueva página
+    if (yPos > 180) {
       doc.addPage();
       yPos = 20;
     }
 
-    doc.text(`${c.vendedor}`, 20, yPos);
-    yPos += 5;
-    doc.text(`${c.fraccion} Emilia ${c.manzana}`, 20, yPos);
-    yPos += 5;
-
-    c.ventas.forEach((v: any) => {
-      doc.text(`${v.manzana}  ${v.lote}  ${v.cliente}`, 25, yPos);
-      doc.text(`${v.cuota}`, 100, yPos);
-      doc.text(`${v.porcentaje}`, 120, yPos);
-      doc.text(formatCurrency(v.importe), 140, yPos);
-      doc.text(`${v.fechaPago}`, 170, yPos);
-      doc.text(formatCurrency(v.comision), 190, yPos);
-      yPos += 5;
-    });
-
-    yPos += 3;
+    // Título del vendedor
     doc.setFont("helvetica", "bold");
-    doc.text(`Total Fracción:`, 140, yPos);
-    doc.text(formatCurrency(c.totalFraccion), 190, yPos);
-    yPos += 5;
-    doc.text(`Total Vendedor:`, 140, yPos);
-    doc.text(formatCurrency(c.totalVendedor), 190, yPos);
-    yPos += 5;
-    doc.text(`Total general:`, 140, yPos);
-    doc.text(formatCurrency(c.totalGeneral), 190, yPos);
-    yPos += 10;
-    doc.setFont("helvetica", "normal");
+    doc.setFontSize(12);
+    doc.text(`${c.vendedor}`, 20, yPos);
+    yPos += 8;
+
+    // Preparar datos de la tabla
+    const tableData = (c.ventas || []).map((v: any) => [
+      `${v.manzana}, ${v.lote} ${v.cliente}`,
+      v.cuota?.toString() || '',
+      `${v.porcentaje}%`,
+      formatCurrency(v.importe),
+      v.fechaPago || '',
+      formatCurrency(v.comision)
+    ]);
+
+    // Crear tabla con autoTable
+    if (tableData.length > 0) {
+      autoTable(doc, {
+        startY: yPos,
+        head: [["Manzana, Lote y Cliente", "Cuota", "%", "Importe y Cuota", "Fec. Pago", "Comisión"]],
+        body: tableData,
+        theme: "grid",
+        headStyles: { fillColor: [200, 200, 200], textColor: [0, 0, 0], fontStyle: "bold", fontSize: 9 },
+        styles: { fontSize: 8 },
+        columnStyles: {
+          0: { halign: "left" },   // Manzana, Lote y Cliente
+          1: { halign: "center" }, // Cuota
+          2: { halign: "center" }, // %
+          3: { halign: "right" },  // Importe y Cuota
+          4: { halign: "center" }, // Fec. Pago
+          5: { halign: "right" }   // Comisión
+        },
+        margin: { left: 20, right: 20 }
+      });
+
+      // Obtener la posición final de la tabla
+      const finalY = (doc as any).lastAutoTable?.finalY || yPos + 20;
+      yPos = finalY + 8;
+    } else {
+      // Si no hay ventas, mostrar mensaje
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(9);
+      doc.text("No hay comisiones registradas para este período", 25, yPos);
+      yPos += 10;
+    }
+
+    // Totales del vendedor
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(9);
+    doc.text(`Total Fracción: ${formatCurrency(c.totalFraccion || 0)}`, 140, yPos);
+    yPos += 6;
+    doc.text(`Total Vendedor: ${formatCurrency(c.totalVendedor || 0)}`, 140, yPos);
+    yPos += 12;
   });
 
-  addFooter(doc);
+  // Total general de todos los vendedores al final (sumar los totales de cada vendedor)
+  const totalGeneralTodos = datos.comisiones.reduce((sum: number, c: any) => sum + (c.totalVendedor || 0), 0);
+  if (yPos > 180) {
+    doc.addPage();
+    yPos = 20;
+  }
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(11);
+  doc.text(`TOTAL GENERAL (TODOS LOS VENDEDORES): ${formatCurrency(totalGeneralTodos)}`, 20, yPos);
+  yPos += 15;
+
+  const usuario = datos.usuario || datos.usuarioGenerador || '';
+  addFooter(doc, usuario);
   previewAndSavePDF(doc, `Liquidacion_Comision_${datos.fechaDesde}_${datos.fechaHasta}.pdf`);
 }
 
@@ -1276,7 +1355,8 @@ export async function generarRegistroLotes(datos: any) {
   doc.setFont("helvetica", "bold");
   doc.text(`Total Pagado: ${formatCurrency(totales.totalPagado)}`, 25, totalY);
 
-  addFooter(doc);
+  const usuario = datos.usuario || datos.usuarioGenerador || '';
+  addFooter(doc, usuario);
   previewAndSavePDF(doc, `Registro_Lotes_${datos.cliente}.pdf`);
 }
 
@@ -1301,7 +1381,7 @@ export async function generarListadoReclamo(datos: any) {
         "Fec. Ult Pago",
         "Ult Pagada",
         "Ult Atras",
-        "Atraso",
+        "Días de Atraso",
         "Importe Cuotas+Iva",
         "Total Pagado",
         "Intereses +Iva",
@@ -1329,7 +1409,8 @@ export async function generarListadoReclamo(datos: any) {
     styles: { fontSize: 6 },
   });
 
-  addFooter(doc);
+  const usuario = datos.usuario || datos.usuarioGenerador || '';
+  addFooter(doc, usuario);
   previewAndSavePDF(doc, `Listado_Reclamo_${datos.fecha}.pdf`);
 }
 
@@ -1398,7 +1479,8 @@ export async function generarVentasPeriodo(datos: any) {
     finalY + 34
   );
 
-  addFooter(doc);
+  const usuario = datos.usuario || datos.usuarioGenerador || '';
+  addFooter(doc, usuario);
   previewAndSavePDF(doc, `Ventas_Periodo_${datos.fechaDesde}_${datos.fechaHasta}.pdf`);
 }
 
@@ -1479,7 +1561,8 @@ export async function generarCobranzasPeriodo(datos: any) {
     finalY + 34
   );
 
-  addFooter(doc);
+  const usuario = datos.usuario || datos.usuarioGenerador || '';
+  addFooter(doc, usuario);
   previewAndSavePDF(doc,
     `Cobranzas_Periodo_${datos.fechaDesde}_${datos.fechaHasta}.pdf`
   );
@@ -1544,7 +1627,8 @@ export async function generarLotesDisponibles(datos: any) {
   doc.setFont("helvetica", "bold");
   doc.text(`Valor Total: ${formatCurrency(totales.valorTotal)}`, 25, totalY);
 
-  addFooter(doc);
+  const usuario = datos.usuario || datos.usuarioGenerador || '';
+  addFooter(doc, usuario);
   previewAndSavePDF(doc, `Consulta_Lotes_${format(new Date(), "ddMMyyyy")}.pdf`);
 }
 
@@ -1605,7 +1689,8 @@ export async function generarConsultaTransferencias(datos: any) {
     finalY + 18
   );
 
-  addFooter(doc);
+  const usuario = datos.usuario || datos.usuarioGenerador || '';
+  addFooter(doc, usuario);
   previewAndSavePDF(doc,
     `Consulta_Transferencias_${format(new Date(), "ddMMyyyy")}.pdf`
   );
@@ -1656,7 +1741,8 @@ export async function generarPlanillaCajaReporte(datos: any) {
   doc.text(`Total General: ${formatCurrency(datos.resumen?.total_cobrado || datos.resumen?.totalGeneral || 0)}`, 20, finalY + 42);
   doc.setFont("helvetica", "normal");
 
-  addFooter(doc);
+  const usuario = datos.usuario || datos.usuarioGenerador || '';
+  addFooter(doc, usuario);
   previewAndSavePDF(doc, `Planilla_Caja_${datos.fecha || format(new Date(), "ddMMyyyy")}.pdf`);
 }
 
@@ -1697,7 +1783,8 @@ export async function generarCobranzasRealizadas(datos: any) {
     styles: { fontSize: 8 },
   });
 
-  addFooter(doc);
+  const usuario = datos.usuario || datos.usuarioGenerador || '';
+  addFooter(doc, usuario);
   previewAndSavePDF(doc, `Cobranzas_Realizadas_${format(new Date(), "ddMMyyyy")}.pdf`);
 }
 
@@ -1740,7 +1827,8 @@ export async function generarConsultaVencimientos(datos: any) {
   doc.text(`Intereses: ${formatCurrency(resumen.totalInteres || 0)}`, 20, finalY + 42);
   doc.text(`Total a pagar: ${formatCurrency(resumen.totalGeneral || 0)}`, 20, finalY + 50);
 
-  addFooter(doc);
+  const usuario = datos.usuario || datos.usuarioGenerador || '';
+  addFooter(doc, usuario);
   previewAndSavePDF(doc, `Consulta_Vencimientos_${format(new Date(), "ddMMyyyy")}.pdf`);
 }
 
@@ -1757,10 +1845,28 @@ export async function generarRendicionPropietario(datos: any) {
   const fechaHasta = datos.fechaHasta?.includes('T')
     ? format(new Date(datos.fechaHasta), 'dd/MM/yyyy')
     : datos.fechaHasta || '';
+  
+  // Mostrar información de la fracción si está disponible
+  if (datos.fraccionNumero || datos.fraccionNombre) {
+    const fraccionTexto = datos.fraccionNombre 
+      ? `${datos.fraccionNumero || ''} ${datos.fraccionNombre}`.trim()
+      : datos.fraccionNumero || '';
+    doc.text(`Fracción: ${fraccionTexto}`, 20, yPos);
+    yPos += 6;
+  }
+  
   doc.text(`Período: ${fechaDesde} al ${fechaHasta}`, 20, yPos);
   yPos += 10;
 
-  for (const rendicion of datos.rendiciones || []) {
+  // Verificar si hay rendiciones
+  const rendiciones = datos.rendiciones || [];
+  if (rendiciones.length === 0) {
+    doc.setFont("helvetica", "normal");
+    doc.text("No se encontraron cobranzas en el período seleccionado.", 20, yPos);
+    yPos += 10;
+  }
+
+  for (const rendicion of rendiciones) {
     if (yPos > 250) {
       doc.addPage();
       yPos = 20;
@@ -1825,7 +1931,8 @@ export async function generarRendicionPropietario(datos: any) {
     yPos = finalY + 110;
   }
 
-  addFooter(doc);
+  const usuario = datos.usuario || datos.usuarioGenerador || '';
+  addFooter(doc, usuario);
   // Usar fechas formateadas para el nombre del archivo
   const fechaDesdeFile = datos.fechaDesde?.replace(/-/g, '') || format(new Date(), "yyyyMMdd");
   const fechaHastaFile = datos.fechaHasta?.replace(/-/g, '') || format(new Date(), "yyyyMMdd");
@@ -1880,7 +1987,8 @@ export async function generarPresupuestoCobranza(datos: any) {
   doc.text(`Intereses: ${formatCurrency(resumen.totalInteres || 0)}`, 20, finalY + 42);
   doc.text(`Total a pagar: ${formatCurrency(resumen.totalGeneral || 0)}`, 20, finalY + 50);
 
-  addFooter(doc);
+  const usuario = datos.usuario || datos.usuarioGenerador || '';
+  addFooter(doc, usuario);
   previewAndSavePDF(doc, `Presupuesto_Cobranza_${datos.mes || format(new Date(), "yyyy-MM")}.pdf`);
 }
 
@@ -1918,7 +2026,8 @@ export async function generarClientesPorFraccion(datos: any) {
     yPos = ((doc as any).lastAutoTable?.finalY || yPos) + 20;
   }
 
-  addFooter(doc);
+  const usuario = datos.usuario || datos.usuarioGenerador || '';
+  addFooter(doc, usuario);
   previewAndSavePDF(doc, `Clientes_Por_Fraccion_${format(new Date(), "ddMMyyyy")}.pdf`);
 }
 
@@ -1947,7 +2056,8 @@ export async function generarConsultaFracciones(datos: any) {
     styles: { fontSize: 8 },
   });
 
-  addFooter(doc);
+  const usuario = datos.usuario || datos.usuarioGenerador || '';
+  addFooter(doc, usuario);
   previewAndSavePDF(doc, `Consulta_Fracciones_${format(new Date(), "ddMMyyyy")}.pdf`);
 }
 
@@ -1979,7 +2089,8 @@ export async function generarCuadroAnualIngresos(datos: any) {
   doc.setFont("helvetica", "bold");
   doc.text(`Total Anual: ${formatCurrency(datos.totalAnual || 0)}`, 20, finalY + 10);
 
-  addFooter(doc);
+  const usuario = datos.usuario || datos.usuarioGenerador || '';
+  addFooter(doc, usuario);
   previewAndSavePDF(doc, `Cuadro_Anual_Ingresos_${datos.anio || new Date().getFullYear()}.pdf`);
 }
 
@@ -2011,6 +2122,7 @@ export async function generarDocumentosCobrar(datos: any) {
     styles: { fontSize: 8 },
   });
 
-  addFooter(doc);
+  const usuario = datos.usuario || datos.usuarioGenerador || '';
+  addFooter(doc, usuario);
   previewAndSavePDF(doc, `Documentos_Cobrar_${format(new Date(), "ddMMyyyy")}.pdf`);
 }

@@ -121,28 +121,8 @@ export function BusquedaRapida({ onBusquedaExitosa, showNotification }: Busqueda
       // El backend espera el ID del lote, no el número
       loteId = loteObj.id
 
-      console.log('[BusquedaRapida] Buscando cuotas vencidas:', {
-        fraccionId,
-        manzana: manzanaNum,
-        loteId,
-        manzanaFromState: manzana,
-        manzanaFromLote: loteObj.manzana,
-        loteObj: {
-          id: loteObj.id,
-          numero: loteObj.numero || loteObj.lote,
-          manzana: loteObj.manzana
-        }
-      });
-
       // Obtener cuotas pendientes y venta activa usando el endpoint único por fracción-manzana-lote
       const respuesta = await apiService.getCuotasVencidas(fraccionId, manzanaNum, loteId)
-      
-      console.log('[BusquedaRapida] Respuesta recibida:', {
-        tieneCuotas: !!respuesta.cuotas,
-        numCuotas: respuesta.cuotas?.length || 0,
-        tieneVenta: !!respuesta.venta,
-        tieneCliente: !!respuesta.cliente
-      });
 
       // El backend devuelve un objeto con cuotas, venta y cliente
       const cuotasData = respuesta.cuotas || []
@@ -180,7 +160,6 @@ export function BusquedaRapida({ onBusquedaExitosa, showNotification }: Busqueda
       // Pasar las cuotas únicas y la venta con cuotas incluidas
       onBusquedaExitosa(cuotasUnicas, clienteData, ventaData)
     } catch (error: any) {
-      console.error('[BusquedaRapida] Error completo:', error);
       const errorMessage = error?.body?.error || error?.message || "Error desconocido";
       const statusCode = error?.status || error?.body?.status;
       

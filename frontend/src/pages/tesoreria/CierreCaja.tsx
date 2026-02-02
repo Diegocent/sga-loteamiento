@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import {
   Card,
   CardContent,
@@ -28,6 +28,7 @@ import {
   AlertCircle,
   Check,
   X,
+  Loader2,
 } from "lucide-react";
 import { format } from "date-fns";
 import { es } from "date-fns/locale";
@@ -35,16 +36,24 @@ import { DataGrid, type GridColDef } from "@mui/x-data-grid";
 import { esGridLocale } from "@/lib/gridLocale";
 import { formatCurrency } from "@/lib/utils";
 import { usePermisos } from "@/hooks/usePermisos";
+import { AccesoDenegado } from "@/components/AccesoDenegado";
 
 export function CierreCaja() {
   const { user } = useAuthStore();
-  const { tienePermiso } = usePermisos();
+  const { obtenerPermisosPantalla, loading: permisosLoading } = usePermisos();
   const { cierres, ultimoCierre, agregarCierre, marcarComoImpreso } =
     useCierreCajaStore();
   const [observaciones, setObservaciones] = useState("");
   const [mostrarExito, setMostrarExito] = useState(false);
   const [showForm, setShowForm] = useState(false);
   const [cierresData, setCierresData] = useState<any[]>([]);
+  const [pendientesResumen, setPendientesResumen] = useState({
+    cantidad: 0,
+    total: 0,
+    totalIva: 0,
+    totalInteres: 0,
+  });
+  const [loading, setLoading] = useState(false);
   
   // Notification state for toast
   const [notification, setNotification] = useState<{
@@ -77,21 +86,8 @@ export function CierreCaja() {
     }, 5000);
   };
 
-  // Verificar permisos
-  const puedeListar = tienePermiso("cierre-caja", "listar")
-  const puedeAgregar = tienePermiso("cierre-caja", "agregar")
-
-  // Si no tiene permiso para listar, mostrar mensaje
-  if (!puedeListar) {
-    return (
-      <div className="space-y-6">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight">Cierre de Caja</h1>
-          <p className="text-muted-foreground">No tiene permiso para acceder a esta sección</p>
-        </div>
-      </div>
-    )
-  }
+  // Obtener permisos de cierre-caja
+  const permisosCierreCaja = obtenerPermisosPantalla("cierre-caja");
 
   // Usuario cargado
   const esAdministrador = user?.nivel_acceso === 1;
@@ -163,7 +159,7 @@ export function CierreCaja() {
           size="sm"
           variant="ghost"
           onClick={() => imprimirPlanilla(params.row)}
-          disabled={!esAdministrador && !puedeAgregar}
+          disabled={!esAdministrador && !permisosCierreCaja.agregar}
         >
           <Printer className="h-4 w-4" />
         </Button>
@@ -171,21 +167,25 @@ export function CierreCaja() {
     },
   ];
 
-  const [pendientesResumen, setPendientesResumen] = useState({
-    cantidad: 0,
-    total: 0,
-    totalIva: 0,
-    totalInteres: 0,
-  });
-  const [loading, setLoading] = useState(false);
-
   const totales = {
     cantidad: pendientesResumen.cantidad,
     total: pendientesResumen.total,
   };
 
+  // Calcular el siguiente número de planilla basado en los datos del backend
+  // Usar useMemo para recalcular cuando cierresData cambie
+  const siguienteNumeroPlanilla = useMemo(() => {
+    if (cierresData.length === 0) return 1;
+    const numerosPlanilla = cierresData
+      .map((c: any) => c.numero_planilla)
+      .filter((num: number | null | undefined) => num != null && num > 0);
+    if (numerosPlanilla.length === 0) return 1;
+    return Math.max(...numerosPlanilla) + 1;
+  }, [cierresData]);
+
   // Cargar cobranzas pendientes, cierres y último cierre
   useEffect(() => {
+    if (!permisosCierreCaja.listar || permisosLoading) return; // No cargar datos si no tiene permiso
     const cargarDatos = async () => {
       try {
         setLoading(true);
@@ -208,10 +208,10 @@ export function CierreCaja() {
     };
 
     cargarDatos();
-  }, [mostrarExito]);
+  }, [mostrarExito, permisosCierreCaja.listar, permisosLoading]);
 
   const ejecutarCierre = async () => {
-    if (!esAdministrador && !puedeAgregar) {
+    if (!esAdministrador && !permisosCierreCaja.agregar) {
       showNotification("error", "No tiene permiso para realizar el cierre de caja");
       return;
     }
@@ -274,7 +274,7 @@ export function CierreCaja() {
   };
 
   const imprimirPlanilla = async (cierre: CierreCajaType) => {
-    if (!esAdministrador && !puedeAgregar) {
+    if (!esAdministrador && !permisosCierreCaja.agregar) {
       showNotification("error", "No tiene permiso para imprimir la planilla de caja");
       return;
     }
@@ -317,6 +317,23 @@ export function CierreCaja() {
     }
   };
 
+  // Mostrar loading mientras verificamos permisos
+  if (permisosLoading) {
+    return (
+      <div className="flex items-center justify-center min-h-[60vh]">
+        <div className="flex flex-col items-center gap-4">
+          <Loader2 className="h-8 w-8 animate-spin text-primary" />
+          <p className="text-muted-foreground">Cargando...</p>
+        </div>
+      </div>
+    );
+  }
+
+  // Si no tiene permiso para listar, mostrar mensaje
+  if (!permisosCierreCaja.listar) {
+    return <AccesoDenegado />;
+  }
+
   return (
     <div className="space-y-6">
       {notification.type && (
@@ -351,7 +368,7 @@ export function CierreCaja() {
         </div>
       </div>
 
-      {!esAdministrador && !puedeAgregar && (
+      {!esAdministrador && !permisosCierreCaja.agregar && (
         <Alert>
           <Lock className="h-4 w-4" />
           <AlertDescription>
@@ -376,7 +393,7 @@ export function CierreCaja() {
             <CardTitle>Lista de Cierres de Caja</CardTitle>
             <Button 
               onClick={() => setShowForm(true)} 
-              disabled={!esAdministrador && !puedeAgregar}
+              disabled={!esAdministrador && !permisosCierreCaja.agregar}
             >
               <Plus className="mr-2 h-4 w-4" />
               Nuevo Cierre
@@ -417,7 +434,7 @@ export function CierreCaja() {
                   };
                 })}
                 columns={cierresColumns}
-                pageSizeOptions={[10, 25, 50]}
+                pageSizeOptions={[10, 25, 50, 100]}
                 disableRowSelectionOnClick
                 localeText={esGridLocale}
                 loading={loading}
@@ -488,7 +505,7 @@ export function CierreCaja() {
               <div className="flex items-center justify-between">
                 <Label>Número de Planilla</Label>
                 <span className="text-sm font-medium">
-                  N° {cierres.length + 1}
+                  N° {siguienteNumeroPlanilla}
                 </span>
               </div>
 
@@ -513,13 +530,13 @@ export function CierreCaja() {
                 value={observaciones}
                 onChange={(e) => setObservaciones(e.target.value)}
                 rows={3}
-                disabled={!esAdministrador && !puedeAgregar}
+                disabled={!esAdministrador && !permisosCierreCaja.agregar}
               />
             </div>
 
             <Button
               onClick={ejecutarCierre}
-              disabled={(!esAdministrador && !puedeAgregar) || totales.cantidad === 0}
+              disabled={(!esAdministrador && !permisosCierreCaja.agregar) || totales.cantidad === 0}
               className="w-full"
               size="lg"
             >

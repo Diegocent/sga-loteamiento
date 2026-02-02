@@ -129,6 +129,7 @@ export function UsuariosTab({ catalogos, permisos }: UsuariosTabProps) {
     const camposObligatorios = [
       { campo: "Usuario", valor: formFields.usuario, id: "usuarioLogin" },
       { campo: "Nombre", valor: formFields.nombre, id: "nombreUsuario" },
+      { campo: "Cédula", valor: formFields.cedula, id: "cedulaUsuario" },
     ];
 
     // Contraseña es obligatoria solo al crear
@@ -215,7 +216,7 @@ export function UsuariosTab({ catalogos, permisos }: UsuariosTabProps) {
               <DataGrid
                 rows={usuarios}
                 columns={getColumnsFor("usuarios", usuariosColumns)}
-                pageSizeOptions={[10, 25, 50]}
+                pageSizeOptions={[10, 25, 50, 100]}
                 disableRowSelectionOnClick
                 localeText={esGridLocale}
               />
@@ -262,13 +263,14 @@ export function UsuariosTab({ catalogos, permisos }: UsuariosTabProps) {
 
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
-                  <Label htmlFor="cedulaUsuario">Cédula</Label>
+                  <Label htmlFor="cedulaUsuario">Cédula <span className="text-red-500">*</span></Label>
                   <Input
                     id="cedulaUsuario"
                     placeholder="1234567"
                     disabled={formMode === "view"}
                     value={formFields.cedula}
-                    onChange={(e) => updateFormField("cedula", e.target.value)}
+                    onChange={(e) => { updateFormField("cedula", e.target.value); clearFieldError("cedulaUsuario"); }}
+                    className={fieldErrors.has("cedulaUsuario") ? "border-red-500 border-2" : ""}
                   />
                 </div>
                 <div className="space-y-2">
@@ -354,6 +356,8 @@ export function UsuariosTab({ catalogos, permisos }: UsuariosTabProps) {
     </div >
   );
 }
+
+
 
 
 

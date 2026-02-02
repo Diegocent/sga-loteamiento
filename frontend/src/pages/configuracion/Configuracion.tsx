@@ -3,10 +3,12 @@
 import { useState, useEffect } from "react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
-import { Save, Check, X } from "lucide-react";
+import { Save, Check, X, Loader2 } from "lucide-react";
 import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
 import { apiService } from "@/services/api";
 import { useAuthStore } from "@/store/authStore";
+import { usePermisos, recargarPermisosGlobales } from "@/hooks/usePermisos";
+import { AccesoDenegado } from "@/components/AccesoDenegado";
 import { DeduccionesTab } from "./tabs/DeduccionesTab";
 import { InteresesTab } from "./tabs/InteresesTab";
 import { NumeradoresTab } from "./tabs/NumeradoresTab";
@@ -17,9 +19,14 @@ import { PaisesTab } from "./tabs/PaisesTab";
 
 export function Configuracion() {
   const { user } = useAuthStore();
+  const { obtenerPermisosPantalla, loading: permisosLoading, esAdmin } = usePermisos();
+  
   // El backend devuelve nivel_acceso (snake_case), normalizar a nivelAcceso
   const nivelAcceso = user?.nivelAcceso || (user as { nivel_acceso?: number })?.nivel_acceso || 4;
   const isAdmin = nivelAcceso === 1;
+  
+  // Obtener permisos de configuración
+  const permisosConfiguracion = obtenerPermisosPantalla("configuracion");
 
   const [countries, setCountries] = useState<Array<{ id: number; nombre: string }>>([]);
   const [newCountry, setNewCountry] = useState("");
@@ -219,6 +226,34 @@ export function Configuracion() {
     }
   }
 
+  async function ejecutarRestore(archivo: File) {
+    if (!isAdmin) {
+      showNotification("error", "Solo los administradores pueden restaurar backups");
+      return;
+    }
+
+    const confirmar = window.confirm(
+      "¿Está seguro de restaurar este backup? Esto reemplazará la base de datos actual. " +
+      "Se creará un respaldo automático de la base de datos actual antes de restaurar."
+    );
+    
+    if (!confirmar) {
+      return;
+    }
+
+    setSaving(true);
+    try {
+      await apiService.restaurarBackup(archivo);
+      showNotification("success", "Backup restaurado correctamente. Por favor, reinicie la aplicación.");
+      await loadData();
+    } catch (err: unknown) {
+      const errorMessage = err instanceof Error ? err.message : "Error desconocido";
+      showNotification("error", `Error al restaurar backup: ${errorMessage}`);
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function addCountry() {
     const val = newCountry.trim();
     if (!val) return;
@@ -312,6 +347,30 @@ export function Configuracion() {
   const handleConfigChange = (updates: Record<string, unknown>) => {
     setConfig((prev) => ({ ...prev, ...updates }));
   };
+
+  // Función para guardar config y recargar permisos globales
+  const guardarYRecargarPermisos = async () => {
+    await saveConfig();
+    // Recargar permisos globales después de guardar cambios
+    await recargarPermisosGlobales();
+  };
+
+  // Mostrar loading mientras verificamos permisos
+  if (permisosLoading) {
+    return (
+      <div className="flex items-center justify-center min-h-[60vh]">
+        <div className="flex flex-col items-center gap-4">
+          <Loader2 className="h-8 w-8 animate-spin text-primary" />
+          <p className="text-muted-foreground">Cargando...</p>
+        </div>
+      </div>
+    );
+  }
+
+  // Si no tiene permiso para listar configuración, mostrar mensaje
+  if (!permisosConfiguracion.listar) {
+    return <AccesoDenegado />;
+  }
 
   return (
     <div className="space-y-6">
@@ -421,7 +480,9 @@ export function Configuracion() {
             }}
             onConfigChange={handleConfigChange}
             onEjecutarBackup={ejecutarBackup}
+            onRestaurarBackup={ejecutarRestore}
             saving={saving}
+            showNotification={showNotification}
           />
         </TabsContent>
 
@@ -459,7 +520,7 @@ export function Configuracion() {
           <Button variant="outline" onClick={() => loadData()}>
             Cancelar
           </Button>
-          <Button onClick={saveConfig} disabled={!isAdmin || saving}>
+          <Button onClick={guardarYRecargarPermisos} disabled={!isAdmin || saving}>
             <Save className="mr-2 h-4 w-4" />
             Guardar Configuración
           </Button>
