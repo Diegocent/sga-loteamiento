@@ -21,7 +21,6 @@ import { Save, Plus } from "lucide-react";
 import { apiService } from "@/services/api";
 import { getLotesColumns } from "../columns";
 import type { CatalogosContextValue } from "../types";
-import { formatCurrency } from "@/lib/utils";
 
 interface LotesTabProps {
   catalogos: CatalogosContextValue;
@@ -344,13 +343,11 @@ export function LotesTab({ catalogos, permisos }: LotesTabProps) {
                         onChange={(e) => {
                           let value = e.target.value.replace(/\D/g, ''); // Solo números
                           // Formato: 00-0000-00
-                          if (value.length > 0) {
-                            if (value.length <= 2) {
-                              value = value;
-                            } else if (value.length <= 6) {
-                              value = value.slice(0, 2) + '-' + value.slice(2);
-                            } else {
+                          if (value.length > 2) {
+                            if (value.length > 6) {
                               value = value.slice(0, 2) + '-' + value.slice(2, 6) + '-' + value.slice(6, 8);
+                            } else {
+                              value = value.slice(0, 2) + '-' + value.slice(2);
                             }
                           }
                           setLoteDraft((s) => ({ ...s, cuenta_catastral: value }));
@@ -371,6 +368,7 @@ export function LotesTab({ catalogos, permisos }: LotesTabProps) {
                         id="precioLote"
                         value={loteDraft.precio || 0}
                         onChange={(value) => { setLoteDraft((s) => ({ ...s, precio: value.toString() })); clearFieldError("precioLote"); }}
+                        formatOnBlur={false}
                         disabled={formMode === "view"}
                         placeholder="0"
                         className={fieldErrors.has("precioLote") ? "border-red-500 border-2" : ""}
@@ -426,6 +424,7 @@ export function LotesTab({ catalogos, permisos }: LotesTabProps) {
                         id="frenteLote"
                         value={loteDraft.frente || 0}
                         onChange={(value) => { setLoteDraft((s) => ({ ...s, frente: value.toString() })); clearFieldError("frenteLote"); }}
+                        formatOnBlur={false}
                         disabled={formMode === "view"}
                         placeholder="0"
                         className={fieldErrors.has("frenteLote") ? "border-red-500 border-2" : ""}
@@ -437,6 +436,7 @@ export function LotesTab({ catalogos, permisos }: LotesTabProps) {
                         id="fondoLote"
                         value={loteDraft.fondo || 0}
                         onChange={(value) => { setLoteDraft((s) => ({ ...s, fondo: value.toString() })); clearFieldError("fondoLote"); }}
+                        formatOnBlur={false}
                         disabled={formMode === "view"}
                         placeholder="0"
                         className={fieldErrors.has("fondoLote") ? "border-red-500 border-2" : ""}
@@ -451,6 +451,7 @@ export function LotesTab({ catalogos, permisos }: LotesTabProps) {
                         id="ladoALote"
                         value={loteDraft.ladoA || loteDraft.lado_a || 0}
                         onChange={(value) => { setLoteDraft((s) => ({ ...s, ladoA: value.toString(), lado_a: value.toString() })); clearFieldError("ladoALote"); }}
+                        formatOnBlur={false}
                         disabled={formMode === "view"}
                         placeholder="0"
                         className={fieldErrors.has("ladoALote") ? "border-red-500 border-2" : ""}
@@ -462,6 +463,7 @@ export function LotesTab({ catalogos, permisos }: LotesTabProps) {
                         id="ladoBLote"
                         value={loteDraft.ladoB || loteDraft.lado_b || 0}
                         onChange={(value) => { setLoteDraft((s) => ({ ...s, ladoB: value.toString(), lado_b: value.toString() })); clearFieldError("ladoBLote"); }}
+                        formatOnBlur={false}
                         disabled={formMode === "view"}
                         placeholder="0"
                         className={fieldErrors.has("ladoBLote") ? "border-red-500 border-2" : ""}
@@ -473,6 +475,7 @@ export function LotesTab({ catalogos, permisos }: LotesTabProps) {
                         id="ladoXLote"
                         value={loteDraft.ladoX || loteDraft.lado_x || 0}
                         onChange={(value) => setLoteDraft((s) => ({ ...s, ladoX: value.toString(), lado_x: value.toString() }))}
+                        formatOnBlur={false}
                         disabled={formMode === "view"}
                         placeholder="0"
                       />
