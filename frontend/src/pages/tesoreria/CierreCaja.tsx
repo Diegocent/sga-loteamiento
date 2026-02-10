@@ -32,8 +32,8 @@ import {
 } from "lucide-react";
 import { format } from "date-fns";
 import { es } from "date-fns/locale";
-import { DataGrid, type GridColDef } from "@mui/x-data-grid";
-import { esGridLocale } from "@/lib/gridLocale";
+import { AppDataGrid } from "@/components/AppDataGrid";
+import type { GridColDef } from "@mui/x-data-grid";
 import { formatCurrency } from "@/lib/utils";
 import { usePermisos } from "@/hooks/usePermisos";
 import { AccesoDenegado } from "@/components/AccesoDenegado";
@@ -401,7 +401,7 @@ export function CierreCaja() {
           </CardHeader>
           <CardContent>
             <div style={{ height: 500, width: "100%" }}>
-              <DataGrid
+              <AppDataGrid
                 rows={cierresData.map((c: any) => {
                   // Asegurar que la fecha se parse correctamente
                   let fechaCierre: Date | null = null;
@@ -434,9 +434,7 @@ export function CierreCaja() {
                   };
                 })}
                 columns={cierresColumns}
-                pageSizeOptions={[10, 25, 50, 100]}
                 disableRowSelectionOnClick
-                localeText={esGridLocale}
                 loading={loading}
                 getRowId={(row) => row.id}
               />

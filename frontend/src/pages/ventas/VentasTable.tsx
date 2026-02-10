@@ -3,8 +3,8 @@
 import { useState, useEffect } from "react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
-import { DataGrid, type GridColDef } from "@mui/x-data-grid"
-import { esGridLocale } from "@/lib/gridLocale"
+import { AppDataGrid } from "@/components/AppDataGrid"
+import type { GridColDef } from "@mui/x-data-grid"
 import { apiService } from "@/services/api"
 import { formatCurrency } from "@/lib/utils"
 import { Plus, Eye, Edit } from "lucide-react"
@@ -228,18 +228,16 @@ export function VentasTable({ onNewVenta, onViewVenta, onEditVenta, permisos }: 
       </CardHeader>
       <CardContent>
         <div style={{ height: 600, width: "100%" }}>
-          <DataGrid
+          <AppDataGrid
             rows={ventas}
             columns={ventasColumns}
             loading={loading}
-            localeText={esGridLocale}
             initialState={{
-              pagination: { paginationModel: { pageSize: 10 } },
+              pagination: { paginationModel: { pageSize: 25, page: 0 } },
               sorting: {
-                sortModel: [{ field: 'id', sort: 'desc' }],
+                sortModel: [{ field: "id", sort: "desc" }],
               },
             }}
-            pageSizeOptions={[10, 25, 50, 100]}
           />
         </div>
       </CardContent>

@@ -13,10 +13,10 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog"
-import { DataGrid, type GridColDef, type GridRowSelectionModel } from "@mui/x-data-grid"
+import { AppDataGrid } from "@/components/AppDataGrid"
+import type { GridColDef, GridRowSelectionModel } from "@mui/x-data-grid"
 import { Search } from "lucide-react"
 import { Separator } from "@/components/ui/separator"
-import { esGridLocale } from "@/lib/gridLocale"
 import { formatCurrency } from "@/lib/utils"
 import { apiService } from "@/services/api"
 import type { CuotaSeleccionada } from "@/types/cobranza"
@@ -246,7 +246,7 @@ export function DialogCuotas({ ventaData, clienteData, cuotasSeleccionadas, onSe
           </div>
 
           <div style={{ height: 400, width: "100%" }}>
-            <DataGrid
+            <AppDataGrid
               rows={cuotas}
               columns={cuotasColumns}
               checkboxSelection
@@ -256,7 +256,6 @@ export function DialogCuotas({ ventaData, clienteData, cuotasSeleccionadas, onSe
                 setSelectedIds(newSelection)
               }}
               rowSelectionModel={selectedIds}
-              localeText={esGridLocale}
               loading={loading}
               getRowId={(row) => row.id}
             />

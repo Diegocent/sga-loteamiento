@@ -13,8 +13,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
-import { DataGrid } from "@mui/x-data-grid";
-import { esGridLocale } from "@/lib/gridLocale";
+import { AppDataGrid } from "@/components/AppDataGrid";
 import { generateInitials } from "@/lib/utils";
 import { Save, Plus } from "lucide-react";
 import { apiService } from "@/services/api";
@@ -213,12 +212,10 @@ export function UsuariosTab({ catalogos, permisos }: UsuariosTabProps) {
           </CardHeader>
           <CardContent>
             <div style={{ height: 500, width: "100%" }}>
-              <DataGrid
+              <AppDataGrid
                 rows={usuarios}
                 columns={getColumnsFor("usuarios", usuariosColumns)}
-                pageSizeOptions={[10, 25, 50, 100]}
                 disableRowSelectionOnClick
-                localeText={esGridLocale}
               />
             </div>
           </CardContent>

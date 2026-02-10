@@ -14,8 +14,7 @@ import {
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { DataGrid } from "@mui/x-data-grid";
-import { esGridLocale } from "@/lib/gridLocale";
+import { AppDataGrid } from "@/components/AppDataGrid";
 import { Save, Plus } from "lucide-react";
 import { apiService } from "@/services/api";
 import { clientesColumns } from "../columns";
@@ -246,12 +245,10 @@ export function ClientesTab({ catalogos, permisos }: ClientesTabProps) {
           </CardHeader>
           <CardContent>
             <div style={{ height: 500, width: "100%" }}>
-              <DataGrid
+              <AppDataGrid
                 rows={clientes}
                 columns={getColumnsFor("clientes", clientesColumns)}
-                pageSizeOptions={[10, 25, 50, 100]}
                 disableRowSelectionOnClick
-                localeText={esGridLocale}
               />
             </div>
           </CardContent>

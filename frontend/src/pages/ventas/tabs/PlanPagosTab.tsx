@@ -1,5 +1,5 @@
 "use client"
-import { useState, useEffect, useRef } from "react"
+import { useState, useEffect, useRef, useMemo } from "react"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { NumberInput } from "@/components/ui/number-input"
@@ -7,6 +7,8 @@ import { Label } from "@/components/ui/label"
 import { Button } from "@/components/ui/button"
 import { Printer } from "lucide-react"
 import { formatCurrency, formatNumber } from "@/lib/utils"
+import { AppDataGrid } from "@/components/AppDataGrid"
+import type { GridColDef } from "@mui/x-data-grid"
 
 interface PlanPagosTabProps {
   data: any
@@ -126,6 +128,66 @@ export function PlanPagosTab({ data, onChange, datosFinancieros, readOnly = fals
 
   // Determinar qué cuotas mostrar
   const cuotasAMostrar = cuotasBackend.length > 0 ? cuotasBackendConInteres : cuotasGeneradas
+
+  // Filas para el DataGrid (cada fila con id único)
+  const planPagosRows = useMemo(
+    () =>
+      cuotasAMostrar.map((cuota: CuotaGenerada, index: number) => ({
+        id: cuota.numero_cuota ?? index + 1,
+        numero_cuota: cuota.numero_cuota,
+        fecha_vencimiento: cuota.fecha_vencimiento,
+        capital: cuota.capital,
+        interes: cuota.interes,
+        iva: cuota.iva,
+        total: cuota.total,
+        estado: cuota.estado,
+      })),
+    [cuotasAMostrar]
+  )
+
+  const planPagosColumns: GridColDef[] = [
+    { field: "numero_cuota", headerName: "Cuota", width: 90, flex: 0.6 },
+    {
+      field: "fecha_vencimiento",
+      headerName: "Fecha Venc.",
+      width: 120,
+      flex: 0.9,
+      valueFormatter: (value) => (value ? formatFechaDisplay(value) : "-"),
+    },
+    {
+      field: "capital",
+      headerName: "Capital",
+      width: 120,
+      flex: 0.9,
+      type: "number",
+      valueFormatter: (value) => formatCurrency(Number(value) || 0),
+    },
+    {
+      field: "interes",
+      headerName: "Interés",
+      width: 120,
+      flex: 0.9,
+      type: "number",
+      valueFormatter: (value) => formatCurrency(Number(value) || 0),
+    },
+    {
+      field: "iva",
+      headerName: "IVA",
+      width: 120,
+      flex: 0.9,
+      type: "number",
+      valueFormatter: (value) => formatCurrency(Number(value) || 0),
+    },
+    {
+      field: "total",
+      headerName: "Total",
+      width: 130,
+      flex: 1,
+      type: "number",
+      valueFormatter: (value) => formatCurrency(Number(value) || 0),
+    },
+    { field: "estado", headerName: "Estado", width: 110, flex: 0.8 },
+  ]
 
   // Generar cuotas automáticamente cuando se completen los 3 campos
   useEffect(() => {
@@ -348,44 +410,24 @@ export function PlanPagosTab({ data, onChange, datosFinancieros, readOnly = fals
             </div>
           </CardHeader>
           <CardContent>
-            <div ref={tablaRef} className="rounded-md border overflow-auto">
-              <table className="w-full">
-                <thead className="bg-muted">
-                  <tr>
-                    <th className="p-2 text-left">Cuota</th>
-                    <th className="p-2 text-left">Fecha Venc.</th>
-                    <th className="p-2 text-right">Capital</th>
-                    <th className="p-2 text-right">Interés</th>
-                    <th className="p-2 text-right">IVA</th>
-                    <th className="p-2 text-right">Total</th>
-                    <th className="p-2 text-left">Estado</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {cuotasAMostrar.map((cuota: any, index: number) => (
-                    <tr key={index} className="border-t">
-                      <td className="p-2">{cuota.numero_cuota}</td>
-                      <td className="p-2">
-                        {cuota.fecha_vencimiento ? formatFechaDisplay(cuota.fecha_vencimiento) : "-"}
-                      </td>
-                      <td className="p-2 text-right">{formatCurrency(cuota.capital || 0)}</td>
-                      <td className="p-2 text-right">{formatCurrency(cuota.interes || 0)}</td>
-                      <td className="p-2 text-right">{formatCurrency(cuota.iva || 0)}</td>
-                      <td className="p-2 text-right font-medium">{formatCurrency(cuota.total || 0)}</td>
-                      <td className="p-2">{cuota.estado || "Pendiente"}</td>
-                    </tr>
-                  ))}
-                  {/* Fila de totales */}
-                  <tr className="border-t bg-muted font-semibold">
-                    <td className="p-2" colSpan={2}>TOTALES</td>
-                    <td className="p-2 text-right">{formatCurrency(totales.capital)}</td>
-                    <td className="p-2 text-right">{formatCurrency(totales.interes)}</td>
-                    <td className="p-2 text-right">{formatCurrency(totales.iva)}</td>
-                    <td className="p-2 text-right">{formatCurrency(totales.total)}</td>
-                    <td className="p-2"></td>
-                  </tr>
-                </tbody>
-              </table>
+            <div ref={tablaRef} className="space-y-4">
+              <div style={{ height: 400, width: "100%" }}>
+                <AppDataGrid
+                  rows={planPagosRows}
+                  columns={planPagosColumns}
+                  disableRowSelectionOnClick
+                  slots={{ toolbar: null }}
+                />
+              </div>
+              {/* Fila de totales */}
+              <div className="rounded-md border bg-muted/50 p-3 grid grid-cols-7 gap-2 text-sm font-semibold">
+                <span className="col-span-2">TOTALES</span>
+                <span className="text-right">{formatCurrency(totales.capital)}</span>
+                <span className="text-right">{formatCurrency(totales.interes)}</span>
+                <span className="text-right">{formatCurrency(totales.iva)}</span>
+                <span className="text-right">{formatCurrency(totales.total)}</span>
+                <span />
+              </div>
             </div>
           </CardContent>
         </Card>

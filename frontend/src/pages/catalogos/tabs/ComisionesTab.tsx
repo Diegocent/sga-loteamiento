@@ -7,8 +7,7 @@ import { Input } from "@/components/ui/input";
 import { NumberInput } from "@/components/ui/number-input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
-import { DataGrid } from "@mui/x-data-grid";
-import { esGridLocale } from "@/lib/gridLocale";
+import { AppDataGrid } from "@/components/AppDataGrid";
 import { Save, Plus } from "lucide-react";
 import { apiService } from "@/services/api";
 import { comisionesColumns } from "../columns";
@@ -168,12 +167,10 @@ export function ComisionesTab({ catalogos, permisos }: ComisionesTabProps) {
           </CardHeader>
           <CardContent>
             <div style={{ height: 500, width: "100%" }}>
-              <DataGrid
+              <AppDataGrid
                 rows={comisiones}
                 columns={getColumnsFor("comisiones", comisionesColumns)}
-                pageSizeOptions={[10, 25, 50, 100]}
                 disableRowSelectionOnClick
-                localeText={esGridLocale}
               />
             </div>
           </CardContent>

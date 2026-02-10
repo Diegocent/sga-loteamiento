@@ -19,6 +19,8 @@ export const fraccionesColumns: GridColDef[] = [
     field: "actions",
     headerName: "Acciones",
     width: 150,
+    sortable: false,
+    filterable: false,
     renderCell: () => null, // Will be populated by getColumnsFor
   },
 ];
@@ -85,6 +87,8 @@ export const getLotesColumns = (fracciones: any[]): GridColDef[] => [
     field: "actions",
     headerName: "Acciones",
     width: 150,
+    sortable: false,
+    filterable: false,
     renderCell: () => null, // Will be populated by getColumnsFor
   },
 ];
@@ -99,6 +103,8 @@ export const clientesColumns: GridColDef[] = [
     field: "actions",
     headerName: "Acciones",
     width: 150,
+    sortable: false,
+    filterable: false,
     renderCell: () => null, // Will be populated by getColumnsFor
   },
 ];
@@ -119,6 +125,8 @@ export const vendedoresColumns: GridColDef[] = [
     field: "actions",
     headerName: "Acciones",
     width: 150,
+    sortable: false,
+    filterable: false,
     renderCell: () => null, // Will be populated by getColumnsFor
   },
 ];
@@ -147,6 +155,8 @@ export const comisionesColumns: GridColDef[] = [
     field: "actions",
     headerName: "Acciones",
     width: 150,
+    sortable: false,
+    filterable: false,
     renderCell: () => null, // Will be populated by getColumnsFor
   },
 ];
@@ -169,6 +179,8 @@ export const cobradoresColumns: GridColDef[] = [
     field: "actions",
     headerName: "Acciones",
     width: 150,
+    sortable: false,
+    filterable: false,
     renderCell: () => null, // Will be populated by getColumnsFor
   },
 ];
@@ -205,6 +217,8 @@ export const usuariosColumns: GridColDef[] = [
     field: "actions",
     headerName: "Acciones",
     width: 150,
+    sortable: false,
+    filterable: false,
     renderCell: () => null, // Will be populated by getColumnsFor
   },
 ];

@@ -1,10 +1,10 @@
 import { useState } from "react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
-import { DataGrid, type GridColDef } from "@mui/x-data-grid"
+import { AppDataGrid } from "@/components/AppDataGrid"
+import type { GridColDef } from "@mui/x-data-grid"
 import { Tooltip } from "@mui/material"
 import { Eye, X } from "lucide-react"
-import { esGridLocale } from "@/lib/gridLocale"
 import { formatCurrency } from "@/lib/utils"
 import { format } from "date-fns"
 import {
@@ -294,12 +294,10 @@ export function ListaCobranzas({ cobranzas, loading, onCobranzaAnulada, showNoti
       </CardHeader>
       <CardContent>
         <div style={{ height: 500, width: "100%" }}>
-          <DataGrid
-              rows={cobranzasConHandlers}
+          <AppDataGrid
+            rows={cobranzasConHandlers}
             columns={cobranzasColumns}
-            pageSizeOptions={[10, 25, 50, 100]}
             disableRowSelectionOnClick
-            localeText={esGridLocale}
             loading={loading}
           />
         </div>

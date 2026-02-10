@@ -6,8 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
-import { DataGrid } from "@mui/x-data-grid";
-import { esGridLocale } from "@/lib/gridLocale";
+import { AppDataGrid } from "@/components/AppDataGrid";
 import { generateInitials } from "@/lib/utils";
 import { Save, Plus } from "lucide-react";
 import { apiService } from "@/services/api";
@@ -187,12 +186,10 @@ export function CobradoresTab({ catalogos, permisos }: CobradoresTabProps) {
           </CardHeader>
           <CardContent>
             <div style={{ height: 500, width: "100%" }}>
-              <DataGrid
+              <AppDataGrid
                 rows={cobradores}
                 columns={getColumnsFor("cobradores", cobradoresColumns)}
-                pageSizeOptions={[10, 25, 50, 100]}
                 disableRowSelectionOnClick
-                localeText={esGridLocale}
               />
             </div>
           </CardContent>
