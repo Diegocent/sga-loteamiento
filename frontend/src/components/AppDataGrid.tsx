@@ -2,11 +2,11 @@
 
 import {
   DataGrid,
-  GridToolbar,
   type DataGridProps,
   type GridValidRowModel,
 } from "@mui/x-data-grid";
 import { esGridLocale } from "@/lib/gridLocale";
+import { GridToolbarWithPdf } from "./GridToolbarWithPdf";
 
 const defaultPageSize = 25;
 const pageSizeOptions = [10, 25, 50, 100];
@@ -41,7 +41,7 @@ export function AppDataGrid<R extends GridValidRowModel = any>(
       sortingOrder={["asc", "desc"]}
       filterMode="client"
       slots={{
-        toolbar: GridToolbar,
+        toolbar: GridToolbarWithPdf,
         ...slots,
       }}
       slotProps={{

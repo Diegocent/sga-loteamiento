@@ -436,6 +436,61 @@ async function previewAndSavePDF(doc: jsPDF, filename: string) {
   }
 }
 
+/** Formato de reporte reutilizable: exportar una tabla a PDF (mismo estilo que reportes del sistema) */
+export interface OpcionesReporteTablaPDF {
+  titulo: string;
+  columnas: { field: string; headerName: string }[];
+  rows: Record<string, unknown>[];
+  nombreArchivo?: string;
+  usuario?: string | null;
+}
+
+function formatCellValue(value: unknown): string {
+  if (value == null) return "";
+  if (value instanceof Date) return format(value, "dd/MM/yyyy");
+  if (typeof value === "object") return JSON.stringify(value);
+  return String(value);
+}
+
+export async function generarReporteTablaPDF(opciones: OpcionesReporteTablaPDF) {
+  const { titulo, columnas, rows, usuario } = opciones;
+  const nombreArchivo =
+    opciones.nombreArchivo ||
+    `Reporte_${format(new Date(), "ddMMyyyy_HHmm")}.pdf`;
+
+  if (!columnas.length || !rows.length) {
+    logger.warn("generarReporteTablaPDF: sin columnas o sin filas");
+    return;
+  }
+
+  const useLandscape = columnas.length > 6;
+  const doc = new jsPDF(useLandscape ? "landscape" : "portrait");
+
+  let yPos = await addHeader(doc, titulo);
+
+  const headRow = columnas.map((c) => c.headerName);
+  const body = rows.map((row) =>
+    columnas.map((col) => formatCellValue(row[col.field]))
+  );
+
+  autoTable(doc, {
+    startY: yPos,
+    head: [headRow],
+    body,
+    theme: "grid",
+    headStyles: {
+      fillColor: [200, 200, 200],
+      textColor: [0, 0, 0],
+      fontStyle: "bold",
+      fontSize: 9,
+    },
+    styles: { fontSize: 8 },
+  });
+
+  addFooter(doc, usuario ?? undefined);
+  await previewAndSavePDF(doc, nombreArchivo);
+}
+
 // Función helper para obtener estilos de totales en gamas de grises
 function getTotalStyles() {
   return {
