@@ -421,3 +421,136 @@ def test_reporte_estado_cuenta_incluye_entrega_y_refuerzo(client, auth_headers):
     assert "Entrega" in numeros
     assert "Refuerzo 1" in numeros
     assert data.get("total_pagado", 0) >= 50000
+
+
+def test_registrar_multiple_con_adelantado_descuenta_siguiente_cuota_y_concepto(client, auth_headers):
+    _, _, lote, cliente = _seed_base_entities()
+    venta = Venta(
+        numero_venta="900-1-1-6",
+        fecha=date(2026, 1, 1),
+        lote_id=lote.id,
+        cliente_id=cliente.id,
+        precio=120000,
+        forma_pago="Credito",
+        estado="Vendido",
+    )
+    db.session.add(venta)
+    db.session.commit()
+
+    cuota_1 = Cuota(
+        venta_id=venta.id,
+        numero_cuota=1,
+        fecha_vencimiento=date(2026, 2, 1),
+        capital=1000,
+        interes=0,
+        iva=0,
+        total=1000,
+        saldo=1000,
+        estado="Pendiente",
+    )
+    cuota_2 = Cuota(
+        venta_id=venta.id,
+        numero_cuota=2,
+        fecha_vencimiento=date(2026, 3, 1),
+        capital=1000,
+        interes=0,
+        iva=0,
+        total=1000,
+        saldo=1000,
+        estado="Pendiente",
+    )
+    db.session.add(cuota_1)
+    db.session.add(cuota_2)
+    db.session.commit()
+
+    resp = client.post(
+        "/api/cobranzas/registrar-multiple",
+        json={
+            "fecha_cobro": "2026-02-01",
+            "cobrador_id": None,
+            "concepto": "Pago de cuota/s: nro 1 - mes Febrero 2026",
+            "cliente_id": cliente.id,
+            "venta_id": venta.id,
+            "monto_adelantado": 500,
+            "cuotas": [
+                {
+                    "cuota_id": cuota_1.id,
+                    "capital": 1000,
+                    "interes": 0,
+                    "iva": 0,
+                    "otros_cargos": 0,
+                    "descuento_capital": 0,
+                    "descuento_interes": 0,
+                }
+            ],
+        },
+        headers=auth_headers,
+    )
+    assert resp.status_code == 201
+    payload = resp.get_json()
+    assert payload["resumen"]["monto_adelantado"] == 500
+
+    cob = Cobranza.query.order_by(Cobranza.id.desc()).first()
+    assert cob is not None
+    assert "Incluye pago adelantado de Cuota 2" in (cob.concepto or "")
+
+    db.session.refresh(cuota_2)
+    assert float(cuota_2.saldo or 0) == 500
+    assert float(cuota_2.capital or 0) == 500
+    assert cuota_2.estado in ("Pendiente", "Vencida")
+
+
+def test_registrar_multiple_con_adelantado_sin_siguiente_cuota_retorna_400(client, auth_headers):
+    _, _, lote, cliente = _seed_base_entities()
+    venta = Venta(
+        numero_venta="900-1-1-7",
+        fecha=date(2026, 1, 1),
+        lote_id=lote.id,
+        cliente_id=cliente.id,
+        precio=120000,
+        forma_pago="Credito",
+        estado="Vendido",
+    )
+    db.session.add(venta)
+    db.session.commit()
+
+    cuota_1 = Cuota(
+        venta_id=venta.id,
+        numero_cuota=1,
+        fecha_vencimiento=date(2026, 2, 1),
+        capital=1000,
+        interes=0,
+        iva=0,
+        total=1000,
+        saldo=1000,
+        estado="Pendiente",
+    )
+    db.session.add(cuota_1)
+    db.session.commit()
+
+    resp = client.post(
+        "/api/cobranzas/registrar-multiple",
+        json={
+            "fecha_cobro": "2026-02-01",
+            "cobrador_id": None,
+            "concepto": "Pago de cuota/s: nro 1 - mes Febrero 2026",
+            "cliente_id": cliente.id,
+            "venta_id": venta.id,
+            "monto_adelantado": 500,
+            "cuotas": [
+                {
+                    "cuota_id": cuota_1.id,
+                    "capital": 1000,
+                    "interes": 0,
+                    "iva": 0,
+                    "otros_cargos": 0,
+                    "descuento_capital": 0,
+                    "descuento_interes": 0,
+                }
+            ],
+        },
+        headers=auth_headers,
+    )
+    assert resp.status_code == 400
+    err = (resp.get_json() or {}).get("error", "")
+    assert "siguiente cuota pendiente" in err.lower()

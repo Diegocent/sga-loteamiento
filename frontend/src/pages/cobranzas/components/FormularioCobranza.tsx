@@ -61,6 +61,35 @@ export function FormularioCobranza({ onCancel, onSuccess, showNotification }: Fo
       tipo_pago: "normal",
       monto_adelantado: 0,
     }))
+    const esVentaContado = (venta?.forma_pago || "").toLowerCase() === "contado"
+    if (esVentaContado) {
+      const itemContadoApi = (cuotas || []).find((c: any) => c?.id === "contado" || c?.es_contado)
+      const ivaPct = Number(venta?.iva_porcentaje) || 5
+      const totalContado = Number(venta?.precio_neto) || Number(venta?.precio) || 0
+      const baseGravada = totalContado * 0.3
+      const iva = baseGravada * (ivaPct / 100)
+      const itemContado =
+        itemContadoApi ||
+        ({
+          id: "contado",
+          es_contado: true,
+          numero_cuota: "Contado",
+          fecha_vencimiento: venta?.fecha || null,
+          capital: totalContado - iva,
+          interes: 0,
+          iva,
+          total: totalContado,
+          estado: "Pendiente",
+          saldo: totalContado,
+        } as any)
+      setCuotasSeleccionadas([itemContado])
+      setDatosPago((prev) => ({
+        ...prev,
+        concepto: "Pago al contado",
+        tipo_pago: "normal",
+        monto_adelantado: 0,
+      }))
+    }
     // Si no hay cuotas pero hay venta, permitir pago adelantado
     if (cuotas.length === 0 && venta) {
       // No mostrar alerta, simplemente permitir continuar
@@ -226,8 +255,9 @@ export function FormularioCobranza({ onCancel, onSuccess, showNotification }: Fo
   }
 
   const handleGuardar = async () => {
-    if (cuotasSeleccionadas.length === 0) {
-      showNotification("error", "Debe seleccionar al menos un ítem (Entrega o cuotas)")
+    const esVentaContado = (ventaData?.forma_pago || "").toLowerCase() === "contado"
+    if (cuotasSeleccionadas.length === 0 && !esVentaContado) {
+      showNotification("error", "Debe seleccionar al menos un ítem (Pago al contado, entrega, refuerzo o cuotas)")
       return
     }
 
@@ -245,12 +275,16 @@ export function FormularioCobranza({ onCancel, onSuccess, showNotification }: Fo
       }
     }
 
-    const entregaItems = cuotasSeleccionadas.filter((c: any) => esEntrega(c))
-    const contadoItems = cuotasSeleccionadas.filter((c: any) => esContado(c))
-    const refuerzoItems = cuotasSeleccionadas
+    const entregaItems = esVentaContado ? [] : cuotasSeleccionadas.filter((c: any) => esEntrega(c))
+    const refuerzoItems = esVentaContado ? [] : cuotasSeleccionadas
       .filter((c: any) => esRefuerzo(c))
       .sort((a, b) => numeroRefuerzoDesdeId(a) - numeroRefuerzoDesdeId(b))
-    const itemsCuotasMensuales = cuotasSeleccionadas.filter((c: any) => !esEntrega(c) && !esRefuerzo(c) && !esContado(c))
+    const itemsCuotasMensuales = esVentaContado ? [] : cuotasSeleccionadas.filter((c: any) => !esEntrega(c) && !esRefuerzo(c) && !esContado(c))
+    const contadoItems = esVentaContado
+      ? (cuotasSeleccionadas.filter((c: any) => esContado(c)).length > 0
+          ? cuotasSeleccionadas.filter((c: any) => esContado(c))
+          : [{ id: "contado", es_contado: true, total: Number(ventaData?.precio_neto) || Number(ventaData?.precio) || 0, iva: 0 } as any])
+      : cuotasSeleccionadas.filter((c: any) => esContado(c))
 
     const errRef = validarRefuerzosSeleccion(refuerzoItems, ventaData)
     if (errRef) {
@@ -285,7 +319,8 @@ export function FormularioCobranza({ onCancel, onSuccess, showNotification }: Fo
   }
 
   const ejecutarGuardar = async () => {
-    if (cuotasSeleccionadas.length === 0) {
+    const esVentaContado = (ventaData?.forma_pago || "").toLowerCase() === "contado"
+    if (cuotasSeleccionadas.length === 0 && !esVentaContado) {
       setConfirmGuardarOpen(false)
       showNotification("error", "Debe seleccionar al menos un ítem (Entrega o cuotas)")
       return
@@ -307,12 +342,16 @@ export function FormularioCobranza({ onCancel, onSuccess, showNotification }: Fo
       }
     }
 
-    const entregaItems = cuotasSeleccionadas.filter((c: any) => esEntrega(c))
-    const contadoItems = cuotasSeleccionadas.filter((c: any) => esContado(c))
-    const refuerzoItems = cuotasSeleccionadas
+    const entregaItems = esVentaContado ? [] : cuotasSeleccionadas.filter((c: any) => esEntrega(c))
+    const refuerzoItems = esVentaContado ? [] : cuotasSeleccionadas
       .filter((c: any) => esRefuerzo(c))
       .sort((a, b) => numeroRefuerzoDesdeId(a) - numeroRefuerzoDesdeId(b))
-    const itemsCuotasMensuales = cuotasSeleccionadas.filter((c: any) => !esEntrega(c) && !esRefuerzo(c) && !esContado(c))
+    const itemsCuotasMensuales = esVentaContado ? [] : cuotasSeleccionadas.filter((c: any) => !esEntrega(c) && !esRefuerzo(c) && !esContado(c))
+    const contadoItems = esVentaContado
+      ? (cuotasSeleccionadas.filter((c: any) => esContado(c)).length > 0
+          ? cuotasSeleccionadas.filter((c: any) => esContado(c))
+          : [{ id: "contado", es_contado: true, total: Number(ventaData?.precio_neto) || Number(ventaData?.precio) || 0, iva: 0 } as any])
+      : cuotasSeleccionadas.filter((c: any) => esContado(c))
 
     const errRef = validarRefuerzosSeleccion(refuerzoItems, ventaData)
     if (errRef) {
@@ -732,7 +771,7 @@ export function FormularioCobranza({ onCancel, onSuccess, showNotification }: Fo
               </Button>
             )}
             {!cobranzaGuardada && (
-              <Button className="flex-1" onClick={handleGuardar} disabled={saving || cuotasSeleccionadas.length === 0}>
+            <Button className="flex-1" onClick={handleGuardar} disabled={saving || cuotasSeleccionadas.length === 0}>
                 <Save className="mr-2 h-4 w-4" />
                 {saving ? "Guardando..." : "Guardar"}
               </Button>

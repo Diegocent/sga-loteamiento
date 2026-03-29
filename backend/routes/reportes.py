@@ -395,10 +395,10 @@ def comision_vendedores(current_user):
                             fracciones_dict[fraccion_id] = 0
                         fracciones_dict[fraccion_id] += comision_cuota
             
-            # Incluir entrega y refuerzo en la base de comisión del vendedor (en período si se filtra por fechas)
+            # Incluir entrega, refuerzo y contado en la base de comisión del vendedor (en período si se filtra por fechas)
             query_extra = Cobranza.query.filter(
                 Cobranza.venta_id == venta.id,
-                Cobranza.tipo_cobranza.in_(['entrega', 'refuerzo']),
+                Cobranza.tipo_cobranza.in_(['entrega', 'refuerzo', 'contado']),
                 Cobranza.anulado == False
             )
             if fecha_desde:
@@ -845,14 +845,14 @@ def clientes_reclamo(current_user):
                 )
             ).all()
             
-            # Calcular total pagado: cobranzas de cuotas de esta venta + entrega y refuerzo de esta venta
+            # Calcular total pagado: cobranzas de cuotas de esta venta + entrega/refuerzo/contado de esta venta
             cobranzas_cuotas = Cobranza.query.join(Cuota).filter(
                 Cuota.venta_id == venta.id,
                 Cobranza.anulado == False
             ).all()
             cobranzas_extra = Cobranza.query.filter(
                 Cobranza.venta_id == venta.id,
-                Cobranza.tipo_cobranza.in_(['entrega', 'refuerzo']),
+                Cobranza.tipo_cobranza.in_(['entrega', 'refuerzo', 'contado']),
                 Cobranza.anulado == False
             ).all()
             total_pagado = sum(float(c.total_cobrado or 0) for c in cobranzas_cuotas) + sum(float(c.total_cobrado or 0) for c in cobranzas_extra)
@@ -1307,7 +1307,7 @@ def consulta_transferencias(current_user):
 @reportes_bp.route('/cobranzas-realizadas', methods=['GET'])
 @permiso_required('reportes', 'listar')
 def cobranzas_realizadas(current_user):
-    """GET /api/reportes/cobranzas-realizadas - Cobranzas realizadas con filtros (incl. entrega y refuerzo)"""
+    """GET /api/reportes/cobranzas-realizadas - Cobranzas realizadas con filtros (incl. entrega, refuerzo y contado)"""
     fecha_desde = request.args.get('fecha_desde', type=str)
     fecha_hasta = request.args.get('fecha_hasta', type=str)
     fraccion_id = request.args.get('fraccion_id', type=int)
@@ -1468,7 +1468,7 @@ def rendicion_propietario(current_user):
     except:
         return jsonify({'error': 'Formato de fecha inválido'}), 400
     
-    # Obtener cobranzas del período: con cuota (join) y entrega/refuerzo (por venta_id)
+    # Obtener cobranzas del período: con cuota (join) y entrega/refuerzo/contado (por venta_id)
     from sqlalchemy.orm import joinedload
     
     query_cuotas = Cobranza.query.options(
@@ -1492,7 +1492,7 @@ def rendicion_propietario(current_user):
         Cobranza.fecha_cobro <= hasta,
         Cobranza.anulado == False,
         Cobranza.venta_id.isnot(None),
-        Cobranza.tipo_cobranza.in_(['entrega', 'refuerzo'])
+        Cobranza.tipo_cobranza.in_(['entrega', 'refuerzo', 'contado'])
     )
     if fraccion_id:
         query_extra = query_extra.join(Venta).join(Lote).join(Manzana).filter(Manzana.fraccion_id == fraccion_id)

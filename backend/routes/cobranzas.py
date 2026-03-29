@@ -410,7 +410,10 @@ def create_cobranza(current_user):
         except (ValueError, TypeError):
             descuento_interes = 0
         
-        tipo_cobranza = (data.get('tipo_cobranza') or 'cuota').strip().lower()
+        tipo_cobranza_raw = data.get('tipo_cobranza')
+        if tipo_cobranza_raw is None:
+            tipo_cobranza_raw = data.get('tipoCobranza')
+        tipo_cobranza = (tipo_cobranza_raw or 'cuota').strip().lower()
         if tipo_cobranza not in ('cuota', 'entrega', 'refuerzo', 'contado'):
             tipo_cobranza = 'cuota'
         
@@ -422,6 +425,17 @@ def create_cobranza(current_user):
                 venta_id = None
         
         cuota_id = data.get('cuota_id')
+        if cuota_id in ('', 0):
+            cuota_id = None
+        # Fallback defensivo: si llega sin tipo pero el concepto/venta indica contado, tratar como contado
+        if tipo_cobranza == 'cuota' and not cuota_id and venta_id:
+            try:
+                venta_tmp = Venta.query.get(venta_id)
+                concepto_raw = str(data.get('concepto') or '').strip().lower()
+                if concepto_raw == 'pago al contado' or (venta_tmp and (getattr(venta_tmp, 'forma_pago', '') or '').strip().lower() == 'contado'):
+                    tipo_cobranza = 'contado'
+            except Exception:
+                pass
         if tipo_cobranza == 'entrega':
             cuota_id = None
             if not venta_id:
@@ -1264,6 +1278,9 @@ def registrar_cobranzas_multiples(current_user):
                 try:
                     # Buscar la siguiente cuota pendiente de la venta (que no esté en las cuotas ya procesadas)
                     cuotas_procesadas_ids = [info['cuota'].id for info in cuotas_info]
+                    max_numero_cuota_procesada = max(
+                        [int(getattr(info['cuota'], 'numero_cuota', 0) or 0) for info in cuotas_info] or [0]
+                    )
                     cuotas_pendientes = Cuota.query.filter(
                         Cuota.venta_id == venta_id,
                         Cuota.estado.in_(['Pendiente', 'Vencida']),
@@ -1274,6 +1291,18 @@ def registrar_cobranzas_multiples(current_user):
                         )
                     ).order_by(Cuota.numero_cuota.asc()).all()
                     
+                    # Fallback: si no encontró por id.notin_, buscar por número mayor al último procesado
+                    if not cuotas_pendientes:
+                        cuotas_pendientes = Cuota.query.filter(
+                            Cuota.venta_id == venta_id,
+                            Cuota.estado.in_(['Pendiente', 'Vencida']),
+                            Cuota.numero_cuota > max_numero_cuota_procesada,
+                            db.or_(
+                                Cuota.saldo > 0,
+                                Cuota.saldo.is_(None)
+                            )
+                        ).order_by(Cuota.numero_cuota.asc()).all()
+
                     if cuotas_pendientes:
                         proxima_cuota_adelantado = cuotas_pendientes[0]
                         saldo_anterior = proxima_cuota_adelantado.saldo if proxima_cuota_adelantado.saldo is not None else proxima_cuota_adelantado.total
@@ -1329,6 +1358,10 @@ def registrar_cobranzas_multiples(current_user):
                         
                         # Refrescar la cuota desde la base de datos para verificar que se guardó
                         db.session.refresh(proxima_cuota_adelantado)
+                    else:
+                        return jsonify({
+                            'error': 'No hay una siguiente cuota pendiente disponible para aplicar el pago adelantado'
+                        }), 400
                 except Exception as e:
                     db.session.rollback()
                     return jsonify({'error': f'Error al aplicar pago adelantado: {str(e)}'}), 500

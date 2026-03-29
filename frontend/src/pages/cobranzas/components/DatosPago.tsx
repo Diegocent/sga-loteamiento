@@ -75,6 +75,7 @@ export function DatosPago({
   }
 
   const clienteNombre = clienteData ? `${clienteData.nombre || ""} ${clienteData.apellido || ""}`.trim() : "N/A"
+  const esVentaContado = (ventaData?.forma_pago || "").toLowerCase() === "contado"
 
   // Siempre usar las cuotas seleccionadas para cantidad y promedio
   // Esto asegura consistencia entre pago normal y adelantado
@@ -85,12 +86,14 @@ export function DatosPago({
     <Card>
       <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
         <CardTitle>Datos del Pago</CardTitle>
-        <DialogCuotas
-          ventaData={ventaData}
-          clienteData={clienteData}
-          cuotasSeleccionadas={cuotasSeleccionadas}
-          onSeleccionCuotas={onSeleccionCuotas}
-        />
+        {!esVentaContado && (
+          <DialogCuotas
+            ventaData={ventaData}
+            clienteData={clienteData}
+            cuotasSeleccionadas={cuotasSeleccionadas}
+            onSeleccionCuotas={onSeleccionCuotas}
+          />
+        )}
       </CardHeader>
       <CardContent className="space-y-4">
         <div className="space-y-2">
@@ -98,30 +101,32 @@ export function DatosPago({
           <Input id="cliente" disabled value={clienteNombre} />
         </div>
 
-        <div className="flex items-start space-x-3 rounded-lg border p-3">
-          <Checkbox
-            id="chk-adelanto"
-            checked={datosPago.tipo_pago === "adelantado"}
-            onCheckedChange={(checked) => {
-              const activo = checked === true
-              onDatosPagoChange({
-                ...datosPago,
-                tipo_pago: activo ? "adelantado" : "normal",
-                monto_adelantado: activo ? datosPago.monto_adelantado : 0,
-              })
-            }}
-          />
-          <div className="space-y-1 leading-none">
-            <Label htmlFor="chk-adelanto" className="cursor-pointer font-medium">
-              Pago adelantado
-            </Label>
-            <p className="text-sm text-muted-foreground">
-              Si está marcado, podrá ingresar un monto adicional sobre la próxima cuota pendiente (además de lo seleccionado en el calendario).
-            </p>
+        {!esVentaContado && (
+          <div className="flex items-start space-x-3 rounded-lg border p-3">
+            <Checkbox
+              id="chk-adelanto"
+              checked={datosPago.tipo_pago === "adelantado"}
+              onCheckedChange={(checked) => {
+                const activo = checked === true
+                onDatosPagoChange({
+                  ...datosPago,
+                  tipo_pago: activo ? "adelantado" : "normal",
+                  monto_adelantado: activo ? datosPago.monto_adelantado : 0,
+                })
+              }}
+            />
+            <div className="space-y-1 leading-none">
+              <Label htmlFor="chk-adelanto" className="cursor-pointer font-medium">
+                Pago adelantado
+              </Label>
+              <p className="text-sm text-muted-foreground">
+                Si está marcado, podrá ingresar un monto adicional sobre la próxima cuota pendiente (además de lo seleccionado en el calendario).
+              </p>
+            </div>
           </div>
-        </div>
+        )}
 
-        {datosPago.tipo_pago === "adelantado" && (
+        {!esVentaContado && datosPago.tipo_pago === "adelantado" && (
           <div className="space-y-2 p-4 border rounded-lg bg-muted/50">
             <Label htmlFor="montoAdelantado">Monto Adelantado (₲)</Label>
             <NumberInput
