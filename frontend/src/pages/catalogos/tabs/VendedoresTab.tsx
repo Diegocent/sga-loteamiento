@@ -12,6 +12,7 @@ import { Save, Plus } from "lucide-react";
 import { apiService } from "@/services/api";
 import { vendedoresColumns } from "../columns";
 import type { CatalogosContextValue } from "../types";
+import { isUserCancelledAction } from "@/lib/userCancelled";
 
 interface VendedoresTabProps {
   catalogos: CatalogosContextValue;
@@ -168,6 +169,7 @@ export function VendedoresTab({ catalogos, permisos }: VendedoresTabProps) {
         await createVendedorFn();
       }
     } catch (err) {
+      if (isUserCancelledAction(err)) return;
       showNotification("error", "Error al guardar el vendedor");
     }
   };

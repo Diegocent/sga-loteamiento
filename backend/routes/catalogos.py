@@ -64,14 +64,18 @@ def _parse_date(val):
 # ============ FRACCIONES ============
 
 @catalogos_bp.route('/fracciones', methods=['GET'])
-@permiso_required('fracciones', 'listar')
+@permiso_required('catalogos', 'listar')
 def get_fracciones(current_user):
-    """GET /api/catalogos/fracciones - Lista todas las fracciones"""
-    fracciones = Fraccion.query.all()
-    return jsonify([f.to_dict() for f in fracciones]), 200
+    """GET /api/catalogos/fracciones - Lista todas las fracciones (permiso: catalogos listar)"""
+    try:
+        fracciones = Fraccion.query.order_by(Fraccion.numero.asc()).all()
+        return jsonify([f.to_dict() for f in fracciones]), 200
+    except Exception as e:
+        logger.exception("GET /fracciones error")
+        return jsonify({'error': str(e), 'detail': traceback.format_exc()}), 500
 
 @catalogos_bp.route('/fracciones', methods=['POST'])
-@permiso_required('fracciones', 'agregar')
+@permiso_required('catalogos', 'agregar')
 def create_fraccion(current_user):
     """POST /api/catalogos/fracciones - Crea nueva fracción"""
     data = request.get_json()
@@ -110,6 +114,8 @@ def create_fraccion(current_user):
         resolucion_municipal=data.get('resolucion_municipal'),
         propietarios=data.get('propietarios'),
         comision_administracion=data.get('comision_administracion'),
+        comision_administracion_cuotas=data.get('comision_administracion_cuotas'),
+        comision_administracion_contado=data.get('comision_administracion_contado'),
         comision_venta=data.get('comision_venta'),
         cuotas_comision=data.get('cuotas_comision'),
         notas=data.get('notas'),
@@ -129,14 +135,14 @@ def create_fraccion(current_user):
     return jsonify(fraccion.to_dict()), 201
 
 @catalogos_bp.route('/fracciones/<int:id>', methods=['GET'])
-@permiso_required('fracciones', 'ver')
+@permiso_required('catalogos', 'ver')
 def get_fraccion(current_user, id):
     """GET /api/catalogos/fracciones/<id> - Obtiene detalles de fracción"""
     fraccion = Fraccion.query.get_or_404(id)
     return jsonify(fraccion.to_dict()), 200
 
 @catalogos_bp.route('/fracciones/<int:id>', methods=['PUT'])
-@permiso_required('fracciones', 'editar')
+@permiso_required('catalogos', 'editar')
 def update_fraccion(current_user, id):
     """PUT /api/catalogos/fracciones/<id> - Actualiza fracción"""
     fraccion = Fraccion.query.get_or_404(id)
@@ -178,7 +184,7 @@ def update_fraccion(current_user, id):
     return jsonify(fraccion.to_dict()), 200
 
 @catalogos_bp.route('/fracciones/<int:id>', methods=['DELETE'])
-@permiso_required('fracciones', 'eliminar')
+@permiso_required('catalogos', 'eliminar')
 def delete_fraccion(current_user, id):
     """DELETE /api/catalogos/fracciones/<id> - Elimina fracción"""
     fraccion = Fraccion.query.get_or_404(id)
@@ -189,7 +195,7 @@ def delete_fraccion(current_user, id):
 # ============ LOTES ============
 
 @catalogos_bp.route('/lotes', methods=['GET'])
-@permiso_required('lotes', 'listar')
+@permiso_required('catalogos', 'listar')
 def get_lotes(current_user):
     """GET /api/catalogos/lotes - Lista todos los lotes"""
     lotes = Lote.query.all()
@@ -197,7 +203,7 @@ def get_lotes(current_user):
 
 
 @catalogos_bp.route('/lotes', methods=['POST'])
-@permiso_required('lotes', 'agregar')
+@permiso_required('catalogos', 'agregar')
 def create_lote(current_user):
     """POST /api/catalogos/lotes - Crea nuevo lote"""
     data = request.get_json()
@@ -273,7 +279,7 @@ def create_lote(current_user):
 
 
 @catalogos_bp.route('/lotes/<int:id>', methods=['GET'])
-@permiso_required('lotes', 'ver')
+@permiso_required('catalogos', 'ver')
 def get_lote(current_user, id):
     """GET /api/catalogos/lotes/<id> - Obtiene detalle de lote"""
     lote = Lote.query.get_or_404(id)
@@ -281,7 +287,7 @@ def get_lote(current_user, id):
 
 
 @catalogos_bp.route('/lotes/<int:id>', methods=['PUT'])
-@permiso_required('lotes', 'editar')
+@permiso_required('catalogos', 'editar')
 def update_lote(current_user, id):
     """PUT /api/catalogos/lotes/<id> - Actualiza lote"""
     lote = Lote.query.get_or_404(id)
@@ -392,7 +398,7 @@ def update_lote(current_user, id):
 
 
 @catalogos_bp.route('/lotes/<int:id>', methods=['DELETE'])
-@permiso_required('lotes', 'eliminar')
+@permiso_required('catalogos', 'eliminar')
 def delete_lote(current_user, id):
     """DELETE /api/catalogos/lotes/<id> - Elimina lote"""
     lote = Lote.query.get_or_404(id)

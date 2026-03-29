@@ -6,6 +6,7 @@ import { NumberInput } from "@/components/ui/number-input"
 import { Label } from "@/components/ui/label"
 import { Separator } from "@/components/ui/separator"
 import { formatCurrency, formatNumber } from "@/lib/utils"
+import { saldoTotalOperacion } from "@/lib/cobranzaSaldo"
 
 interface DesgloseImportesProps {
   totales: any
@@ -25,30 +26,10 @@ export function DesgloseImportes({ totales, descuentos, onDescuentosChange, vent
     onDescuentosChange({ ...descuentos, [field]: value })
   }
 
-  // Calcular saldo total actual sumando los saldos de todas las cuotas pendientes
-  // Si una cuota tiene saldo === null, usar el total de esa cuota
-  const calcularSaldoTotalActual = () => {
-    if (!ventaData?.cuotas || ventaData.cuotas.length === 0) {
-      return 0
-    }
-    return ventaData.cuotas.reduce((suma: number, cuota: any) => {
-      // Solo considerar cuotas pendientes o vencidas
-      if (cuota.estado !== 'Pendiente' && cuota.estado !== 'Vencida') {
-        return suma
-      }
-      // Si el saldo es null o undefined, usar el total de la cuota
-      const saldoCuota = cuota.saldo !== null && cuota.saldo !== undefined 
-        ? cuota.saldo 
-        : (cuota.total || 0)
-      return suma + (saldoCuota || 0)
-    }, 0)
-  }
+  /** Alineado al calendario de pagos: cuotas + entrega en API + refuerzos anuales pendientes */
+  const saldoTotalActual = saldoTotalOperacion(ventaData)
   
-  const saldoTotalActual = calcularSaldoTotalActual()
-  const totalDescuentos = descuentos.descuento_capital + descuentos.descuento_interes
-  
-  // Nuevo saldo = saldo total actual - totalCobrar (con adelanto incluido) - descuentos (asegurar que no sea negativo)
-  const nuevoSaldo = Math.max(0, saldoTotalActual - totales.totalCobrar - totalDescuentos)
+  const nuevoSaldo = Math.max(0, saldoTotalActual - totales.totalCobrar)
 
   return (
     <Card>

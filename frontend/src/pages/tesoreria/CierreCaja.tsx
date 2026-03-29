@@ -35,8 +35,11 @@ import { es } from "date-fns/locale";
 import { AppDataGrid } from "@/components/AppDataGrid";
 import type { GridColDef } from "@mui/x-data-grid";
 import { formatCurrency } from "@/lib/utils";
+import { parseLocalDate } from "@/lib/utils";
 import { usePermisos } from "@/hooks/usePermisos";
 import { AccesoDenegado } from "@/components/AccesoDenegado";
+import { getApiErrorMessage } from "@/lib/apiError";
+import { ConfirmActionDialog } from "@/components/ConfirmActionDialog";
 
 export function CierreCaja() {
   const { user } = useAuthStore();
@@ -54,6 +57,7 @@ export function CierreCaja() {
     totalInteres: 0,
   });
   const [loading, setLoading] = useState(false);
+  const [confirmCierreOpen, setConfirmCierreOpen] = useState(false);
   
   // Notification state for toast
   const [notification, setNotification] = useState<{
@@ -100,21 +104,10 @@ export function CierreCaja() {
       width: 120, 
       flex: 0.9,
       renderCell: (params: any) => {
-        // Intentar obtener la fecha de diferentes formas
         let fecha: Date | null = null;
-        
-        // Si viene como Date
-        if (params.value instanceof Date) {
-          fecha = params.value;
-        }
-        // Si viene como string (ISO)
-        else if (params.value && typeof params.value === 'string') {
-          fecha = new Date(params.value);
-        }
-        // Si viene como objeto con fecha_cierre
-        else if (params.row.fecha_cierre) {
-          fecha = new Date(params.row.fecha_cierre);
-        }
+        if (params.value instanceof Date) fecha = params.value;
+        else if (params.value && typeof params.value === "string") fecha = parseLocalDate(params.value);
+        else if (params.row.fecha_cierre) fecha = parseLocalDate(params.row.fecha_cierre);
         
         if (!fecha || isNaN(fecha.getTime())) {
           return <span>-</span>;
@@ -257,7 +250,7 @@ export function CierreCaja() {
             cantidad: pendientesResp.cantidad || 0,
             total: pendientesResp.total_cobrado || 0,
             totalIva: pendientesResp.total_iva || 0,
-            totalInteres: pendientesResp.total_intereses || 0,
+            totalInteres: pendientesResp.total_interes || 0,
           });
         } catch (error) {
           // Error al recargar datos
@@ -265,8 +258,8 @@ export function CierreCaja() {
       }, 500);
 
       setTimeout(() => setMostrarExito(false), 5000);
-    } catch (error: any) {
-      const errorMessage = error?.message || error?.response?.data?.error || "Error al ejecutar el cierre de caja";
+    } catch (error: unknown) {
+      const errorMessage = getApiErrorMessage(error, "Error al ejecutar el cierre de caja");
       showNotification("error", errorMessage);
     } finally {
       setLoading(false);
@@ -336,6 +329,18 @@ export function CierreCaja() {
 
   return (
     <div className="space-y-6">
+      <ConfirmActionDialog
+        open={confirmCierreOpen}
+        onOpenChange={(open) => {
+          if (!open) setConfirmCierreOpen(false);
+        }}
+        title="Confirmar cierre de caja"
+        description={`¿Está seguro de que desea finalizar el cierre de caja?\n\nSe incluirán ${totales.cantidad} cobranza(s) por un total de ₲ ${totales.total.toLocaleString("es-PY")}.`}
+        confirmLabel="Sí, finalizar cierre"
+        cancelLabel="Cancelar"
+        loading={loading}
+        onConfirm={ejecutarCierre}
+      />
       {notification.type && (
         <div className="fixed top-4 right-4 z-50 w-full max-w-sm px-4">
           <Alert
@@ -533,7 +538,7 @@ export function CierreCaja() {
             </div>
 
             <Button
-              onClick={ejecutarCierre}
+              onClick={() => setConfirmCierreOpen(true)}
               disabled={(!esAdministrador && !permisosCierreCaja.agregar) || totales.cantidad === 0}
               className="w-full"
               size="lg"

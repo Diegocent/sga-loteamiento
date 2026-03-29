@@ -45,6 +45,10 @@ export function Catalogos() {
     setDeleteConfirmOpen,
     updateConfirmOpen,
     setUpdateConfirmOpen,
+    createConfirmOpen,
+    setCreateConfirmOpen,
+    confirmCreate,
+    cancelCreate,
     closeDialog,
     handleDialogChange,
     handleDialogSave,
@@ -281,6 +285,37 @@ export function Catalogos() {
                   No
                 </Button>
                 <Button onClick={confirmUpdate}>Sí, actualizar</Button>
+              </div>
+            </DialogFooter>
+            <DialogClose />
+          </DialogContent>
+        )}
+      </Dialog>
+
+      {/* Alta de registro (catálogos): confirmar antes de insertar */}
+      <Dialog
+        open={createConfirmOpen}
+        onOpenChange={(v) => {
+          if (v) setCreateConfirmOpen(true);
+          else cancelCreate();
+        }}
+      >
+        {createConfirmOpen && (
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Confirmar alta</DialogTitle>
+              <DialogDescription>
+                ¿Está seguro de que desea guardar este nuevo registro? Los datos se enviarán al servidor.
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <div className="flex gap-2">
+                <Button variant="outline" type="button" onClick={cancelCreate}>
+                  Cancelar
+                </Button>
+                <Button type="button" onClick={() => void confirmCreate()}>
+                  Sí, guardar
+                </Button>
               </div>
             </DialogFooter>
             <DialogClose />

@@ -1,10 +1,91 @@
 from flask import Blueprint, request, jsonify
-from models import db, Cobranza, Cuota, Venta, Cliente, CierreCaja, ConfiguracionSistema
+from models import db, Cobranza, Cuota, Venta, Cliente, CierreCaja, ConfiguracionSistema, Lote, Manzana
 from auth import token_required
 from utils.permisos import permiso_required
 from datetime import datetime, date
 from sqlalchemy.orm import joinedload
 import logging
+import json
+
+def _desglose_iva_monto_linea(monto_total, iva_porcentaje):
+    """Igual que el calendario de ventas: 70% exento implícito, 30% gravada con IVA; total = monto."""
+    try:
+        m = int(round(float(monto_total or 0)))
+    except Exception:
+        m = 0
+    if m <= 0:
+        return 0, 0, 0
+    try:
+        pct = float(iva_porcentaje) if iva_porcentaje is not None else 5.0
+    except Exception:
+        pct = 5.0
+    iva = int(round(m * 0.3 * (pct / 100.0)))
+    capital = m - iva
+    return capital, iva, m
+
+
+def _saldo_pendiente_operacion_venta(venta_id):
+    """
+    Deuda restante alineada al calendario: cuotas pendientes/vencidas + entrega si aún no cobrada
+    + refuerzos anuales pendientes + contado si aún no cobrado.
+    Llamar después de flush() al registrar entrega/refuerzo/contado
+    para que el nuevo cobro ya cuente en la consulta.
+    """
+    venta = Venta.query.get(venta_id)
+    if not venta:
+        return None
+    total = 0.0
+
+    # Ventas al contado: si no se cobró, el saldo es el precio_neto completo
+    forma_pago = (getattr(venta, 'forma_pago', '') or '').strip().lower()
+    if forma_pago == 'contado':
+        ya_contado = Cobranza.query.filter_by(
+            venta_id=venta_id, tipo_cobranza='contado', anulado=False
+        ).first() is not None
+        if not ya_contado:
+            precio_neto = float(getattr(venta, 'precio_neto', 0) or getattr(venta, 'precio', 0) or 0)
+            iva_pct = getattr(venta, 'iva_porcentaje', 5) or 5
+            _, _, tot = _desglose_iva_monto_linea(precio_neto, iva_pct)
+            total += float(tot)
+        return round(total, 2)
+
+    for c in Cuota.query.filter_by(venta_id=venta_id).all():
+        if c.estado not in ('Pendiente', 'Vencida'):
+            continue
+        saldo = c.saldo if c.saldo is not None else (c.total or 0)
+        total += float(saldo or 0)
+    monto_entrega = getattr(venta, 'monto_entrega', 0) or 0
+    ya_entrega = (
+        Cobranza.query.filter_by(venta_id=venta_id, tipo_cobranza='entrega', anulado=False).first()
+        is not None
+    ) if monto_entrega > 0 else True
+    if monto_entrega > 0 and not ya_entrega:
+        _, _, tot = _desglose_iva_monto_linea(monto_entrega, getattr(venta, 'iva_porcentaje', 5) or 5)
+        total += float(tot)
+    n_ref_pag = Cobranza.query.filter_by(
+        venta_id=venta_id, tipo_cobranza='refuerzo', anulado=False
+    ).count()
+    total_ref = int(getattr(venta, 'cantidad_refuerzos', 0) or 0)
+    pend_ref = max(0, total_ref - n_ref_pag)
+    monto_ref = float(getattr(venta, 'refuerzo', 0) or 0)
+    iva_pct = getattr(venta, 'iva_porcentaje', 5) or 5
+    for _ in range(pend_ref):
+        _, _, tot = _desglose_iva_monto_linea(monto_ref, iva_pct)
+        total += float(tot)
+    return round(total, 2)
+
+def _resolver_venta_id_desde_cobranza(cobranza):
+    """Obtiene venta_id desde la cobranza o, si es cuota, desde la cuota asociada."""
+    if not cobranza:
+        return None
+    vi = _safe_int_venta_id(getattr(cobranza, 'venta_id', None))
+    if vi is not None:
+        return vi
+    cuota = getattr(cobranza, 'cuota', None)
+    if cuota is not None:
+        return _safe_int_venta_id(getattr(cuota, 'venta_id', None))
+    return None
+
 
 def _parse_date(value, default=None):
     if value is None:
@@ -101,75 +182,175 @@ def _obtener_siguiente_numero_factura():
 
 cobranzas_bp = Blueprint('cobranzas', __name__, url_prefix='/api/cobranzas')
 
+
+def _safe_int_venta_id(v):
+    if v is None:
+        return None
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _enriquecer_cliente_ubicacion_desde_venta(data, venta):
+    """Completa cliente_nombre, cliente_id y ubicación (fracción | mz | lote) desde una venta."""
+    if not venta:
+        return
+    # Cliente: relación a veces no hidrata; usar cliente_id explícito
+    cliente = venta.cliente
+    if cliente is None and getattr(venta, 'cliente_id', None):
+        try:
+            cliente = Cliente.query.get(venta.cliente_id)
+        except Exception:
+            cliente = None
+    if cliente:
+        data['cliente_nombre'] = f"{cliente.nombre or ''} {cliente.apellido or ''}".strip()
+        data['cliente_id'] = cliente.id
+
+    lote = venta.lote
+    if lote is None and getattr(venta, 'lote_id', None):
+        try:
+            lote = (
+                Lote.query.options(
+                    joinedload(Lote.manzana).joinedload(Manzana.fraccion)
+                ).get(venta.lote_id)
+            )
+        except Exception:
+            lote = None
+    if lote:
+        data['lote_id'] = lote.id
+        data['lote_numero'] = lote.numero
+        manzana = lote.manzana
+        if manzana:
+            data['manzana_numero'] = manzana.numero
+            fraccion = getattr(manzana, 'fraccion', None)
+            if fraccion:
+                data['fraccion_id'] = fraccion.id
+                data['fraccion_numero'] = fraccion.numero
+                data['fraccion_nombre'] = fraccion.nombre
+                data['ubicacion'] = (
+                    f"{fraccion.numero} - {fraccion.nombre} | Mz. {manzana.numero} | Lote {lote.numero}"
+                )
+            else:
+                data['ubicacion'] = f"Mz. {manzana.numero} | Lote {lote.numero}"
+        else:
+            data['ubicacion'] = f"Lote {lote.numero}"
+
+
 @cobranzas_bp.route('', methods=['GET'])
 @permiso_required('cobranzas', 'listar')
 def get_cobranzas(current_user):
     """GET /api/cobranzas - Lista todas las cobranzas"""
-    from models import Lote, Manzana, Fraccion
-    
-    cobranzas = (Cobranza.query
-                 .options(joinedload(Cobranza.cuota).joinedload(Cuota.venta).joinedload(Venta.cliente))
-                 .order_by(Cobranza.fecha_cobro.desc(), Cobranza.fecha_creacion.desc())
-                 .all())
+    # Solo cuota en joinedload; la venta se resuelve por ID en lote (evita fallos con entrega/refuerzo)
+    cobranzas = (
+        Cobranza.query.options(joinedload(Cobranza.cuota))
+        .order_by(Cobranza.fecha_cobro.desc(), Cobranza.fecha_creacion.desc())
+        .all()
+    )
+
+    venta_ids = set()
+    for cob in cobranzas:
+        vi = _safe_int_venta_id(getattr(cob, 'venta_id', None))
+        if vi is not None:
+            venta_ids.add(vi)
+        if cob.cuota is not None:
+            vi = _safe_int_venta_id(getattr(cob.cuota, 'venta_id', None))
+            if vi is not None:
+                venta_ids.add(vi)
+
+    ventas_por_id = {}
+    if venta_ids:
+        q = (
+            Venta.query.options(
+                joinedload(Venta.cliente),
+                joinedload(Venta.lote).joinedload(Lote.manzana).joinedload(Manzana.fraccion),
+            )
+            .filter(Venta.id.in_(tuple(venta_ids)))
+        )
+        for v in q:
+            ventas_por_id[v.id] = v
+
+    # Cache por venta para no recalcular saldo operativo por cada fila
+    saldo_operacion_por_venta = {}
+    for vid in venta_ids:
+        try:
+            ns = _saldo_pendiente_operacion_venta(int(vid))
+            saldo_operacion_por_venta[int(vid)] = ns
+        except Exception:
+            saldo_operacion_por_venta[int(vid)] = None
+
     resultado = []
     for cob in cobranzas:
         data = cob.to_dict()
         # Agregar estado de la cobranza
         data['estado_cobranza'] = 'Anulada' if cob.anulado else 'Finalizada'
-        
+
         # Detectar si incluye un pago adelantado y agregar monto_adelantado
         concepto = data.get('concepto') or ''
         # Detectar si el concepto menciona pago adelantado
         if 'pago adelantado' in concepto.lower() or 'Incluye pago adelantado' in concepto:
-            # Si el concepto menciona adelantado, calcular el monto adelantado
-            # El monto adelantado está incluido en el subtotal y total_cobrado
-            # Podemos calcularlo como: otros_cargos (donde lo guardamos) menos otros_cargos reales
-            # Pero como no tenemos otros_cargos reales separados, usamos una aproximación:
-            # Si el concepto contiene "Incluye pago adelantado", entonces otros_cargos contiene el adelantado
-            # (asumiendo que no hay otros cargos reales, o que el adelantado se suma a otros_cargos)
             otros_cargos = cob.otros_cargos or 0
-            # El monto adelantado está en otros_cargos cuando hay adelantado
-            # (lo guardamos ahí cuando creamos la cobranza)
             data['monto_adelantado'] = otros_cargos
         else:
             data['monto_adelantado'] = 0
-        
-        if cob.cuota and cob.cuota.venta:
-            venta = cob.cuota.venta
+
+        # Venta: cuotas → cuota.venta_id; entrega/refuerzo → cob.venta_id
+        vid = None
+        if cob.cuota is not None and getattr(cob.cuota, 'venta_id', None):
+            vid = _safe_int_venta_id(cob.cuota.venta_id)
+        if vid is None:
+            vid = _safe_int_venta_id(getattr(cob, 'venta_id', None))
+
+        venta = ventas_por_id.get(vid) if vid is not None else None
+        if venta is None and vid is not None:
+            venta = (
+                Venta.query.options(
+                    joinedload(Venta.cliente),
+                    joinedload(Venta.lote).joinedload(Lote.manzana).joinedload(Manzana.fraccion),
+                ).get(vid)
+            )
+
+        if venta:
             data['venta_id'] = venta.id
-            if venta.cliente:
-                cliente = venta.cliente
-                data['cliente_nombre'] = f"{cliente.nombre or ''} {cliente.apellido or ''}".strip()
-                data['cliente_id'] = cliente.id
-            
-            # Agregar número de cuota al concepto si no hay concepto
-            if cob.cuota:
+            _enriquecer_cliente_ubicacion_desde_venta(data, venta)
+            if cob.cuota_id and cob.cuota:
                 if not data.get('concepto') or data.get('concepto') == '':
                     data['concepto'] = f"Cuota {cob.cuota.numero_cuota}"
                 data['cuota_numero'] = cob.cuota.numero_cuota
-            
-            # Agregar información de ubicación con nombres
-            if venta.lote:
-                lote = venta.lote
-                data['lote_id'] = lote.id
-                data['lote_numero'] = lote.numero
-                
-                if lote.manzana:
-                    manzana = lote.manzana
-                    data['manzana_numero'] = manzana.numero
-                    
-                    if manzana.fraccion:
-                        fraccion = manzana.fraccion
-                        data['fraccion_id'] = fraccion.id
-                        data['fraccion_numero'] = fraccion.numero
-                        data['fraccion_nombre'] = fraccion.nombre
-                        data['ubicacion'] = f"{fraccion.numero} - {fraccion.nombre} | Mz. {manzana.numero} | Lote {lote.numero}"
-                    else:
-                        data['ubicacion'] = f"Mz. {manzana.numero} | Lote {lote.numero}"
-                else:
-                    data['ubicacion'] = f"Lote {lote.numero}"
+            elif not cob.cuota_id:
+                if not data.get('concepto') or data.get('concepto') == '':
+                    tipo = cob.inferir_tipo_cobranza() if hasattr(cob, 'inferir_tipo_cobranza') else 'cuota'
+                    if tipo == 'entrega':
+                        data['concepto'] = 'Entrega'
+                    elif tipo == 'refuerzo':
+                        data['concepto'] = 'Refuerzo'
+                    elif tipo == 'contado':
+                        data['concepto'] = 'Pago al contado'
+
+        if vid:
+            ns = saldo_operacion_por_venta.get(int(vid))
+            if ns is not None:
+                data['saldo_operacion_actual'] = ns
+                tipo_norm = cob.inferir_tipo_cobranza() if hasattr(cob, 'inferir_tipo_cobranza') else (
+                    (data.get('tipo_cobranza') or '').strip().lower()
+                )
+                if data.get('nuevo_saldo') is None and tipo_norm in ('entrega', 'refuerzo'):
+                    data['nuevo_saldo'] = ns
+
         resultado.append(data)
     return jsonify(resultado), 200
+
+
+@cobranzas_bp.route('/saldo-operacion/<int:venta_id>', methods=['GET'])
+@permiso_required('cobranzas', 'listar')
+def get_saldo_operacion_venta(current_user, venta_id):
+    """Saldo total pendiente de la operación (cuotas + entrega/refuerzos pendientes). Usado por el listado."""
+    try:
+        saldo = _saldo_pendiente_operacion_venta(venta_id)
+        return jsonify({'saldo': saldo}), 200
+    except Exception as e:
+        logging.warning(f"get_saldo_operacion_venta({venta_id}): {e}")
+        return jsonify({'saldo': None}), 200
 
 @cobranzas_bp.route('', methods=['POST'])
 @permiso_required('cobranzas', 'agregar')
@@ -229,12 +410,109 @@ def create_cobranza(current_user):
         except (ValueError, TypeError):
             descuento_interes = 0
         
+        tipo_cobranza = (data.get('tipo_cobranza') or 'cuota').strip().lower()
+        if tipo_cobranza not in ('cuota', 'entrega', 'refuerzo', 'contado'):
+            tipo_cobranza = 'cuota'
+        
+        venta_id = data.get('venta_id')
+        if venta_id is not None and venta_id != '':
+            try:
+                venta_id = int(venta_id)
+            except (ValueError, TypeError):
+                venta_id = None
+        
+        cuota_id = data.get('cuota_id')
+        if tipo_cobranza == 'entrega':
+            cuota_id = None
+            if not venta_id:
+                return jsonify({'error': 'venta_id requerido para cobro de entrega'}), 400
+            venta = Venta.query.get(venta_id)
+            if not venta:
+                return jsonify({'error': 'Venta no encontrada'}), 404
+            monto_entrega = getattr(venta, 'monto_entrega', 0) or 0
+            if monto_entrega <= 0:
+                return jsonify({'error': 'La venta no tiene monto de entrega definido'}), 400
+            # Verificar que no exista ya un cobro de entrega para esta venta
+            if Cobranza.query.filter_by(venta_id=venta_id, tipo_cobranza='entrega', anulado=False).first():
+                return jsonify({'error': 'Ya se registró el cobro de entrega para esta venta'}), 400
+            monto_total = float(monto_entrega)
+            # IVA sobre entrega: 70% exenta, 30% gravada con IVA de la venta
+            iva_pct = float(getattr(venta, 'iva_porcentaje', 5) or 5) / 100.0
+            iva_cobrado = round(monto_total * 0.30 * iva_pct, 2)
+            importe_cuota = round(monto_total - iva_cobrado, 2)  # base (exenta + gravada sin IVA)
+            concepto = data.get('concepto') or 'Entrega'
+        elif tipo_cobranza == 'refuerzo':
+            cuota_id = None
+            if not venta_id:
+                return jsonify({'error': 'venta_id requerido para cobro de refuerzo'}), 400
+            venta = Venta.query.get(venta_id)
+            if not venta:
+                return jsonify({'error': 'Venta no encontrada'}), 404
+            monto_refuerzo = float(venta.refuerzo or 0)
+            if monto_refuerzo <= 0:
+                return jsonify({'error': 'La venta no tiene monto de refuerzo anual definido'}), 400
+            # Inferir Refuerzo N: cantidad de cobranzas refuerzo ya registradas + 1
+            n_refuerzos = Cobranza.query.filter_by(venta_id=venta_id, tipo_cobranza='refuerzo', anulado=False).count()
+            numero_refuerzo = n_refuerzos + 1
+            concepto = data.get('concepto') or f'Refuerzo {numero_refuerzo}'
+            monto_total = float(data.get('importe_cuota') or monto_refuerzo)
+            # IVA sobre refuerzo: 70% exenta, 30% gravada con IVA de la venta
+            iva_pct = float(getattr(venta, 'iva_porcentaje', 5) or 5) / 100.0
+            iva_cobrado = round(monto_total * 0.30 * iva_pct, 2)
+            # Fecha de vencimiento de refuerzo (anual): fecha_primer_refuerzo + (n-1) años
+            try:
+                base_ref = getattr(venta, 'fecha_primer_refuerzo', None) or getattr(venta, 'fecha_inicio', None) or getattr(venta, 'fecha', None)
+                if base_ref:
+                    fecha_venc_refuerzo = date(base_ref.year + (numero_refuerzo - 1), base_ref.month, base_ref.day)
+                    if fecha_cobro > fecha_venc_refuerzo:
+                        pct_interes = float(getattr(venta, 'porcentaje_interes', 0) or 0)
+                        interes_cobrado = round(monto_total * (pct_interes / 100), 2) if pct_interes > 0 else 0
+                        if getattr(venta, 'iva_interes', False) and interes_cobrado > 0:
+                            iva_cobrado += round(interes_cobrado * 0.10, 2)
+            except Exception:
+                pass
+            importe_cuota = round(monto_total - iva_cobrado, 2)  # base (exenta + gravada sin IVA)
+        elif tipo_cobranza == 'contado':
+            # Pago al contado: se cobra el precio_neto completo de la venta sin cuotas
+            cuota_id = None
+            if not venta_id:
+                return jsonify({'error': 'venta_id requerido para pago al contado'}), 400
+            venta = Venta.query.get(venta_id)
+            if not venta:
+                return jsonify({'error': 'Venta no encontrada'}), 404
+            forma_pago_venta = (getattr(venta, 'forma_pago', '') or '').strip().lower()
+            if forma_pago_venta != 'contado':
+                return jsonify({'error': 'La venta no es de tipo Contado'}), 400
+            # Verificar que no exista ya un cobro contado para esta venta
+            if Cobranza.query.filter_by(venta_id=venta_id, tipo_cobranza='contado', anulado=False).first():
+                return jsonify({'error': 'Ya se registró el pago al contado para esta venta'}), 400
+            precio_neto = float(getattr(venta, 'precio_neto', 0) or getattr(venta, 'precio', 0) or 0)
+            if precio_neto <= 0:
+                return jsonify({'error': 'La venta no tiene precio definido'}), 400
+            monto_total = precio_neto
+            # IVA sobre contado: 70% exenta, 30% gravada con IVA de la venta (regla 70/30)
+            iva_pct = float(getattr(venta, 'iva_porcentaje', 5) or 5) / 100.0
+            iva_cobrado = round(monto_total * 0.30 * iva_pct, 2)
+            importe_cuota = round(monto_total - iva_cobrado, 2)  # base (exenta + gravada sin IVA)
+            concepto = data.get('concepto') or 'Pago al contado'
+        else:
+            if not cuota_id:
+                return jsonify({'error': 'cuota_id requerido para cobro de cuota'}), 400
+            try:
+                cuota_tmp = Cuota.query.get(cuota_id)
+                venta_id = _safe_int_venta_id(getattr(cuota_tmp, 'venta_id', None)) if cuota_tmp else None
+            except Exception:
+                venta_id = None
+            concepto = data.get('concepto') or 'Cuota'
+        
         cobranza = Cobranza(
             numero_recibo=numero_recibo,
-            cuota_id=data.get('cuota_id'),
+            cuota_id=cuota_id,
+            venta_id=venta_id,
+            tipo_cobranza=tipo_cobranza,
             fecha_cobro=fecha_cobro,
             cobrador_id=cobrador_id_val,
-            concepto=data.get('concepto') or '',
+            concepto=concepto,
             importe_cuota=importe_cuota,
             iva_cobrado=iva_cobrado,
             interes_cobrado=interes_cobrado,
@@ -248,25 +526,106 @@ def create_cobranza(current_user):
                             descuento_capital - descuento_interes)
         cobranza.total_cobrado = cobranza.subtotal + iva_cobrado
         
-        # Actualizar cuota
-        cuota_id = data.get('cuota_id')
+        # Comisión administrativa: para entrega/refuerzo/contado usar fracción de la venta; para cuota ya calculado abajo
+        comision_admin = 0.0
+        if tipo_cobranza in ('entrega', 'refuerzo', 'contado') and venta_id:
+            try:
+                from models import Lote, Manzana, Fraccion
+                venta = Venta.query.get(venta_id)
+                if venta and venta.lote:
+                    lote = venta.lote
+                    manzana = getattr(lote, 'manzana', None)
+                    fraccion = manzana.fraccion if manzana else None
+                    if fraccion and (getattr(fraccion, 'comision_administracion_cuotas', None) or getattr(fraccion, 'comision_administracion_contado', None) or fraccion.comision_administracion):
+                        base_comision = importe_cuota + interes_cobrado
+                        pct = getattr(fraccion, 'comision_administracion_contado', None) or getattr(fraccion, 'comision_administracion_cuotas', None) or fraccion.comision_administracion or 0
+                        if pct and float(pct) > 0:
+                            comision_admin = base_comision * (float(pct) / 100)
+                        cobranza.comision_administrativa = round(comision_admin, 2)
+            except Exception as e:
+                logging.warning(f"Error calculando comisión administrativa entrega/refuerzo/contado: {e}")
+        
+        # Comisión administrativa para cobro de cuota
+        cuota_id = data.get('cuota_id') if tipo_cobranza == 'cuota' else None
+        comision_admin = 0.0
         if cuota_id:
+            try:
+                from models import Lote, Manzana, Fraccion
+                cuota = Cuota.query.get(cuota_id)
+                if cuota and cuota.venta and cuota.venta.lote:
+                    venta = cuota.venta
+                    lote = cuota.venta.lote
+                    manzana = getattr(lote, 'manzana', None)
+                    fraccion = manzana.fraccion if manzana else None
+                    if fraccion:
+                        # ¿Cuota en rango "por venta" (100% a inmobiliaria)? -> no comisión administrativa
+                        def _cuota_en_rango_venta(num_cuota, cuotas_str):
+                            if not cuotas_str or not str(cuotas_str).strip():
+                                return False
+                            try:
+                                partes = str(cuotas_str).replace(',', '-').split('-')
+                                for p in partes:
+                                    p = p.strip()
+                                    if not p:
+                                        continue
+                                    if ' ' in p:
+                                        ini, fin = p.split(None, 1)
+                                        if int(ini) <= num_cuota <= int(fin):
+                                            return True
+                                    else:
+                                        if int(p) == num_cuota:
+                                            return True
+                                return False
+                            except Exception:
+                                return False
+                        if _cuota_en_rango_venta(cuota.numero_cuota, fraccion.cuotas_comision) and (fraccion.comision_venta or 0) > 0:
+                            comision_admin = 0.0
+                        else:
+                            base_comision = importe_cuota + interes_cobrado
+                            pct = None
+                            if (getattr(fraccion, 'comision_administracion_cuotas', None) or 0) > 0 or (getattr(fraccion, 'comision_administracion_contado', None) or 0) > 0:
+                                if (venta.forma_pago or '').lower() == 'contado':
+                                    pct = getattr(fraccion, 'comision_administracion_contado', None) or fraccion.comision_administracion
+                                else:
+                                    pct = getattr(fraccion, 'comision_administracion_cuotas', None) or fraccion.comision_administracion
+                            else:
+                                pct = fraccion.comision_administracion
+                            if pct and float(pct) > 0:
+                                comision_admin = base_comision * (float(pct) / 100)
+                        cobranza.comision_administrativa = round(comision_admin, 2)
+            except Exception as e:
+                logging.warning(f"Error calculando comisión administrativa: {e}")
+        
+        # Actualizar cuota (solo para tipo cuota)
+        if tipo_cobranza == 'cuota' and cuota_id:
             try:
                 cuota = Cuota.query.get(cuota_id)
                 if cuota:
-                    # Verificar que el saldo sea 0 o muy cercano antes de marcar como pagada
                     saldo_anterior = cuota.saldo if cuota.saldo is not None else cuota.total
                     nuevo_saldo = max(0, (saldo_anterior or 0) - importe_cuota)
                     cuota.saldo = nuevo_saldo
                     if nuevo_saldo <= 0.01:
                         cuota.estado = 'Pagada'
                         cuota.saldo = 0
-                    cobranza.nuevo_saldo = nuevo_saldo
+                    if venta_id:
+                        ns_op = _saldo_pendiente_operacion_venta(venta_id)
+                        cobranza.nuevo_saldo = ns_op if ns_op is not None else nuevo_saldo
+                    else:
+                        cobranza.nuevo_saldo = nuevo_saldo
                     db.session.add(cuota)
             except Exception as e:
                 logging.warning(f"Error actualizando cuota {cuota_id}: {e}")
         
         db.session.add(cobranza)
+        db.session.flush()
+        # Saldo operativo ACTUAL tras cualquier cobro con venta asociada
+        if venta_id:
+            try:
+                ns = _saldo_pendiente_operacion_venta(venta_id)
+                if ns is not None:
+                    cobranza.nuevo_saldo = ns
+            except Exception as e:
+                logging.warning(f"Error calculando nuevo_saldo operación: {e}")
         db.session.commit()
         
         return jsonify(cobranza.to_dict()), 201
@@ -318,6 +677,47 @@ def get_cuotas_vencidas(current_user):
             'cliente': None
         }), 200
     
+    # --- Venta al contado: retornar ítem virtual "Pago al contado" si aún no se cobró ---
+    forma_pago_venta = (getattr(venta_activa, 'forma_pago', '') or '').strip().lower()
+    if forma_pago_venta == 'contado':
+        ya_cobro_contado = Cobranza.query.filter_by(
+            venta_id=venta_activa.id, tipo_cobranza='contado', anulado=False
+        ).first() is not None
+        cuotas_contado = []
+        if not ya_cobro_contado:
+            precio_neto = float(getattr(venta_activa, 'precio_neto', 0) or getattr(venta_activa, 'precio', 0) or 0)
+            iva_pct = getattr(venta_activa, 'iva_porcentaje', None) or 5
+            cap_ct, iva_ct, tot_ct = _desglose_iva_monto_linea(precio_neto, iva_pct)
+            cuotas_contado.append({
+                'id': 'contado',
+                'numero_cuota': 0,
+                'es_contado': True,
+                'fecha_vencimiento': venta_activa.fecha.isoformat() if venta_activa.fecha else None,
+                'capital': cap_ct,
+                'interes': 0,
+                'iva': iva_ct,
+                'total': tot_ct,
+                'estado': 'Pendiente',
+                'saldo': tot_ct,
+                'venta_id': venta_activa.id,
+            })
+        try:
+            venta_dict = venta_activa.to_dict()
+            if venta_activa.cliente:
+                venta_dict['cliente'] = venta_activa.cliente.to_dict()
+            if venta_activa.lote:
+                venta_dict['lote'] = venta_activa.lote.to_dict()
+            venta_dict['cuotas'] = cuotas_contado
+            venta_dict['ya_cobro_contado'] = ya_cobro_contado
+            return jsonify({
+                'cuotas': cuotas_contado,
+                'venta': venta_dict,
+                'cliente': venta_activa.cliente.to_dict() if venta_activa.cliente else None
+            }), 200
+        except Exception as e:
+            logging.error(f"Error generando respuesta contado: {e}")
+            return jsonify({'cuotas': cuotas_contado, 'venta': None, 'cliente': None}), 200
+    
     # Obtener TODAS las cuotas pendientes (no solo vencidas) para permitir pagos adelantados
     # Filtrar por estado Y por saldo > 0 (o saldo es None, que significa que no se ha pagado nada)
     # Usar distinct() para evitar duplicados
@@ -355,9 +755,7 @@ def get_cuotas_vencidas(current_user):
                 cuota_dict = cuota.to_dict()
                 
                 # Si la cuota está vencida y tiene porcentaje de interés configurado, calcular interés moratorio
-                if (cuota and cuota.fecha_vencimiento and 
-                    venta_activa.porcentaje_interes is not None and 
-                    venta_activa.cobrar_interes):
+                if (cuota and cuota.fecha_vencimiento and venta_activa.porcentaje_interes is not None):
                     
                     # Verificar si está vencida
                     if cuota.fecha_vencimiento < fecha_actual:
@@ -368,11 +766,12 @@ def get_cuotas_vencidas(current_user):
                         porcentaje = float(venta_activa.porcentaje_interes or 0)
                         interes_moratorio = base_interes * (porcentaje / 100)
                         
+                        iva_interes_extra = interes_moratorio * 0.10 if getattr(venta_activa, 'iva_interes', False) else 0
                         # Actualizar el interés en el diccionario
                         cuota_dict['interes'] = interes_moratorio
-                        
-                        # Recalcular el total con el interés moratorio
-                        cuota_dict['total'] = capital + iva + interes_moratorio
+                        cuota_dict['iva'] = iva + iva_interes_extra
+                        # Recalcular el total con el interés moratorio (+ IVA interés opcional)
+                        cuota_dict['total'] = capital + iva + interes_moratorio + iva_interes_extra
                     else:
                         # Si no está vencida, el interés es 0
                         cuota_dict['interes'] = cuota_dict.get('interes', 0) or 0
@@ -399,6 +798,28 @@ def get_cuotas_vencidas(current_user):
         except:
             cuotas_con_interes = []
     
+    # Si la venta tiene monto_entrega y aún no se cobró, agregar "Entrega" como primer ítem (antes de cuota 1)
+    monto_entrega = getattr(venta_activa, 'monto_entrega', 0) or 0
+    ya_cobro_entrega = (Cobranza.query.filter_by(venta_id=venta_activa.id, tipo_cobranza='entrega', anulado=False).first() is not None) if monto_entrega > 0 else True
+    if monto_entrega > 0 and not ya_cobro_entrega:
+        iva_pct = getattr(venta_activa, 'iva_porcentaje', None) or 5
+        cap_ent, iva_ent, tot_ent = _desglose_iva_monto_linea(monto_entrega, iva_pct)
+        fec_entrega = getattr(venta_activa, 'fecha_entrega', None) or venta_activa.fecha
+        item_entrega = {
+            'id': 'entrega',
+            'numero_cuota': 0,
+            'es_entrega': True,
+            'fecha_vencimiento': fec_entrega.isoformat() if fec_entrega else None,
+            'capital': cap_ent,
+            'interes': 0,
+            'iva': iva_ent,
+            'total': tot_ent,
+            'estado': 'Pendiente',
+            'saldo': tot_ent,
+            'venta_id': venta_activa.id,
+        }
+        cuotas_con_interes.insert(0, item_entrega)
+    
     # Incluir información de la venta y cliente en la respuesta
     try:
         venta_dict = venta_activa.to_dict()
@@ -407,8 +828,11 @@ def get_cuotas_vencidas(current_user):
         if venta_activa.lote:
             venta_dict['lote'] = venta_activa.lote.to_dict()
         
-        # Incluir las cuotas en venta_dict para que el frontend las tenga disponibles
         venta_dict['cuotas'] = cuotas_con_interes
+        venta_dict['monto_entrega'] = monto_entrega
+        venta_dict['ya_cobro_entrega'] = ya_cobro_entrega
+        venta_dict['refuerzo_anual'] = float(venta_activa.refuerzo or 0)
+        venta_dict['cantidad_refuerzos_pagados'] = Cobranza.query.filter_by(venta_id=venta_activa.id, tipo_cobranza='refuerzo', anulado=False).count()
         
         return jsonify({
             'cuotas': cuotas_con_interes,
@@ -425,6 +849,215 @@ def get_cuotas_vencidas(current_user):
             'venta': None,
             'cliente': None
         }), 200
+
+
+def _fecha_pago_cuota(cuota_id):
+    cob = Cobranza.query.filter_by(cuota_id=cuota_id, anulado=False).order_by(
+        Cobranza.fecha_cobro.desc()
+    ).first()
+    return cob.fecha_cobro.isoformat() if cob else None
+
+
+def _build_lista_estado_cuenta_completo(venta_activa):
+    """
+    Plan completo para PDF: todas las cuotas (Pagada con fecha_pago), entrega cobrada/pendiente,
+    refuerzos cobrados y proyectados pendientes.
+    """
+    fecha_actual = date.today()
+    cuotas_con_interes = []
+
+    cuotas_db = Cuota.query.filter_by(venta_id=venta_activa.id).order_by(Cuota.numero_cuota.asc()).all()
+    for cuota in cuotas_db:
+        try:
+            cuota_dict = cuota.to_dict()
+            if cuota.estado in ('Pendiente', 'Vencida'):
+                if cuota.fecha_vencimiento and venta_activa.porcentaje_interes is not None:
+                    if cuota.fecha_vencimiento < fecha_actual:
+                        capital = float(cuota.capital or 0)
+                        iva = float(cuota.iva or 0)
+                        base_interes = capital + iva
+                        porcentaje = float(venta_activa.porcentaje_interes or 0)
+                        interes_moratorio = base_interes * (porcentaje / 100)
+                        iva_interes_extra = interes_moratorio * 0.10 if getattr(venta_activa, 'iva_interes', False) else 0
+                        cuota_dict['interes'] = interes_moratorio
+                        cuota_dict['iva'] = iva + iva_interes_extra
+                        cuota_dict['total'] = capital + iva + interes_moratorio + iva_interes_extra
+                    else:
+                        cuota_dict['interes'] = cuota_dict.get('interes', 0) or 0
+                else:
+                    cuota_dict['interes'] = cuota_dict.get('interes', 0) or 0
+            if cuota.estado == 'Pagada':
+                fp = _fecha_pago_cuota(cuota.id)
+                if fp:
+                    cuota_dict['fecha_pago'] = fp
+            cuotas_con_interes.append(cuota_dict)
+        except Exception as e:
+            logging.warning(f"estado-cuenta-detalle cuota {getattr(cuota, 'id', '?')}: {e}")
+            try:
+                cuotas_con_interes.append(cuota.to_dict())
+            except Exception:
+                pass
+
+    monto_entrega = getattr(venta_activa, 'monto_entrega', 0) or 0
+    ya_cobro_entrega = (
+        Cobranza.query.filter_by(venta_id=venta_activa.id, tipo_cobranza='entrega', anulado=False).first()
+        is not None
+    ) if monto_entrega > 0 else True
+
+    if monto_entrega > 0:
+        iva_pct = getattr(venta_activa, 'iva_porcentaje', None) or 5
+        cap_ent, iva_ent, tot_ent = _desglose_iva_monto_linea(monto_entrega, iva_pct)
+        fec_entrega = getattr(venta_activa, 'fecha_entrega', None) or venta_activa.fecha
+        item_entrega = {
+            'id': 'entrega',
+            'numero_cuota': 0,
+            'es_entrega': True,
+            'fecha_vencimiento': fec_entrega.isoformat() if fec_entrega else None,
+            'capital': cap_ent,
+            'interes': 0,
+            'iva': iva_ent,
+            'total': tot_ent,
+            'venta_id': venta_activa.id,
+        }
+        if not ya_cobro_entrega:
+            item_entrega['estado'] = 'Pendiente'
+            item_entrega['saldo'] = tot_ent
+        else:
+            cob_ent = Cobranza.query.filter_by(
+                venta_id=venta_activa.id, tipo_cobranza='entrega', anulado=False
+            ).first()
+            item_entrega['estado'] = 'Pagada'
+            item_entrega['saldo'] = 0
+            if cob_ent:
+                item_entrega['fecha_pago'] = cob_ent.fecha_cobro.isoformat()
+        cuotas_con_interes.insert(0, item_entrega)
+
+    cob_refs = Cobranza.query.filter_by(
+        venta_id=venta_activa.id, tipo_cobranza='refuerzo', anulado=False
+    ).order_by(Cobranza.fecha_cobro.asc()).all()
+    for idx, cob in enumerate(cob_refs):
+        n = idx + 1
+        cuotas_con_interes.append({
+            'id': f'refuerzo-cobrado-{cob.id}',
+            'numero_cuota': f'Refuerzo {n}',
+            'es_refuerzo': True,
+            'fecha_vencimiento': cob.fecha_cobro.isoformat(),
+            'capital': float(cob.importe_cuota or 0),
+            'interes': float(cob.interes_cobrado or 0),
+            'iva': float(cob.iva_cobrado or 0),
+            'total': float(cob.total_cobrado or 0),
+            'estado': 'Pagada',
+            'saldo': 0,
+            'fecha_pago': cob.fecha_cobro.isoformat(),
+        })
+
+    n_ref_pag = len(cob_refs)
+    total_ref = int(getattr(venta_activa, 'cantidad_refuerzos', 0) or 0)
+    pendientes_ref = max(0, total_ref - n_ref_pag)
+    monto_ref = float(getattr(venta_activa, 'refuerzo', 0) or 0)
+    iva_pct_r = getattr(venta_activa, 'iva_porcentaje', None) or 5
+    fecha_base = getattr(venta_activa, 'fecha_primer_refuerzo', None) or getattr(
+        venta_activa, 'fecha_inicio', None
+    ) or getattr(venta_activa, 'fecha', None)
+    for i in range(pendientes_ref):
+        n = n_ref_pag + i + 1
+        cap, iva, tot = _desglose_iva_monto_linea(monto_ref, iva_pct_r)
+        fecha_ref = None
+        if fecha_base:
+            try:
+                if isinstance(fecha_base, date):
+                    fb = fecha_base
+                elif isinstance(fecha_base, datetime):
+                    fb = fecha_base.date()
+                else:
+                    fb = datetime.fromisoformat(str(fecha_base).split('T')[0]).date()
+                fd = date(fb.year + (n - 1), fb.month, fb.day)
+                fecha_ref = fd.isoformat()
+            except Exception:
+                fecha_ref = None
+        cuotas_con_interes.append({
+            'id': f'refuerzo-pendiente-{n}',
+            'numero_cuota': f'Refuerzo {n}',
+            'es_refuerzo': True,
+            'fecha_vencimiento': fecha_ref,
+            'capital': cap,
+            'interes': 0,
+            'iva': iva,
+            'total': tot,
+            'estado': 'Pendiente',
+            'saldo': tot,
+        })
+
+    return cuotas_con_interes
+
+
+@cobranzas_bp.route('/estado-cuenta-detalle', methods=['GET'])
+@permiso_required('cobranzas', 'listar')
+def get_estado_cuenta_detalle(current_user):
+    """Mismo criterio que cuotas-vencidas pero incluye cuotas pagadas, fechas de pago y plan completo (PDF)."""
+    fraccion_id = request.args.get('fraccion_id', type=int)
+    manzana_param = request.args.get('manzana')
+    lote_num = request.args.get('lote', type=int)
+
+    if not (fraccion_id and manzana_param and lote_num):
+        return jsonify({'error': 'Fracción, manzana y lote requeridos'}), 400
+
+    from models import Manzana, Lote
+
+    try:
+        manzana_num = int(manzana_param)
+        manzana = Manzana.query.filter_by(fraccion_id=fraccion_id, numero=manzana_num).first()
+    except (ValueError, TypeError):
+        manzana = Manzana.query.filter_by(fraccion_id=fraccion_id).filter(
+            Manzana.numero == str(manzana_param)
+        ).first()
+    if not manzana:
+        return jsonify({'error': 'Manzana no encontrada'}), 404
+
+    lote = Lote.query.filter_by(manzana_id=manzana.id, id=lote_num).first()
+    if not lote:
+        return jsonify({'error': 'Lote no encontrado'}), 404
+
+    venta_activa = Venta.query.filter(
+        Venta.lote_id == lote.id,
+        Venta.estado.in_(['Vendido', 'Activo'])
+    ).order_by(Venta.fecha_creacion.desc(), Venta.id.desc()).first()
+
+    if not venta_activa:
+        return jsonify({'cuotas': [], 'venta': None, 'cliente': None}), 200
+
+    try:
+        cuotas_con_interes = _build_lista_estado_cuenta_completo(venta_activa)
+        venta_dict = venta_activa.to_dict()
+        if venta_activa.cliente:
+            venta_dict['cliente'] = venta_activa.cliente.to_dict()
+        if venta_activa.lote:
+            venta_dict['lote'] = venta_activa.lote.to_dict()
+
+        monto_entrega = getattr(venta_activa, 'monto_entrega', 0) or 0
+        ya_cobro_entrega = (
+            Cobranza.query.filter_by(venta_id=venta_activa.id, tipo_cobranza='entrega', anulado=False).first()
+            is not None
+        ) if monto_entrega > 0 else True
+
+        venta_dict['cuotas'] = cuotas_con_interes
+        venta_dict['monto_entrega'] = monto_entrega
+        venta_dict['ya_cobro_entrega'] = ya_cobro_entrega
+        venta_dict['refuerzo_anual'] = float(venta_activa.refuerzo or 0)
+        venta_dict['cantidad_refuerzos_pagados'] = Cobranza.query.filter_by(
+            venta_id=venta_activa.id, tipo_cobranza='refuerzo', anulado=False
+        ).count()
+        venta_dict['estado_cuenta_completo'] = True
+
+        return jsonify({
+            'cuotas': cuotas_con_interes,
+            'venta': venta_dict,
+            'cliente': venta_activa.cliente.to_dict() if venta_activa.cliente else None
+        }), 200
+    except Exception as e:
+        logging.error(f"Error estado-cuenta-detalle: {e}", exc_info=True)
+        return jsonify({'error': str(e)}), 500
+
 
 # DEPRECATED: Este endpoint ya no se usa. Usar /cuotas-vencidas con fracción-manzana-lote
 # @cobranzas_bp.route('/cliente/<int:cliente_id>/cuotas', methods=['GET'])
@@ -504,15 +1137,16 @@ def registrar_cobranzas_multiples(current_user):
                     if cuota.fecha_vencimiento and fecha_cobro > cuota.fecha_vencimiento:
                         # Cuota vencida: calcular interés moratorio sobre (capital + iva)
                         venta = cuota.venta
-                        if venta and hasattr(venta, 'porcentaje_interes') and hasattr(venta, 'cobrar_interes'):
-                            if venta.porcentaje_interes is not None and venta.cobrar_interes:
-                                try:
-                                    base_interes = capital + iva  # Calcular sobre capital con IVA
-                                    porcentaje_interes = float(venta.porcentaje_interes or 0)
-                                    interes = base_interes * (porcentaje_interes / 100)
-                                except (ValueError, TypeError, AttributeError) as e:
-                                    logging.warning(f"Error calculando interés moratorio para cuota {cuota.id}: {e}")
-                                    interes = 0
+                        if venta and hasattr(venta, 'porcentaje_interes') and venta.porcentaje_interes is not None:
+                            try:
+                                base_interes = capital + iva  # Calcular sobre capital con IVA
+                                porcentaje_interes = float(venta.porcentaje_interes or 0)
+                                interes = base_interes * (porcentaje_interes / 100)
+                                if getattr(venta, 'iva_interes', False):
+                                    iva += interes * 0.10
+                            except (ValueError, TypeError, AttributeError) as e:
+                                logging.warning(f"Error calculando interés moratorio para cuota {cuota.id}: {e}")
+                                interes = 0
                     else:
                         # Si el frontend envía interés explícitamente, usarlo (para compatibilidad)
                         try:
@@ -699,6 +1333,25 @@ def registrar_cobranzas_multiples(current_user):
                     db.session.rollback()
                     return jsonify({'error': f'Error al aplicar pago adelantado: {str(e)}'}), 500
 
+            # Desglose para anular: misma lógica que el descuento por línea (capital + interés + IVA)
+            desglose_json = None
+            if cuotas_info:
+                lineas_des = []
+                for info in cuotas_info:
+                    cobj = info['cuota']
+                    aplicado = (info['capital'] or 0) + (info['interes'] or 0) + (info['iva'] or 0)
+                    lineas_des.append({
+                        'cuota_id': cobj.id,
+                        'aplicado_al_saldo': round(float(aplicado), 2),
+                    })
+                desglose_dict = {'lineas': lineas_des}
+                if monto_adelantado and monto_adelantado > 0.01 and proxima_cuota_adelantado:
+                    desglose_dict['adelantado'] = {
+                        'cuota_id': proxima_cuota_adelantado.id,
+                        'monto': round(float(monto_adelantado), 2),
+                    }
+                desglose_json = json.dumps(desglose_dict, ensure_ascii=False)
+
             # Crear UNA SOLA cobranza con el total acumulado de todas las cuotas + monto adelantado
             if primera_cuota:
                 numero_recibo = _generar_numero_recibo()
@@ -730,6 +1383,8 @@ def registrar_cobranzas_multiples(current_user):
                     numero_recibo=numero_recibo,
                     numero_factura=numero_factura,
                     cuota_id=primera_cuota.id,  # Asociar a la primera cuota
+                    venta_id=venta_id,
+                    tipo_cobranza='cuota',
                     fecha_cobro=fecha_cobro,
                     cobrador_id=cobrador_id,
                     concepto=concepto_final,  # El concepto incluye todas las cuotas y el adelantado si existe
@@ -741,7 +1396,8 @@ def registrar_cobranzas_multiples(current_user):
                     descuento_interes=total_descuento_interes_acumulado,  # Descuento en interés total
                     subtotal=total_subtotal_acumulado + monto_adelantado,  # Subtotal total (antes de IVA) + adelantado
                     total_cobrado=total_cobrado_final,  # TOTAL PAGADO (todas las cuotas + adelantado)
-                    nuevo_saldo=0  # Se calculará después
+                    nuevo_saldo=0,  # Se calculará después
+                    desglose_cuotas_json=desglose_json,
                 )
                 
                 db.session.add(cobranza)
@@ -971,6 +1627,8 @@ def registrar_pago_adelantado(current_user):
         numero_recibo=numero_recibo,  # Mantener por compatibilidad
         numero_factura=numero_factura,  # Nuevo campo: número de factura secuencial
         cuota_id=proxima_cuota.id,
+        venta_id=proxima_cuota.venta_id,
+        tipo_cobranza='cuota',
         fecha_cobro=fecha_cobro,
         cobrador_id=cobrador_id,
         concepto=f"{concepto} - Cuota {proxima_cuota.numero_cuota}",
@@ -1049,10 +1707,69 @@ def registrar_pago_adelantado(current_user):
         'nuevo_saldo': cobranza.nuevo_saldo
     }), 201
 
+def _restaurar_saldo_cuota_tras_anulacion(cuota, monto_a_reintegrar):
+    """
+    Reintegra al saldo de la cuota lo que se había descontado al registrar el cobro.
+    Debe coincidir con la lógica de descuento en registrar (una cuota) o en registrar-multiple (por línea).
+    """
+    if not cuota or (monto_a_reintegrar or 0) <= 0:
+        return
+    saldo_actual = cuota.saldo if cuota.saldo is not None else (cuota.total or 0)
+    nuevo_saldo_restaurado = (saldo_actual or 0) + float(monto_a_reintegrar)
+    saldo_final = min(nuevo_saldo_restaurado, cuota.total or 0)
+    cuota.saldo = saldo_final
+    if saldo_final > 0.01:
+        if cuota.fecha_vencimiento and cuota.fecha_vencimiento < date.today():
+            cuota.estado = 'Vencida'
+        else:
+            cuota.estado = 'Pendiente'
+
+
+def _revertir_adelantado_en_cuota(cuota_id, monto):
+    """Revierte el pago adelantado aplicado a la siguiente cuota en registrar-multiple."""
+    if not cuota_id or (monto or 0) <= 0.01:
+        return
+    cuota = Cuota.query.get(cuota_id)
+    if not cuota:
+        return
+    monto = float(monto)
+    cuota.capital = (cuota.capital or 0) + monto
+    cuota.total = (cuota.capital or 0) + (cuota.interes or 0) + (cuota.iva or 0)
+    saldo_actual = cuota.saldo if cuota.saldo is not None else 0
+    nuevo_saldo = (saldo_actual or 0) + monto
+    nuevo_saldo = min(nuevo_saldo, cuota.total or 0)
+    cuota.saldo = nuevo_saldo
+    if nuevo_saldo > 0.01:
+        if cuota.fecha_vencimiento and cuota.fecha_vencimiento < date.today():
+            cuota.estado = 'Vencida'
+        else:
+            cuota.estado = 'Pendiente'
+    else:
+        cuota.estado = 'Pagada'
+        cuota.saldo = 0
+
+
+def _inferir_tipo_cobranza_anular(cobranza):
+    """Misma lógica que Cobranza.inferir_tipo_cobranza (sin depender de instancia si hace falta)."""
+    if hasattr(cobranza, 'inferir_tipo_cobranza'):
+        return cobranza.inferir_tipo_cobranza()
+    t = getattr(cobranza, 'tipo_cobranza', None)
+    if t is not None and str(t).strip() != '':
+        return str(t).strip().lower()
+    if cobranza.cuota_id:
+        return 'cuota'
+    con = (cobranza.concepto or '').lower()
+    if 'refuerzo' in con:
+        return 'refuerzo'
+    if 'entrega' in con:
+        return 'entrega'
+    return 'cuota'
+
+
 @cobranzas_bp.route('/<int:cobranza_id>/anular', methods=['POST'])
 @permiso_required('cobranzas', 'editar')
 def anular_cobranza(current_user, cobranza_id):
-    """POST /api/cobranzas/<cobranza_id>/anular - Anula una cobranza y restaura el estado de la cuota"""
+    """POST /api/cobranzas/<cobranza_id>/anular - Anula cobranza: restaura cuota o revierte entrega/refuerzo (sin fila cuota)."""
     cobranza = Cobranza.query.get(cobranza_id)
     
     if not cobranza:
@@ -1065,51 +1782,84 @@ def anular_cobranza(current_user, cobranza_id):
     if cobranza.cierre_caja_id:
         return jsonify({'error': 'No se puede anular una cobranza que ya está cerrada en una planilla'}), 400
     
+    tipo = _inferir_tipo_cobranza_anular(cobranza)
+
     try:
-        # Obtener la cuota asociada
+        # Entrega / refuerzo: no hay cuota; al anular se marca la cobranza y el plan vuelve a considerar ese ítem pendiente
+        if tipo in ('entrega', 'refuerzo', 'contado') and not cobranza.cuota_id:
+            if not cobranza.venta_id:
+                return jsonify({'error': 'Cobranza de entrega/refuerzo sin venta asociada'}), 400
+            cobranza.anulado = True
+            cobranza.fecha_anulacion = datetime.utcnow()
+            cobranza.usuario_anula_id = current_user.id
+            ns = _saldo_pendiente_operacion_venta(cobranza.venta_id)
+            if ns is not None:
+                cobranza.nuevo_saldo = ns
+            db.session.add(cobranza)
+            db.session.commit()
+            return jsonify({
+                'mensaje': 'Cobranza anulada exitosamente',
+                'cobranza': cobranza.to_dict(),
+                'cuota_restaurada': None,
+            }), 200
+
+        # Cuota: restaurar saldo según cómo se registró el cobro
         cuota = cobranza.cuota
         if not cuota:
             return jsonify({'error': 'Cuota asociada no encontrada'}), 404
-        
-        # Restaurar el saldo de la cuota
-        # El saldo anterior era el nuevo_saldo de la cobranza
-        # Necesitamos sumar lo que se había cobrado
-        saldo_actual = cuota.saldo if cuota.saldo is not None else 0
-        
-        # Lo que se había aplicado al saldo era: importe_cuota + interes_cobrado + iva_cobrado
-        monto_aplicado = (cobranza.importe_cuota or 0) + (cobranza.interes_cobrado or 0) + (cobranza.iva_cobrado or 0)
-        
-        # Restaurar el saldo sumando lo que se había cobrado
-        nuevo_saldo_restaurado = saldo_actual + monto_aplicado
-        
-        # El saldo no puede ser mayor al total de la cuota
-        saldo_final = min(nuevo_saldo_restaurado, cuota.total or 0)
-        
-        # Actualizar la cuota
-        cuota.saldo = saldo_final
-        
-        # Si el saldo es mayor a 0, cambiar el estado a "Pendiente" o "Vencida" según corresponda
-        if saldo_final > 0:
-            # Verificar si la cuota está vencida
-            from datetime import date
-            if cuota.fecha_vencimiento and cuota.fecha_vencimiento < date.today():
-                cuota.estado = 'Vencida'
-            else:
-                cuota.estado = 'Pendiente'
-        
+
+        desglose_raw = getattr(cobranza, 'desglose_cuotas_json', None)
+        if desglose_raw and str(desglose_raw).strip():
+            # Cobranza de registrar-multiple: restaurar cada cuota del desglose + revertir adelantado
+            try:
+                desglose = json.loads(desglose_raw)
+            except (json.JSONDecodeError, TypeError) as e:
+                return jsonify({'error': f'Desglose de cobranza inválido: {e}'}), 400
+            lineas = desglose.get('lineas') or []
+            cuotas_tocadas = []
+            for ln in lineas:
+                cid = ln.get('cuota_id')
+                aplicado = float(ln.get('aplicado_al_saldo') or 0)
+                if not cid or aplicado <= 0:
+                    continue
+                c = Cuota.query.get(int(cid))
+                if not c:
+                    continue
+                _restaurar_saldo_cuota_tras_anulacion(c, aplicado)
+                db.session.add(c)
+                cuotas_tocadas.append(c)
+            ad = desglose.get('adelantado')
+            if ad and ad.get('cuota_id') and float(ad.get('monto') or 0) > 0:
+                _revertir_adelantado_en_cuota(int(ad['cuota_id']), float(ad['monto']))
+            if not cuotas_tocadas and not (ad and ad.get('cuota_id')):
+                return jsonify({'error': 'Desglose sin líneas válidas para restaurar'}), 400
+        else:
+            # Cobranza simple (POST /cobranzas): solo se restó importe_cuota del saldo de la cuota (ver crear cobranza).
+            # No sumar interés/IVA al saldo de cuota: no se descontaron de cuota.saldo al pagar.
+            monto_aplicado = float(cobranza.importe_cuota or 0)
+            _restaurar_saldo_cuota_tras_anulacion(cuota, monto_aplicado)
+            db.session.add(cuota)
+            cuotas_tocadas = [cuota]
+
         # Marcar la cobranza como anulada
         cobranza.anulado = True
         cobranza.fecha_anulacion = datetime.utcnow()
         cobranza.usuario_anula_id = current_user.id
-        
-        db.session.add(cuota)
+        venta_id_ref = _resolver_venta_id_desde_cobranza(cobranza)
+        if venta_id_ref:
+            ns = _saldo_pendiente_operacion_venta(venta_id_ref)
+            if ns is not None:
+                cobranza.nuevo_saldo = ns
+
         db.session.add(cobranza)
         db.session.commit()
-        
+
+        primera = cuotas_tocadas[0] if cuotas_tocadas else cuota
         return jsonify({
             'mensaje': 'Cobranza anulada exitosamente',
             'cobranza': cobranza.to_dict(),
-            'cuota_restaurada': cuota.to_dict()
+            'cuota_restaurada': primera.to_dict() if primera else None,
+            'cuotas_restauradas_ids': [c.id for c in cuotas_tocadas] if cuotas_tocadas else [],
         }), 200
         
     except Exception as e:

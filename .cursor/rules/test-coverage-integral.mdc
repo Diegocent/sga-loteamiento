@@ -1,0 +1,17 @@
+---
+description: Cobertura integral obligatoria para endpoints y componentes
+alwaysApply: true
+---
+
+# Regla de Cobertura Integral
+
+- Cada controlador backend debe tener pruebas para **todos sus endpoints** (casos exitosos, validaciones y errores esperados).
+- Cada componente/página/tab frontend debe tener pruebas (al menos smoke + casos de interacción/estado relevantes).
+- No se considera terminada una tarea si no se crean/actualizan pruebas afectadas por el cambio.
+- Las pruebas deben ejecutarse siempre antes de cerrar el trabajo:
+  - Backend: `python -m pytest`
+  - Frontend: `npm run test`
+- Si no se puede cubrir todo en un solo cambio, se debe:
+  - crear pruebas base (smoke) para el alcance faltante,
+  - documentar brechas explícitas,
+  - y dejar tareas concretas para completar cobertura funcional.

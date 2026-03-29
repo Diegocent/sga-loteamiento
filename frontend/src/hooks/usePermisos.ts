@@ -16,7 +16,7 @@ interface PermisosConfig {
 let permisosGlobales: PermisosConfig = {};
 let permisosLoaded = false;
 let permisosLoading = false;
-let permisosListeners: Set<() => void> = new Set();
+const permisosListeners: Set<() => void> = new Set();
 
 function notifyListeners() {
   permisosListeners.forEach((listener) => listener());

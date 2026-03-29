@@ -1,7 +1,7 @@
 // Generador de facturas con medidas estándar
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
-import { formatCurrency } from "./utils";
+import { formatCurrency, parseLocalDate } from "./utils";
 import { format } from "date-fns";
 import logoImage from "@/assets/logo.png";
 import { logger } from "./logger";
@@ -31,315 +31,20 @@ const COLORS = {
   lightGray: "#f3f4f6",
 };
 
-// Función para detectar si estamos en Tauri
-async function detectTauri(): Promise<boolean> {
-  try {
-    if (typeof window === 'undefined') return false;
-
-    // PRIMERO: Verificar hostname y protocolo (más confiable para Tauri 2.0)
-    // En Tauri 2.0, el hostname suele ser 'tauri.localhost'
-    if (window.location.hostname === 'tauri.localhost' ||
-      window.location.protocol === 'tauri:') {
-      logger.debug('Tauri detectado mediante hostname/protocolo', {
-        hostname: window.location.hostname,
-        protocol: window.location.protocol
-      });
-      return true;
-    }
-
-    // SEGUNDO: Verificar __TAURI__ (común en versiones antiguas)
-    if ((window as any).__TAURI__) {
-      logger.debug('Tauri detectado mediante __TAURI__');
-      return true;
-    }
-
-    // TERCERO: Verificar __TAURI_METADATA__ (Tauri 2.0+)
-    if ((window as any).__TAURI_METADATA__) {
-      logger.debug('Tauri detectado mediante __TAURI_METADATA__');
-      return true;
-    }
-
-    // CUARTO: Verificar user agent
-    if (navigator.userAgent.includes('Tauri')) {
-      logger.debug('Tauri detectado mediante userAgent');
-      return true;
-    }
-
-    // QUINTO: Intentar importar una API de Tauri para verificar (más confiable)
-    try {
-      const { invoke } = await import('@tauri-apps/api/core');
-      // Si llegamos aquí, las APIs están disponibles
-      logger.debug('Tauri detectado mediante importación exitosa de APIs');
-      return true;
-    } catch (e) {
-      logger.debug('No se pudo importar APIs de Tauri', { error: e });
-      return false;
-    }
-  } catch (error: any) {
-    logger.debug('Error al detectar Tauri', { error: error?.message });
-    return false;
-  }
-}
-
-// Función helper para previsualizar el PDF (sin descarga automática)
+// Función helper para previsualizar el PDF en el diálogo modal global
 async function previewAndSavePDF(doc: jsPDF, filename: string) {
   logger.info(`Iniciando generación de PDF: ${filename}`);
-
   try {
-    // Verificar si estamos en Tauri de forma más robusta
-    const isTauri = await detectTauri();
-    logger.debug(`Entorno detectado: ${isTauri ? 'Tauri' : 'Web'}`, {
-      filename,
-      hostname: typeof window !== 'undefined' ? window.location.hostname : 'undefined',
-      protocol: typeof window !== 'undefined' ? window.location.protocol : 'undefined',
-      hasTAURI: !!(typeof window !== 'undefined' && (window as any).__TAURI__),
-      hasMETADATA: !!(typeof window !== 'undefined' && (window as any).__TAURI_METADATA__),
-      userAgent: typeof navigator !== 'undefined' ? navigator.userAgent.substring(0, 50) : 'undefined'
-    });
-
-    // Generar el blob del PDF
-    logger.debug('Generando blob del PDF...');
-    const pdfBlob = doc.output('blob');
+    const pdfBlob = doc.output("blob");
     logger.info(`PDF generado exitosamente, tamaño: ${pdfBlob.size} bytes`, { filename, size: pdfBlob.size });
-
-    // En Tauri, crear una ventana de previsualización con el PDF
-    if (isTauri) {
-      try {
-        logger.debug('Creando ventana de previsualización en Tauri...');
-
-        const { WebviewWindow } = await import('@tauri-apps/api/webviewWindow');
-
-        // Convertir blob a base64 usando FileReader (más eficiente y evita stack overflow)
-        logger.debug('Convirtiendo blob a base64 usando FileReader...');
-        const base64 = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onloadend = () => {
-            if (typeof reader.result === 'string') {
-              // Remover el prefijo "data:application/pdf;base64,"
-              const base64String = reader.result.split(',')[1] || reader.result;
-              logger.debug('Blob convertido a base64 exitosamente', { base64Length: base64String.length });
-              resolve(base64String);
-            } else {
-              logger.error('Error: reader.result no es string', { resultType: typeof reader.result });
-              reject(new Error('Error al convertir blob a base64'));
-            }
-          };
-          reader.onerror = (error) => {
-            logger.error('Error en FileReader', { error });
-            reject(error);
-          };
-          reader.readAsDataURL(pdfBlob);
-        });
-        
-        const pdfDataUrl = `data:application/pdf;base64,${base64}`;
-        logger.debug('PDF data URL creado, creando HTML...', {
-          base64Length: base64.length
-        });
-
-        // Crear HTML simple solo con el PDF, sin toolbar personalizada
-        // El visor de PDF nativo ya tiene sus propios controles
-        const htmlContent = `
-<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="UTF-8">
-  <title>Previsualización: ${filename}</title>
-  <style>
-    * { margin: 0; padding: 0; box-sizing: border-box; }
-    html, body {
-      width: 100%;
-      height: 100%;
-      overflow: hidden;
-    }
-    iframe {
-      width: 100%;
-      height: 100%;
-      border: none;
-    }
-  </style>
-</head>
-<body>
-  <iframe src="${pdfDataUrl}" width="100%" height="100%"></iframe>
-</body>
-</html>`;
-
-        // Usar data URL directamente para evitar problemas de permisos con archivos
-        // Convertir HTML a data URL
-        const htmlDataUrl = 'data:text/html;charset=utf-8,' + encodeURIComponent(htmlContent);
-
-        logger.debug('Creando WebviewWindow con data URL...', {
-          htmlDataUrlLength: htmlDataUrl.length
-        });
-
-        // Crear ventana desde data URL (no requiere permisos de archivos)
-        // Usar un ID único para la ventana
-        const windowId = `pdf-preview-${Date.now()}`;
-
-        logger.debug('Creando WebviewWindow...', { windowId, htmlDataUrlLength: htmlDataUrl.length });
-
-        const webview = new WebviewWindow(windowId, {
-          url: htmlDataUrl,
-          title: `Previsualización: ${filename}`,
-          width: 1000,
-          height: 800,
-          center: true,
-          resizable: true,
-          minimizable: true,
-          maximizable: true,
-          closable: true,
-          decorations: true,
-          transparent: false,
-          alwaysOnTop: false,
-          visible: true // Asegurar que la ventana sea visible
-        });
-
-        logger.debug('WebviewWindow creado, esperando eventos...', { windowId });
-
-        // En Tauri 2.0, WebviewWindow es en sí mismo una ventana, no tiene getWindow()
-        // Esperar a que la ventana esté lista y asegurarse de que sea visible
-        webview.once('tauri://created', async () => {
-          logger.debug('Evento tauri://created recibido, mostrando ventana...', { windowId });
-          try {
-            // En Tauri 2.0, usar directamente el webview
-            await webview.show();
-            await webview.setFocus();
-            logger.info('✓ Ventana mostrada y enfocada exitosamente', { windowId });
-          } catch (e: any) {
-            logger.error('Error al mostrar ventana después de created', { windowId, error: e?.message, stack: e?.stack });
-          }
-        });
-
-        // También escuchar el evento de error
-        webview.once('tauri://error', (error) => {
-          logger.error('Error al crear ventana', { windowId, error });
-        });
-
-        // Limpiar recursos cuando se cierra la ventana
-        webview.once('tauri://close-requested', () => {
-          logger.debug('Ventana cerrada, limpiando recursos', { windowId });
-          // Los recursos se limpiarán automáticamente cuando la ventana se cierre
-        });
-
-        // Intentar mostrar inmediatamente (puede que la ventana ya esté lista)
-        try {
-          // Esperar un poco para que la ventana se cree
-          await new Promise(resolve => setTimeout(resolve, 100));
-          // En Tauri 2.0, usar directamente el webview
-          await webview.show();
-          await webview.setFocus();
-          logger.debug('Ventana mostrada inmediatamente', { windowId });
-        } catch (e: any) {
-          logger.debug('No se pudo mostrar ventana inmediatamente, esperando evento created', { windowId, error: e?.message });
-        }
-
-        logger.info(`✓ Ventana de previsualización creada para: ${filename}`, { filename });
-
-        return;
-      } catch (error: any) {
-        logger.error(`Error al crear ventana de previsualización en Tauri: ${error?.message || error}`, {
-          filename,
-          error: error?.toString(),
-          stack: error?.stack
-        });
-        // No continuar con método web si estamos en Tauri, solo mostrar error
-        throw error;
-      }
-    }
-
-    // Método para Web: crear URL del blob y abrir/descargar
-    logger.debug('Usando método web para abrir PDF...');
-    const pdfUrl = URL.createObjectURL(pdfBlob);
-    logger.debug(`URL del blob creada: ${pdfUrl.substring(0, 50)}...`);
-
-    // Si detectamos que estamos en Tauri pero el método anterior falló, 
-    // intentar crear ventana de Tauri directamente como último recurso
-    if (window.location.hostname === 'tauri.localhost' ||
-      window.location.protocol === 'tauri:' ||
-      navigator.userAgent.includes('Tauri')) {
-      logger.warn('Detección falló pero parece estar en Tauri, intentando crear ventana directamente...');
-      try {
-        const { WebviewWindow } = await import('@tauri-apps/api/webviewWindow');
-        const { invoke } = await import('@tauri-apps/api/core');
-        const { path } = await import('@tauri-apps/api/path');
-
-        // Guardar PDF temporal
-        const tempDir = await path.tempDir();
-        const tempFilePath = await path.join(tempDir, `preview_${Date.now()}_${filename}`);
-        
-        // Convertir blob a base64 usando FileReader (más eficiente)
-        const base64 = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onloadend = () => {
-            if (typeof reader.result === 'string') {
-              const base64String = reader.result.split(',')[1] || reader.result;
-              resolve(base64String);
-            } else {
-              reject(new Error('Error al convertir blob a base64'));
-            }
-          };
-          reader.onerror = reject;
-          reader.readAsDataURL(pdfBlob);
-        });
-
-        await invoke('plugin:fs|write_file', {
-          path: tempFilePath,
-          contents: base64,
-          options: { encoding: 'base64' }
-        });
-
-        // Crear ventana simple con el PDF
-        const webview = new WebviewWindow(`pdf-preview-${Date.now()}`, {
-          url: pdfUrl,
-          title: `Previsualización: ${filename}`,
-          width: 1000,
-          height: 800,
-          center: true,
-        });
-
-        logger.info('✓ Ventana de Tauri creada como último recurso', { filename });
-        return;
-      } catch (fallbackError: any) {
-        logger.error('Error en fallback de Tauri', { error: fallbackError?.message });
-        // Continuar con método web normal
-      }
-    }
-
-    // Intentar abrir en nueva ventana
-    logger.debug('Intentando abrir PDF en nueva ventana...');
-    const newWindow = window.open(pdfUrl, '_blank');
-
-    if (newWindow) {
-      logger.info(`PDF abierto exitosamente en nueva ventana`, { filename });
-
-      // Limpiar URL después de un tiempo
-      setTimeout(() => {
-        URL.revokeObjectURL(pdfUrl);
-        logger.debug('URL del blob revocada');
-      }, 1000);
-    } else {
-      logger.warn(`No se pudo abrir ventana nueva (posible bloqueador de popups)`, { filename });
-
-      // Intentar descarga directa como fallback
-      logger.debug('Intentando descarga directa como fallback...');
-      const link = document.createElement('a');
-      link.href = pdfUrl;
-      link.download = filename;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      logger.info(`PDF descargado directamente como fallback`, { filename });
-
-      // Limpiar URL después de un tiempo
-      setTimeout(() => {
-        URL.revokeObjectURL(pdfUrl);
-        logger.debug('URL del blob revocada');
-      }, 1000);
-    }
-  } catch (error: any) {
-    logger.error(`Error al generar/abrir PDF: ${error.message}`, {
+    const { openPdfPreview } = await import("@/store/pdfPreviewStore");
+    openPdfPreview(pdfBlob, filename);
+  } catch (error: unknown) {
+    const err = error as Error;
+    logger.error(`Error al generar/abrir PDF: ${err.message}`, {
       filename,
-      error: error.toString(),
-      stack: error.stack
+      error: String(error),
+      stack: err.stack,
     });
     throw error;
   }
@@ -489,7 +194,7 @@ export async function generarFacturaCobro(datos: {
   }
 
   // Fecha
-  doc.text(`Fecha: ${format(new Date(datos.fecha), "dd/MM/yyyy")}`, 10, yPos);
+  doc.text(`Fecha: ${format(parseLocalDate(datos.fecha) || new Date(datos.fecha), "dd/MM/yyyy")}`, 10, yPos);
   yPos += 6;
 
   // Tabla de items
@@ -565,6 +270,32 @@ export async function generarFacturaCobro(datos: {
   await previewAndSavePDF(doc, `Factura_${datos.numeroFactura}.pdf`);
   
   return doc;
+}
+
+/** Factura de entrega (parte de la venta): se puede imprimir cuando la venta tiene fecha de entrega */
+export async function generarFacturaEntrega(datos: {
+  numeroFactura: string;
+  fecha: string;
+  cliente: { nombre: string; apellido: string; cedula: string; direccion?: string };
+  venta: { numeroVenta: string; fraccion?: string; manzana?: string; lote?: string };
+  total: number;
+  formaPago?: string;
+}) {
+  const total = datos.total || 0;
+  return generarFacturaCobro({
+    numeroFactura: datos.numeroFactura,
+    numeroRecibo: `ENT-${datos.venta.numeroVenta}`,
+    fecha: datos.fecha,
+    cliente: datos.cliente,
+    venta: datos.venta,
+    items: [{ concepto: "Entrega de terreno", cantidad: 1, precioUnitario: total, subtotal: total }],
+    subtotal: total,
+    iva: 0,
+    interes: 0,
+    descuento: 0,
+    total,
+    formaPago: datos.formaPago,
+  });
 }
 
 // Función para convertir números a palabras en español
@@ -773,7 +504,7 @@ export async function generarFacturaPreimpresa(datos: {
   doc.setFont("helvetica", "normal");
   
   // Fecha de emisión: 4.2cm desde arriba, 4.2cm desde izquierda (solo el valor, sin título)
-  doc.text(format(new Date(datos.fechaEmision), "dd/MM/yyyy"), fechaX, fechaY);
+  doc.text(format(parseLocalDate(datos.fechaEmision) || new Date(datos.fechaEmision), "dd/MM/yyyy"), fechaX, fechaY);
   
   // Nombre: 4.8cm desde arriba, 4.8cm desde izquierda
   const nombreCompleto = datos.cliente.razonSocial || 

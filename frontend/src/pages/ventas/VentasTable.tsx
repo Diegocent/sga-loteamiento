@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button"
 import { AppDataGrid } from "@/components/AppDataGrid"
 import type { GridColDef } from "@mui/x-data-grid"
 import { apiService } from "@/services/api"
-import { formatCurrency } from "@/lib/utils"
+import { formatCurrency, parseLocalDate } from "@/lib/utils"
 import { Plus, Eye, Edit } from "lucide-react"
 
 interface PermisosVentas {
@@ -165,14 +165,15 @@ export function VentasTable({ onNewVenta, onViewVenta, onEditVenta, permisos }: 
         venta && venta.fecha
           ? typeof venta.fecha === "string"
             ? venta.fecha
-            : new Date(venta.fecha).toISOString()
+            : parseLocalDate(venta.fecha)?.toISOString() ?? null
           : null
+      const fechaDate = parseLocalDate(fechaIso)
 
       return {
         id: venta?.id != null ? Number(venta.id) : idx + 1,
         ...venta,
         fecha: fechaIso,
-        fecha_display: fechaIso ? new Date(fechaIso).toLocaleDateString("es-PY") : "-",
+        fecha_display: fechaDate ? fechaDate.toLocaleDateString("es-PY") : "-",
         cliente: clienteObj,
         cliente_nombre: clienteObj
           ? `${clienteObj.nombre || ""} ${clienteObj.apellido || ""}`.trim()

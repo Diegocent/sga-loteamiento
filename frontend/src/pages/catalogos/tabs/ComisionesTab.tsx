@@ -12,6 +12,7 @@ import { Save, Plus } from "lucide-react";
 import { apiService } from "@/services/api";
 import { comisionesColumns } from "../columns";
 import type { CatalogosContextValue } from "../types";
+import { isUserCancelledAction } from "@/lib/userCancelled";
 
 interface ComisionesTabProps {
   catalogos: CatalogosContextValue;
@@ -148,6 +149,7 @@ export function ComisionesTab({ catalogos, permisos }: ComisionesTabProps) {
         await createComisionFn();
       }
     } catch (err) {
+      if (isUserCancelledAction(err)) return;
       showNotification("error", "Error al guardar el plan de comisión");
     }
   };

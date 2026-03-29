@@ -18,9 +18,28 @@ import type { GridColDef, GridRowSelectionModel } from "@mui/x-data-grid"
 import { Search } from "lucide-react"
 import { Separator } from "@/components/ui/separator"
 import { formatCurrency } from "@/lib/utils"
-import { apiService } from "@/services/api"
+import { parseLocalDate } from "@/lib/utils"
 import type { CuotaSeleccionada } from "@/types/cobranza"
 import { format } from "date-fns"
+import { desgloseIvaMontoLinea } from "@/pages/ventas/tabs/planPagosCuotas"
+
+/** Igual que PlanPagosTab: fecha local sin corrimiento UTC */
+function parseFechaLocal(fechaStr: string): Date {
+  if (!fechaStr) return new Date()
+  const s = String(fechaStr).split("T")[0]
+  const parts = s.split("-")
+  if (parts.length === 3) {
+    return new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10))
+  }
+  return new Date(fechaStr)
+}
+
+function formatFechaISO(date: Date): string {
+  const y = date.getFullYear()
+  const m = String(date.getMonth() + 1).padStart(2, "0")
+  const d = String(date.getDate()).padStart(2, "0")
+  return `${y}-${m}-${d}`
+}
 
 const cuotasColumns: GridColDef[] = [
   {
@@ -28,6 +47,12 @@ const cuotasColumns: GridColDef[] = [
     headerName: "Cuota",
     width: 80,
     flex: 0.6,
+    renderCell: (params: any) => {
+      if (params?.row?.id === "entrega" || params?.row?.es_entrega) return <span>Entrega</span>
+      if (params?.row?.id === "contado" || params?.row?.es_contado) return <span>Contado</span>
+      if (params?.row?.es_refuerzo) return <span>{params.row.numero_cuota ?? "Refuerzo"}</span>
+      return <span>{params.value ?? ""}</span>
+    },
   },
   {
     field: "fecha_vencimiento",
@@ -37,31 +62,11 @@ const cuotasColumns: GridColDef[] = [
     renderCell: (params: any) => {
       if (!params.value) return <span>-</span>
       try {
-        // Si ya viene como string formateado (dd/MM/yyyy), usarlo directamente
         if (typeof params.value === "string" && params.value.match(/^\d{2}\/\d{2}\/\d{4}$/)) {
           return <span>{params.value}</span>
         }
-        // Si viene en formato ISO (YYYY-MM-DD o YYYY-MM-DDTHH:mm:ss)
-        let dateStr = String(params.value)
-        // Si tiene T, tomar solo la parte de la fecha
-        if (dateStr.includes('T')) {
-          dateStr = dateStr.split('T')[0]
-        }
-        const date = new Date(dateStr)
-        if (isNaN(date.getTime())) {
-          // Intentar parsear como YYYY-MM-DD directamente
-          const parts = dateStr.split('-')
-          if (parts.length === 3) {
-            const year = parseInt(parts[0])
-            const month = parseInt(parts[1]) - 1
-            const day = parseInt(parts[2])
-            const date2 = new Date(year, month, day)
-            if (!isNaN(date2.getTime())) {
-              return <span>{format(date2, "dd/MM/yyyy")}</span>
-            }
-          }
-          return <span>{String(params.value)}</span>
-        }
+        const date = parseLocalDate(params.value)
+        if (!date) return <span>{String(params.value)}</span>
         return <span>{format(date, "dd/MM/yyyy")}</span>
       } catch (error) {
         return <span>{String(params.value)}</span>
@@ -156,29 +161,82 @@ export function DialogCuotas({ ventaData, clienteData, cuotasSeleccionadas, onSe
   const cargarCuotas = async () => {
     try {
       setLoading(true)
-      // Las cuotas ya vienen en ventaData.cuotas si se obtuvieron correctamente
-      // NO usar getClienteCuotas, solo usar las cuotas que vienen en ventaData
-      if (ventaData && ventaData.cuotas && ventaData.cuotas.length > 0) {
-        // Eliminar duplicados por ID antes de mostrar
+      let cuotasFiltradas: any[] = []
+      if (ventaData?.cuotas?.length) {
         const cuotasUnicas = ventaData.cuotas.reduce((acc: any[], cuota: any) => {
-          // Verificar si ya existe una cuota con el mismo ID
           if (!acc.find((c: any) => c.id === cuota.id)) {
             acc.push(cuota)
           }
           return acc
         }, [])
-        
-        // Filtrar solo pendientes/vencidas y ordenar por numero_cuota
-        const cuotasFiltradas = cuotasUnicas
-          .filter((c: any) => c.estado === 'Pendiente' || c.estado === 'Vencida')
+        // Keep contado items always; filter regular cuotas by estado
+        cuotasFiltradas = cuotasUnicas
+          .filter((c: any) => {
+            if (c.id === "contado" || c.es_contado) return true  // Always include contado item
+            if (c.id === "entrega" || c.es_entrega) return true  // Always include entrega item
+            if (c.es_refuerzo) return true  // Always include refuerzo items
+            return c.estado === "Pendiente" || c.estado === "Vencida"
+          })
           .sort((a: any, b: any) => (a.numero_cuota || 0) - (b.numero_cuota || 0))
-        
-        setCuotas(cuotasFiltradas)
-      } else {
-        // Si no hay cuotas en ventaData, mostrar array vacío
-        // Las cuotas deben venir siempre desde la búsqueda por fracción-manzana-lote
-        setCuotas([])
       }
+
+      const v = ventaData
+      // Alinear con Plan de pagos (ventas): entrega = desglose IVA sobre monto_entrega; fechas desde la venta
+      if (v && cuotasFiltradas.length > 0) {
+        const montoEntrega = Number(v.monto_entrega) || 0
+        const ivaPctVenta = Number(v.iva_porcentaje) || 5
+        cuotasFiltradas = cuotasFiltradas.map((c: any) => {
+          if (c.id !== "entrega" && !c.es_entrega) return c
+          const monto = montoEntrega > 0 ? montoEntrega : Number(c.total) || 0
+          const des = desgloseIvaMontoLinea(monto, ivaPctVenta)
+          const fec =
+            v.fecha_entrega || c.fecha_vencimiento || v.fecha
+          return {
+            ...c,
+            capital: des.capital,
+            iva: des.iva,
+            total: des.total,
+            saldo: des.total,
+            fecha_vencimiento: fec ?? c.fecha_vencimiento,
+          }
+        })
+      }
+
+      const filasRefuerzo: any[] = []
+      // Only add projected refuerzos for non-contado sales
+      const esContado = (v?.forma_pago || '').toLowerCase() === 'contado'
+      if (v && !esContado) {
+        const ivaPct = Number(v.iva_porcentaje) || 5
+        const totalRef = Math.max(0, Math.floor(Number(v.cantidad_refuerzos) || 0))
+        const pagados = Number(v.cantidad_refuerzos_pagados) || 0
+        const pendientesRef = Math.max(0, totalRef - pagados)
+        const montoRef = Number(v.refuerzo) || 0
+        const fechaBaseStr =
+          v.fecha_primer_refuerzo || v.fecha_inicio || v.fecha || ""
+        for (let i = 0; i < pendientesRef; i++) {
+          const n = pagados + i + 1
+          const d = desgloseIvaMontoLinea(montoRef, ivaPct)
+          let fechaRef: string | null = null
+          if (fechaBaseStr) {
+            const fb = parseFechaLocal(String(fechaBaseStr))
+            const fd = new Date(fb.getFullYear() + (n - 1), fb.getMonth(), fb.getDate())
+            fechaRef = formatFechaISO(fd)
+          }
+          filasRefuerzo.push({
+            id: `refuerzo-pendiente-${n}`,
+            numero_cuota: `Refuerzo ${n}`,
+            fecha_vencimiento: fechaRef,
+            capital: d.capital,
+            interes: 0,
+            iva: d.iva,
+            total: d.total,
+            estado: "Pendiente",
+            es_refuerzo: true,
+          })
+        }
+      }
+
+      setCuotas(v ? [...cuotasFiltradas, ...filasRefuerzo] : [])
     } catch (error) {
       setCuotas([])
     } finally {
@@ -230,7 +288,7 @@ export function DialogCuotas({ ventaData, clienteData, cuotasSeleccionadas, onSe
         <DialogHeader>
           <DialogTitle>Cuotas a Cobrar</DialogTitle>
           <DialogDescription>
-            Seleccione las cuotas que desea cobrar. Los totales se calcularán automáticamente.
+            Seleccione entrega, cuotas mensuales y refuerzos anuales. Los refuerzos deben pagarse en orden (siguiente pendiente primero; puede seleccionar varios consecutivos en una sola operación).
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-4">

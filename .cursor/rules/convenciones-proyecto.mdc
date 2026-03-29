@@ -1,0 +1,38 @@
+---
+description: Convenciones generales de código, arquitectura y estilo del proyecto
+alwaysApply: true
+---
+
+# Convenciones del Proyecto
+
+## Idioma
+- Responder siempre en español.
+- Variables, funciones y nombres técnicos en inglés o español según el contexto del proyecto existente.
+- UI, labels y mensajes al usuario en español.
+
+## Estilo de Código
+- No agregar comentarios que narren lo que el código hace.
+- Comentarios solo para intención no obvia, trade-offs o contratos de API.
+- Usar JSDoc/docstrings en Rust (`///`) y TypeScript solo cuando aportan valor real.
+
+## Arquitectura Frontend
+- Componentes React en `components/` organizados por dominio (ej: `pedidos/`, `inventario/`).
+- Lógica de negocio y llamadas a Tauri en `lib/services/` (un archivo por entidad).
+- Tipos/interfaces centralizados en `lib/types.ts`.
+- Utilidades compartidas en `lib/utils.ts`.
+- Usar `useMemo` para filtrados y cálculos derivados costosos.
+
+## Arquitectura Backend (Rust/Tauri)
+- Comandos Tauri en `src-tauri/src/commands.rs`, registrados en `main.rs`.
+- Schema y migraciones de DB en `src-tauri/src/database.rs`.
+- Usar `serde_json::json!` para retornar datos al frontend.
+- Columnas nullable siempre como `Option<T>` en Rust.
+
+## Base de Datos
+- Migraciones con `add_column_if_not_exists` para compatibilidad con DBs existentes.
+- Usar columnas explícitas en SELECT (nunca `SELECT *`) para evitar problemas de orden tras migraciones.
+- Índices para columnas usadas frecuentemente en WHERE, JOIN y ORDER BY.
+
+## Formato de Moneda
+- Guaraníes (Gs) sin decimales, formateados con separador de miles (punto).
+- Usar `formatCurrency()` de `lib/utils.ts` para mostrar montos.

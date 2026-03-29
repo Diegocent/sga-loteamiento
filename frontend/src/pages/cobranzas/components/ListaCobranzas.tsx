@@ -5,7 +5,7 @@ import { AppDataGrid } from "@/components/AppDataGrid"
 import type { GridColDef } from "@mui/x-data-grid"
 import { Tooltip } from "@mui/material"
 import { Eye, X } from "lucide-react"
-import { formatCurrency } from "@/lib/utils"
+import { formatCurrency, parseLocalDate } from "@/lib/utils"
 import { format } from "date-fns"
 import {
   Dialog,
@@ -16,6 +16,8 @@ import {
 } from "@/components/ui/dialog"
 import { Separator } from "@/components/ui/separator"
 import { apiService } from "@/services/api"
+import { esEntregaORefuerzoOContado } from "@/lib/cobranzasListaEnriquecida"
+import { ConfirmActionDialog } from "@/components/ConfirmActionDialog"
 
 // Función helper para truncar texto y mostrar tooltip
 const truncateText = (text: string, maxLength: number = 30): { display: string; full: string } => {
@@ -55,45 +57,45 @@ const cobranzasColumns: GridColDef[] = [
     renderCell: (params: any) => {
       if (!params.value) return <span>-</span>
       try {
-        // Si ya viene como string formateado (dd/MM/yyyy), usarlo directamente
         if (typeof params.value === "string" && params.value.match(/^\d{2}\/\d{2}\/\d{4}$/)) {
           return <span>{params.value}</span>
         }
-        // Si viene en formato ISO (YYYY-MM-DD o YYYY-MM-DDTHH:mm:ss)
-        let dateStr = String(params.value)
-        // Si tiene T, tomar solo la parte de la fecha
-        if (dateStr.includes('T')) {
-          dateStr = dateStr.split('T')[0]
-        }
-        const date = new Date(dateStr)
-        if (isNaN(date.getTime())) {
-          // Intentar parsear como YYYY-MM-DD directamente
-          const parts = dateStr.split('-')
-          if (parts.length === 3) {
-            const year = parseInt(parts[0])
-            const month = parseInt(parts[1]) - 1
-            const day = parseInt(parts[2])
-            const date2 = new Date(year, month, day)
-            if (!isNaN(date2.getTime())) {
-              return <span>{format(date2, "dd/MM/yyyy")}</span>
-            }
-          }
-          return <span>{String(params.value)}</span>
-        }
+        const date = parseLocalDate(params.value)
+        if (!date) return <span>{String(params.value)}</span>
         return <span>{format(date, "dd/MM/yyyy")}</span>
       } catch (error) {
         return <span>{String(params.value)}</span>
       }
     },
   },
-  { field: "cliente_nombre", headerName: "Cliente", width: 200, flex: 2 },
+  {
+    field: "cliente_nombre",
+    headerName: "Cliente",
+    width: 220,
+    minWidth: 180,
+    flex: 2,
+    renderCell: (params: any) => {
+      const raw = params.value
+      const text =
+        raw == null || String(raw).trim() === "" || raw === "N/A" ? "—" : String(raw).trim()
+      if (text === "—") return <span className="text-sm">—</span>
+      const { display, full } = truncateText(text, 42)
+      if (display === full) return <span className="text-sm">{display}</span>
+      return (
+        <Tooltip title={full} arrow>
+          <span className="text-sm cursor-help">{display}</span>
+        </Tooltip>
+      )
+    },
+  },
   { 
     field: "ubicacion", 
     headerName: "Ubicación", 
-    width: 300, 
+    width: 320, 
+    minWidth: 260,
     flex: 2,
     renderCell: (params: any) => {
-      const { display, full } = truncateText(params.value || "-", 30)
+      const { display, full } = truncateText(params.value || "-", 48)
       if (display === full) {
         return <span>{display}</span>
       }
@@ -126,7 +128,7 @@ const cobranzasColumns: GridColDef[] = [
           : (params.row.cuota_id ? `Cuota ${params.row.cuota_id}` : "-")
       }
       
-      const { display, full } = truncateText(concepto, 30)
+      const { display, full } = truncateText(concepto, 42)
       if (display === full) {
         return <span>{display}</span>
       }
@@ -205,7 +207,7 @@ const cobranzasColumns: GridColDef[] = [
         >
         <Eye className="h-4 w-4" />
       </Button>
-        {params.row.estado_cobranza !== 'Anulada' && (
+        {params.row.estado_cobranza !== 'Anulada' && params.row.puedeAnularCobranza !== false && (
           <Button 
             size="sm" 
             variant="ghost"
@@ -216,7 +218,7 @@ const cobranzasColumns: GridColDef[] = [
                 params.row.onAnularClick(params.row)
               }
             }}
-            title="Anular cobro"
+            title="Anular cobro / factura asociada"
             className="text-red-600 hover:text-red-700 hover:bg-red-50"
           >
             <X className="h-4 w-4" />
@@ -247,37 +249,40 @@ export function ListaCobranzas({ cobranzas, loading, onCobranzaAnulada, showNoti
   const [selectedCobranza, setSelectedCobranza] = useState<any | null>(null)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [anulando, setAnulando] = useState(false)
+  const [confirmAnularOpen, setConfirmAnularOpen] = useState(false)
+  const [rowParaAnular, setRowParaAnular] = useState<any | null>(null)
+
+  const ejecutarAnulacion = async () => {
+    if (!rowParaAnular) return
+    try {
+      setAnulando(true)
+      await apiService.anularCobranza(rowParaAnular.id)
+      showNotification("success", "Cobranza anulada exitosamente")
+      setConfirmAnularOpen(false)
+      setRowParaAnular(null)
+      if (onCobranzaAnulada) onCobranzaAnulada()
+    } catch (error: any) {
+      showNotification("error", `Error al anular la cobranza: ${error.message || "Error desconocido"}`)
+    } finally {
+      setAnulando(false)
+    }
+  }
 
   // Agregar handler a cada fila
   const cobranzasConHandlers = cobranzas.map((cob) => ({
     ...cob,
+    puedeAnularCobranza: permisos ? !!permisos.editar : true,
     onVerClick: (row: any) => {
       setSelectedCobranza(row)
       setDialogOpen(true)
     },
-    onAnularClick: async (row: any) => {
-      // No permitir anular si ya está anulada
-      if (row.estado_cobranza === 'Anulada') {
+    onAnularClick: (row: any) => {
+      if (row.estado_cobranza === "Anulada") {
         showNotification("error", "Esta cobranza ya está anulada")
         return
       }
-      
-      if (!confirm(`¿Está seguro de que desea anular esta cobranza?\n\nFactura: ${row.numero_factura || row.numero_recibo || row.id}\nMonto: ${formatCurrency(row.total_cobrado || 0)}\n\nEsta acción restaurará el estado de la cuota a pendiente.`)) {
-        return
-      }
-      
-      try {
-        setAnulando(true)
-        await apiService.anularCobranza(row.id)
-        showNotification("success", "Cobranza anulada exitosamente")
-        if (onCobranzaAnulada) {
-          onCobranzaAnulada()
-        }
-      } catch (error: any) {
-        showNotification("error", `Error al anular la cobranza: ${error.message || "Error desconocido"}`)
-      } finally {
-        setAnulando(false)
-      }
+      setRowParaAnular(row)
+      setConfirmAnularOpen(true)
     },
   }))
 
@@ -286,8 +291,35 @@ export function ListaCobranzas({ cobranzas, loading, onCobranzaAnulada, showNoti
     setSelectedCobranza(null)
   }
 
+  const textoDetalleAnular =
+    rowParaAnular &&
+    (esEntregaORefuerzoOContado(rowParaAnular)
+      ? "Esta acción anulará el cobro; el ítem volverá a figurar como pendiente en el plan (la factura/recibo quedará anulado en el sistema)."
+      : "Esta acción restaurará el estado de la cuota a pendiente.")
+
   return (
     <div className="space-y-4">
+      <ConfirmActionDialog
+        open={confirmAnularOpen}
+        onOpenChange={(open) => {
+          if (!open) {
+            setConfirmAnularOpen(false)
+            setRowParaAnular(null)
+          }
+        }}
+        title="Confirmar anulación de cobranza"
+        description={
+          rowParaAnular
+            ? `¿Está seguro de que desea anular esta cobranza?\n\nFactura: ${rowParaAnular.numero_factura || rowParaAnular.numero_recibo || rowParaAnular.id}\nMonto: ${formatCurrency(rowParaAnular.total_cobrado || 0)}\n\n${textoDetalleAnular || ""}`
+            : ""
+        }
+        confirmLabel="Sí, anular cobranza"
+        cancelLabel="Cancelar"
+        variant="destructive"
+        loading={anulando}
+        onConfirm={ejecutarAnulacion}
+      />
+
       <Card>
       <CardHeader>
         <CardTitle>Lista de Cobranzas</CardTitle>
@@ -339,7 +371,10 @@ export function ListaCobranzas({ cobranzas, loading, onCobranzaAnulada, showNoti
                   <label className="text-sm font-medium text-muted-foreground">Fecha de Cobro</label>
                   <p className="text-sm font-semibold">
                     {selectedCobranza.fecha_cobro 
-                      ? format(new Date(selectedCobranza.fecha_cobro), "dd/MM/yyyy")
+                      ? (() => {
+                          const f = parseLocalDate(selectedCobranza.fecha_cobro)
+                          return f ? format(f, "dd/MM/yyyy") : "-"
+                        })()
                       : "-"}
                   </p>
                 </div>

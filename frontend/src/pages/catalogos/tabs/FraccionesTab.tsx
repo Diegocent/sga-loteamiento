@@ -23,6 +23,8 @@ import { DISTRITOS_POR_DEPARTAMENTO, DEPARTAMENTOS_LIST } from "../constants";
 import { fraccionesColumns } from "../columns";
 import type { CatalogosContextValue } from "../types";
 import { formatNumber } from "@/lib/utils";
+import { getApiErrorMessage } from "@/lib/apiError"
+import { isUserCancelledAction } from "@/lib/userCancelled";
 
 interface FraccionesTabProps {
   catalogos: CatalogosContextValue;
@@ -95,6 +97,8 @@ export function FraccionesTab({ catalogos, permisos }: FraccionesTabProps) {
     fechaResolucion: "",
     propietarios: "",
     porcentajeComision: "",
+    porcentajeComisionCuotas: "",
+    porcentajeComisionContado: "",
     cuotasComision: "",
     notas: "",
   });
@@ -123,6 +127,8 @@ export function FraccionesTab({ catalogos, permisos }: FraccionesTabProps) {
           fechaResolucion: "",
           propietarios: "",
           porcentajeComision: "",
+          porcentajeComisionCuotas: "",
+          porcentajeComisionContado: "",
           cuotasComision: "",
           notas: "",
         });
@@ -148,6 +154,8 @@ export function FraccionesTab({ catalogos, permisos }: FraccionesTabProps) {
           fechaResolucion: currentRecord.fecha_resolucion ?? "",
           propietarios: currentRecord.propietarios ?? "",
           porcentajeComision: (currentRecord.comision_administracion || currentRecord.comision_venta || 0).toString(),
+          porcentajeComisionCuotas: (currentRecord.comision_administracion_cuotas ?? currentRecord.comision_administracion ?? "").toString(),
+          porcentajeComisionContado: (currentRecord.comision_administracion_contado ?? currentRecord.comision_administracion ?? "").toString(),
           cuotasComision: currentRecord.cuotas_comision ?? "",
           notas: currentRecord.notas ?? "",
         });
@@ -155,7 +163,10 @@ export function FraccionesTab({ catalogos, permisos }: FraccionesTabProps) {
         setFraccionDistrito(currentRecord.distrito ?? "");
         // Si tiene comision_administracion > 0, es por administración
         // Si tiene comision_venta > 0, es por venta
-        const tieneComisionAdmin = (currentRecord.comision_administracion ?? 0) > 0;
+        const tieneComisionAdmin =
+          (currentRecord.comision_administracion ?? 0) > 0 ||
+          (currentRecord.comision_administracion_cuotas ?? 0) > 0 ||
+          (currentRecord.comision_administracion_contado ?? 0) > 0;
         const tieneComisionVenta = (currentRecord.comision_venta ?? 0) > 0;
         setFraccionPorAdministracion(tieneComisionAdmin);
         setFraccionPorVenta(tieneComisionVenta);
@@ -248,7 +259,11 @@ export function FraccionesTab({ catalogos, permisos }: FraccionesTabProps) {
       resolucion_municipal: resolucionMunicipal,
       propietarios: propietarios,
       fecha_resolucion: fechaResolucion || null,
-      comision_administracion: fraccionPorAdministracion ? Number(formFields.porcentajeComision) || 0 : 0,
+      comision_administracion: fraccionPorAdministracion
+        ? (Number(formFields.porcentajeComisionCuotas) || Number(formFields.porcentajeComisionContado) || Number(formFields.porcentajeComision) || 0)
+        : 0,
+      comision_administracion_cuotas: fraccionPorAdministracion ? (Number(formFields.porcentajeComisionCuotas) || undefined) : undefined,
+      comision_administracion_contado: fraccionPorAdministracion ? (Number(formFields.porcentajeComisionContado) || undefined) : undefined,
       comision_venta: fraccionPorVenta ? Number(formFields.porcentajeComision) || 0 : 0,
       cuotas_comision: formFields.cuotasComision,
       notas: formFields.notas,
@@ -272,7 +287,7 @@ export function FraccionesTab({ catalogos, permisos }: FraccionesTabProps) {
         if (body && body.errors) {
           // No cerrar el formulario cuando hay errores de validación
           const errorFieldIds = Object.keys(body.errors);
-          let errorMessages: string[] = [];
+          const errorMessages: string[] = [];
           const fieldIdMap: Record<string, string> = {
             numero: "numeroFraccion",
             nombre: "nombreFraccion",
@@ -294,7 +309,8 @@ export function FraccionesTab({ catalogos, permisos }: FraccionesTabProps) {
           const message = errorMessages.join("; ");
           showNotification("error", message, "Error al actualizar");
         } else {
-          showNotification("error", "Error al actualizar la fracción");
+          const backendMessage = getApiErrorMessage(err, "No se pudo actualizar la fracción.");
+          showNotification("error", `Error al actualizar la fracción: ${backendMessage}`);
         }
         throw err; // Re-lanzar para que no se cierre el formulario
       }
@@ -313,8 +329,10 @@ export function FraccionesTab({ catalogos, permisos }: FraccionesTabProps) {
       } else {
         await createFraccionFn();
       }
-    } catch (err) {
-      showNotification("error", "Error al guardar la fracción");
+    } catch (err: unknown) {
+      if (isUserCancelledAction(err)) return
+      const backendMessage = getApiErrorMessage(err, "No se pudo guardar la fracción.");
+      showNotification("error", `Error al guardar la fracción: ${backendMessage}`);
     }
   };
 
@@ -609,9 +627,35 @@ export function FraccionesTab({ catalogos, permisos }: FraccionesTabProps) {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-4">
+                  {fraccionPorAdministracion && (
+                    <div className="grid grid-cols-2 gap-4">
+                      <div className="space-y-2">
+                        <Label htmlFor="porcentajeComisionCuotas">% Comisión a cuotas</Label>
+                        <Input
+                          id="porcentajeComisionCuotas"
+                          type="number"
+                          placeholder="Ej: 5"
+                          disabled={formMode === "view"}
+                          value={formFields.porcentajeComisionCuotas}
+                          onChange={(e) => updateFormField("porcentajeComisionCuotas", e.target.value)}
+                        />
+                      </div>
+                      <div className="space-y-2">
+                        <Label htmlFor="porcentajeComisionContado">% Comisión al contado</Label>
+                        <Input
+                          id="porcentajeComisionContado"
+                          type="number"
+                          placeholder="Ej: 3"
+                          disabled={formMode === "view"}
+                          value={formFields.porcentajeComisionContado}
+                          onChange={(e) => updateFormField("porcentajeComisionContado", e.target.value)}
+                        />
+                      </div>
+                    </div>
+                  )}
+                  {fraccionPorVenta && (
                     <div className="space-y-2">
-                      <Label htmlFor="porcentajeComision">% Comisión</Label>
+                      <Label htmlFor="porcentajeComision">% Comisión por venta</Label>
                       <Input
                         id="porcentajeComision"
                         type="number"
@@ -621,16 +665,16 @@ export function FraccionesTab({ catalogos, permisos }: FraccionesTabProps) {
                         onChange={(e) => updateFormField("porcentajeComision", e.target.value)}
                       />
                     </div>
-                    <div className="space-y-2">
-                      <Label htmlFor="cuotasComision">Cuotas para Comisión</Label>
-                      <Input
-                        id="cuotasComision"
-                        placeholder="1-2-3 (cuotas individuales)"
-                        disabled={formMode === "view"}
-                        value={formFields.cuotasComision}
-                        onChange={(e) => updateFormField("cuotasComision", e.target.value)}
-                      />
-                    </div>
+                  )}
+                  <div className="space-y-2">
+                    <Label htmlFor="cuotasComision">Cuotas para Comisión (por venta: cuotas 100% inmobiliaria)</Label>
+                    <Input
+                      id="cuotasComision"
+                      placeholder="1-2-3 (cuotas individuales)"
+                      disabled={formMode === "view"}
+                      value={formFields.cuotasComision}
+                      onChange={(e) => updateFormField("cuotasComision", e.target.value)}
+                    />
                   </div>
 
                   <div className="space-y-2">

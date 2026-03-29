@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/select"
 import { Search } from "lucide-react"
 import { apiService } from "@/services/api"
+import { getApiErrorMessage } from "@/lib/apiError"
 import {
   Dialog,
   DialogContent,
@@ -127,7 +128,7 @@ export function DatosClienteTab({ data, onChange, readOnly = false }: DatosClien
   const guardarNuevoCliente = async () => {
     try {
       if (!nuevoCliente.nombre || !nuevoCliente.cedula) {
-        alert("Nombre y cédula son obligatorios")
+        alert("Debe completar los campos obligatorios: Nombre y C.I. Nº.")
         return
       }
 
@@ -174,8 +175,9 @@ export function DatosClienteTab({ data, onChange, readOnly = false }: DatosClien
         notas: "",
       })
       setBusqueda("")
-    } catch (error) {
-      alert("Error al guardar el cliente")
+    } catch (error: unknown) {
+      const backendMessage = getApiErrorMessage(error, "No se pudo guardar el cliente.")
+      alert(`Error al guardar el cliente: ${backendMessage}`)
     }
   }
 

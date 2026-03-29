@@ -7,10 +7,8 @@ export function showNotification(type: 'success' | 'error', message?: string, ti
   try {
     const ev = new CustomEvent('app-notification', { detail: { type, message: message ?? '', title } });
     window.dispatchEvent(ev);
-  } catch (e) {
-    // fallback: console
-    // eslint-disable-next-line no-console
-    // Logging removido para producción
+  } catch {
+    // fallback silencioso
   }
 }
 

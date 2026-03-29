@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, type Dispatch, type SetStateAction } from "react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { NumberInput } from "@/components/ui/number-input"
@@ -15,7 +15,8 @@ import { showNotification } from "@/lib/notification"
 
 interface DatosGeneralesTabProps {
   data: any
-  onChange: (data: any) => void
+  /** setDatosGenerales: permite actualización funcional para no perder campos al fusionar */
+  onChange: Dispatch<SetStateAction<any>>
   register: any
   watch: any
   setValue: any
@@ -39,39 +40,33 @@ export function DatosGeneralesTab({
   const [loteData, setLoteData] = useState<any>(null)
   const [historialLote, setHistorialLote] = useState<any>(null)
 
-  // Estados de controles
-  const [aplicarDescuento, setAplicarDescuento] = useState(false)
-  const [aplicarIva, setAplicarIva] = useState(true)
-  const [cobrarInteres, setCobrarInteres] = useState(false)
-  const [ivasSobreIntereses, setIvasSobreIntereses] = useState(false)
-
   const precio = watch("precio")
   const descuento = watch("descuento")
+  const descuentoVal = Number(descuento) || 0
   const ivasCuotas = watch("ivasCuotas")
-  const porcentajeInteres = watch("porcentajeInteres")
 
+  /**
+   * Persistido en data.aplicar_descuento (datosGenerales) para que no se pierda al cambiar de pestaña.
+   * true = marcado; false = desmarcado explícito; undefined = inferir por monto de descuento.
+   */
+  const aplicarDescuento =
+    data.aplicar_descuento === true ||
+    (data.aplicar_descuento !== false && descuentoVal > 0)
+
+  /** IVA sobre cuotas: inferido del % guardado en el formulario (sin estado local). */
+  const aplicarIva = Number(ivasCuotas) > 0
+
+  /**
+   * Total de la operación: precio acordado menos descuento.
+   * El precio ingresado ya es el monto total (IVA incluido en el negocio); no se suma IVA ni interés moratorio aquí.
+   * El % de IVA sobre cuotas (5%/10%) y el interés moratorio se aplican en Plan de Pagos, cobranzas y facturación.
+   */
   const calcularPrecioNeto = () => {
-    let base = Number(precio) || 0
-
-    // Aplicar descuento si corresponde (ahora es monto directo, no porcentaje)
-    if (aplicarDescuento && descuento) {
-      base = base - Number(descuento)
+    let total = Number(precio) || 0
+    if (aplicarDescuento && descuentoVal > 0) {
+      total = Math.max(0, total - descuentoVal)
     }
-
-    // Calcular intereses sobre la base
-    let totalInteres = 0
-    if (cobrarInteres && porcentajeInteres) {
-      totalInteres = base * (Number(porcentajeInteres) / 100)
-    }
-
-    // IVA sobre intereses (si aplica)
-    let ivaInteres = 0
-    if (ivasSobreIntereses && totalInteres > 0) {
-      ivaInteres = totalInteres * (Number(ivasCuotas) / 100)
-    }
-
-    // Precio neto = base (con descuento ya aplicado) + intereses + IVA sobre intereses
-    return base + totalInteres + ivaInteres
+    return total
   }
 
   const precioNeto = calcularPrecioNeto()
@@ -135,12 +130,12 @@ export function DatosGeneralesTab({
               // Si se cargó el lote desde la API y no hay fraccion_id establecido, establecerlo
               // para que los lotes se carguen y el Select pueda mostrar el valor
               if (lote && lote.fraccion_id && !data.fraccion_id) {
-                onChange({
-                  ...data,
+                onChange((prev: any) => ({
+                  ...prev,
                   fraccion_id: lote.fraccion_id.toString(),
-                  manzana: lote.manzana || data.manzana,
-                  lote: lote.numero || lote.lote || data.lote,
-                })
+                  manzana: lote.manzana || prev.manzana,
+                  lote: lote.numero || lote.lote || prev.lote,
+                }))
               }
             } catch (e) {
               // Error handling
@@ -162,10 +157,10 @@ export function DatosGeneralesTab({
             
             // Actualizar el número de ventas en los datos
             if (historial && !readOnly) {
-              onChange({
-                ...data,
-                numero_ventas_lote: historial.proximo_numero_venta || 0
-              })
+              onChange((prev: any) => ({
+                ...prev,
+                numero_ventas_lote: historial.proximo_numero_venta || 0,
+              }))
             }
           } catch (e) {
             // Error handling
@@ -199,12 +194,14 @@ export function DatosGeneralesTab({
     }
   }, [precioNeto, data.plan_comision_id, watch, setValue])
 
-  // Sincronizar estados con data prop
   useEffect(() => {
-    if (data.descuento_porcentaje > 0) setAplicarDescuento(true)
-    if (data.cobrar_interes) setCobrarInteres(true)
-    if (data.iva_interes) setIvasSobreIntereses(true)
-  }, [data])
+    const actual = Number(watch("porcentajeInteres")) || 0
+    if (!readOnly && actual <= 0 && intereses.length > 0) {
+      setValue("porcentajeInteres", intereses[0].porcentaje)
+      onChange((prev: any) => ({ ...prev, cobrar_interes: true }))
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [intereses, readOnly])
 
   return (
     <div className="space-y-6">
@@ -220,7 +217,7 @@ export function DatosGeneralesTab({
               <Select
                 value={data.fraccion_id || ""}
                 onValueChange={(value) => {
-                  onChange({ ...data, fraccion_id: value, lote_id: "" })
+                  onChange((prev: any) => ({ ...prev, fraccion_id: value, lote_id: "" }))
                   setLoteData(null)
                 }}
                 disabled={readOnly}
@@ -259,12 +256,12 @@ export function DatosGeneralesTab({
                     return
                   }
                   
-                  onChange({
-                    ...data,
+                  onChange((prev: any) => ({
+                    ...prev,
                     lote_id: value,
                     manzana: loteSeleccionado?.manzana || "",
                     lote: loteSeleccionado?.numero || "",
-                  })
+                  }))
                 }}
                 disabled={!data.fraccion_id || readOnly}
               >
@@ -366,6 +363,9 @@ export function DatosGeneralesTab({
                   onChange={(value) => setValue("precio", value)}
                 />
               )}
+              <p className="text-xs text-muted-foreground">
+                Precio total acordado del lote (IVA incluido en este monto). No se suma IVA adicional aquí.
+              </p>
             </div>
 
             <div className="space-y-2">
@@ -375,8 +375,9 @@ export function DatosGeneralesTab({
                   id="aplicarDescuento"
                   checked={aplicarDescuento}
                   onCheckedChange={(checked) => {
-                    setAplicarDescuento(checked as boolean)
-                    if (!checked) setValue("descuento", 0)
+                    const on = checked as boolean
+                    onChange((prev: any) => ({ ...prev, aplicar_descuento: on }))
+                    if (!on) setValue("descuento", 0)
                   }}
                   disabled={readOnly}
                 />
@@ -391,7 +392,13 @@ export function DatosGeneralesTab({
                     id="descuento"
                     placeholder="0"
                     value={watch("descuento") || 0}
-                    onChange={(value) => setValue("descuento", value)}
+                    onChange={(value) => {
+                      setValue("descuento", value)
+                      const v = Number(value) || 0
+                      if (v > 0) {
+                        onChange((prev: any) => ({ ...prev, aplicar_descuento: true }))
+                      }
+                    }}
                     disabled={!aplicarDescuento || readOnly}
                   />
                 )}
@@ -399,41 +406,129 @@ export function DatosGeneralesTab({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-4">
-            <div className="space-y-2">
-              <Label>IVA sobre cuotas</Label>
-              <div className="flex items-center gap-4">
-                <Checkbox
-                  id="aplicarIva"
-                  checked={aplicarIva}
-                  onCheckedChange={(checked) => {
-                    setAplicarIva(checked as boolean)
-                    if (!checked) setValue("ivasCuotas", 0)
-                    else setValue("ivasCuotas", 5)  // Por defecto 5%
-                  }}
-                  disabled={readOnly}
-                />
-                <Select
-                  value={String(watch("ivasCuotas"))}
-                  onValueChange={(value) => setValue("ivasCuotas", Number(value))}
-                  disabled={!aplicarIva || readOnly}
-                >
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="5">5%</SelectItem>
-                    <SelectItem value="10">10%</SelectItem>
-                  </SelectContent>
-                </Select>
+          {watch("formaPago") !== "Contado" && (
+            <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-2">
+                <Label>IVA sobre cuotas</Label>
+                <div className="flex items-center gap-4">
+                  <Checkbox
+                    id="aplicarIva"
+                    checked={aplicarIva}
+                    onCheckedChange={(checked) => {
+                      if (!checked) setValue("ivasCuotas", 0)
+                      else setValue("ivasCuotas", 5)
+                    }}
+                    disabled={readOnly}
+                  />
+                  <Select
+                    value={String(watch("ivasCuotas"))}
+                    onValueChange={(value) => setValue("ivasCuotas", Number(value))}
+                    disabled={!aplicarIva || readOnly}
+                  >
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="5">5%</SelectItem>
+                      <SelectItem value="10">10%</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Para el plan de pagos, reportes y facturación: IVA = {watch("ivasCuotas") || 5}% sobre el 30% del monto de cada cuota (regla 70/30).
+                </p>
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="precioNeto">Total operación</Label>
+                <Input id="precioNeto" value={formatCurrency(precioNeto)} readOnly className="font-semibold" />
+                <p className="text-xs text-muted-foreground">
+                  Precio menos descuento. Coincide con el monto total de venta; no incluye sumas extra de IVA ni intereses.
+                </p>
               </div>
             </div>
+          )}
 
-            <div className="space-y-2">
-              <Label htmlFor="precioNeto">Precio Neto</Label>
-              <Input id="precioNeto" value={formatCurrency(precioNeto)} readOnly className="font-semibold" />
-            </div>
-          </div>
+          {watch("formaPago") !== "Contado" && (
+            <>
+              <div className="grid grid-cols-2 gap-4">
+                <div className="space-y-2">
+                  <Label htmlFor="cantidadRefuerzos">Cantidad de refuerzos</Label>
+                  {readOnly ? (
+                    <Input id="cantidadRefuerzos" value={data.cantidad_refuerzos ?? 0} readOnly />
+                  ) : (
+                    <NumberInput
+                      id="cantidadRefuerzos"
+                      placeholder="0"
+                      value={data.cantidad_refuerzos ?? 0}
+                      onChange={(value) =>
+                        onChange((prev: any) => ({
+                          ...prev,
+                          cantidad_refuerzos: Math.max(0, Math.floor(Number(value) || 0)),
+                        }))
+                      }
+                    />
+                  )}
+                  <p className="text-xs text-muted-foreground">N.º de pagos de refuerzo (ej. 2 = dos años). Las cuotas se calculan sobre: total − entrega − (refuerzo anual × esta cantidad).</p>
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="refuerzo">Refuerzo anual (a fin de año)</Label>
+                  {readOnly ? (
+                    <Input id="refuerzo" value={formatCurrency(watch("refuerzo") || 0)} readOnly />
+                  ) : (
+                    <NumberInput
+                      id="refuerzo"
+                      placeholder="0"
+                      value={watch("refuerzo") || 0}
+                      onChange={(value) => setValue("refuerzo", value)}
+                    />
+                  )}
+                  <p className="text-xs text-muted-foreground">Monto que se paga a fin de año (Refuerzo 1, 2, 3…). Se genera factura por cada uno.</p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div className="space-y-2">
+                  <Label htmlFor="montoEntrega">Monto de entrega</Label>
+                  {readOnly ? (
+                    <Input id="montoEntrega" value={formatCurrency(data.monto_entrega || 0)} readOnly />
+                  ) : (
+                    <NumberInput
+                      id="montoEntrega"
+                      placeholder="0"
+                      value={data.monto_entrega || 0}
+                      onChange={(value) => onChange((prev: any) => ({ ...prev, monto_entrega: value }))}
+                    />
+                  )}
+                  <p className="text-xs text-muted-foreground">Se descuenta del total a cobrar y figura antes de la cuota 1. Se genera factura al cobrarlo.</p>
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="fechaEntrega">Fecha de entrega</Label>
+                  <Input
+                    id="fechaEntrega"
+                    type="date"
+                    value={data.fecha_entrega || ""}
+                    onChange={(e) =>
+                      onChange((prev: any) => ({ ...prev, fecha_entrega: e.target.value || undefined }))
+                    }
+                    disabled={readOnly}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="fechaPrimerRefuerzo">Fecha primer refuerzo</Label>
+                  <Input
+                    id="fechaPrimerRefuerzo"
+                    type="date"
+                    value={data.fecha_primer_refuerzo || ""}
+                    onChange={(e) =>
+                      onChange((prev: any) => ({ ...prev, fecha_primer_refuerzo: e.target.value || undefined }))
+                    }
+                    disabled={readOnly}
+                  />
+                </div>
+              </div>
+            </>
+          )}
 
           <Separator />
 
@@ -467,7 +562,7 @@ export function DatosGeneralesTab({
               <Label>Vendedor <span className="text-red-500">*</span></Label>
               <Select
                 value={data.vendedor_id || ""}
-                onValueChange={(value) => onChange({ ...data, vendedor_id: value })}
+                onValueChange={(value) => onChange((prev: any) => ({ ...prev, vendedor_id: value }))}
                 disabled={readOnly}
               >
                 <SelectTrigger>
@@ -487,7 +582,7 @@ export function DatosGeneralesTab({
               <Label>Plan de comisión <span className="text-red-500">*</span></Label>
               <Select
                 value={data.plan_comision_id || ""}
-                onValueChange={(value) => onChange({ ...data, plan_comision_id: value })}
+                onValueChange={(value) => onChange((prev: any) => ({ ...prev, plan_comision_id: value }))}
                 disabled={readOnly}
               >
                 <SelectTrigger>
@@ -545,72 +640,53 @@ export function DatosGeneralesTab({
           </div>
 
           <div className="space-y-3">
-            <div className="flex items-center space-x-2">
-              <Checkbox
-                id="cobrarInteres"
-                checked={cobrarInteres}
-                onCheckedChange={(checked) => {
-                  setCobrarInteres(checked as boolean)
-                  onChange({ ...data, cobrar_interes: checked as boolean })
-                  if (!checked) {
-                    setValue("porcentajeInteres", 0)
-                  } else {
-                    // Si hay intereses configurados, seleccionar el primero por defecto
-                    if (intereses.length > 0) {
-                      setValue("porcentajeInteres", intereses[0].porcentaje)
-                    } else {
-                      setValue("porcentajeInteres", 0)
-                    }
-                  }
-                }}
-                disabled={readOnly}
-              />
-              <Label htmlFor="cobrarInteres">Cobrar interés</Label>
-              {cobrarInteres && (
-                <div className="flex items-center gap-2 ml-4">
-                  {readOnly ? (
-                    <Input
-                      id="porcentajeInteres"
-                      value={formatNumber(watch("porcentajeInteres") || 0)}
-                      className="w-32"
-                      disabled={readOnly}
-                    />
-                  ) : (
-                    <Select
-                      value={String(watch("porcentajeInteres") || 0)}
-                      onValueChange={(value) => setValue("porcentajeInteres", Number(value))}
-                      disabled={readOnly}
-                    >
-                      <SelectTrigger className="w-32">
-                        <SelectValue placeholder="Seleccionar interés" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {intereses.map((interes) => (
-                          <SelectItem key={interes.id} value={String(interes.porcentaje)}>
-                            {interes.porcentaje}% {interes.descripcion ? `- ${interes.descripcion}` : ''}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  )}
-                </div>
+            <div className="flex items-center gap-2">
+              <Label htmlFor="porcentajeInteres">Interés moratorio (%)</Label>
+              {readOnly ? (
+                <Input
+                  id="porcentajeInteres"
+                  value={formatNumber(watch("porcentajeInteres") || 0)}
+                  className="w-32"
+                  disabled={readOnly}
+                />
+              ) : (
+                <Select
+                  value={String(watch("porcentajeInteres") || (intereses[0]?.porcentaje ?? 0))}
+                  onValueChange={(value) => {
+                    setValue("porcentajeInteres", Number(value))
+                    onChange((prev: any) => ({ ...prev, cobrar_interes: true }))
+                  }}
+                  disabled={readOnly}
+                >
+                  <SelectTrigger className="w-40">
+                    <SelectValue placeholder="Seleccionar interés" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {intereses.map((interes) => (
+                      <SelectItem key={interes.id} value={String(interes.porcentaje)}>
+                        {interes.porcentaje}% {interes.descripcion ? `- ${interes.descripcion}` : ''}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               )}
             </div>
 
-            {cobrarInteres && (
-              <div className="flex items-center space-x-2 ml-6">
-                <Checkbox
-                  id="ivasSobreIntereses"
-                  checked={ivasSobreIntereses}
-                  onCheckedChange={(checked) => {
-                    setIvasSobreIntereses(checked as boolean)
-                    onChange({ ...data, iva_interes: checked as boolean })
-                  }}
-                  disabled={readOnly}
-                />
-                <Label htmlFor="ivasSobreIntereses">IVA sobre intereses</Label>
-              </div>
-            )}
+            <div className="flex items-center space-x-2 ml-1">
+              <Checkbox
+                id="ivasSobreIntereses"
+                checked={!!data.iva_interes}
+                onCheckedChange={(checked) => {
+                  onChange((prev: any) => ({
+                    ...prev,
+                    iva_interes: checked as boolean,
+                    cobrar_interes: true,
+                  }))
+                }}
+                disabled={readOnly}
+              />
+              <Label htmlFor="ivasSobreIntereses">IVA sobre intereses (10% adicional)</Label>
+            </div>
           </div>
         </CardContent>
       </Card>

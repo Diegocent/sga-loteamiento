@@ -4,17 +4,25 @@ from auth import token_required
 from utils.permisos import permiso_required
 from datetime import datetime, date, timedelta
 from sqlalchemy import func, and_
+import traceback
+import logging
 
+logger = logging.getLogger(__name__)
 dashboard_bp = Blueprint('dashboard', __name__, url_prefix='/api/dashboard')
 
 @dashboard_bp.route('/estadisticas', methods=['GET'])
-@permiso_required('dashboard', 'listar')
+@permiso_required('catalogos', 'listar')  # mismo permiso que Base de Datos para poder ver resumen
 def get_estadisticas(current_user):
     """GET /api/dashboard/estadisticas - Obtiene estadísticas para el dashboard"""
-    
-    # Total de lotes
+    try:
+        return _get_estadisticas_impl(current_user)
+    except Exception as e:
+        logger.exception("GET /estadisticas error")
+        return jsonify({'error': str(e), 'detail': traceback.format_exc()}), 500
+
+def _get_estadisticas_impl(current_user):
     total_lotes = Lote.query.count()
-    
+
     # Lotes vendidos este mes
     inicio_mes = date.today().replace(day=1)
     lotes_vendidos_mes = Lote.query.join(Venta).filter(
@@ -72,18 +80,23 @@ def get_estadisticas(current_user):
     
     ventas_recientes_data = []
     for venta in ventas_recientes:
-        lote = venta.lote
-        cliente = venta.cliente
-        dias_desde = (date.today() - venta.fecha).days if venta.fecha else 0
-        
+        lote = getattr(venta, 'lote', None)
+        cliente = getattr(venta, 'cliente', None)
+        f = getattr(venta, 'fecha', None)
+        try:
+            dias_desde = (date.today() - f).days if f else 0
+        except Exception:
+            dias_desde = 0
+        manzana = getattr(lote, 'manzana', None) if lote else None
+        fraccion = getattr(manzana, 'fraccion', None) if manzana else None
         ventas_recientes_data.append({
             'id': venta.id,
-            'numero_venta': venta.numero_venta,
-            'fraccion': lote.manzana.fraccion.nombre if lote and lote.manzana and lote.manzana.fraccion else '',
-            'manzana': lote.manzana.numero if lote and lote.manzana else '',
-            'lote': lote.numero if lote else '',
-            'cliente_nombre': f"{cliente.nombre} {cliente.apellido}" if cliente else '',
-            'precio': venta.precio_neto or venta.precio or 0,
+            'numero_venta': getattr(venta, 'numero_venta', ''),
+            'fraccion': getattr(fraccion, 'nombre', '') if fraccion else '',
+            'manzana': getattr(manzana, 'numero', '') if manzana else '',
+            'lote': getattr(lote, 'numero', '') if lote else '',
+            'cliente_nombre': f"{getattr(cliente, 'nombre', '')} {getattr(cliente, 'apellido', '')}".strip() if cliente else '',
+            'precio': getattr(venta, 'precio_neto', None) or getattr(venta, 'precio', 0) or 0,
             'dias_desde': dias_desde
         })
     
@@ -95,15 +108,18 @@ def get_estadisticas(current_user):
     
     cuotas_vencidas_data = []
     for cuota in cuotas_vencidas:
-        venta = cuota.venta
-        cliente = venta.cliente if venta else None
-        dias_vencida = (date.today() - cuota.fecha_vencimiento).days if cuota.fecha_vencimiento else 0
-        
+        venta = getattr(cuota, 'venta', None)
+        cliente = getattr(venta, 'cliente', None) if venta else None
+        fv = getattr(cuota, 'fecha_vencimiento', None)
+        try:
+            dias_vencida = (date.today() - fv).days if fv else 0
+        except Exception:
+            dias_vencida = 0
         cuotas_vencidas_data.append({
             'id': cuota.id,
-            'cliente_nombre': f"{cliente.nombre} {cliente.apellido}" if cliente else '',
-            'numero_cuota': cuota.numero_cuota,
-            'monto': cuota.total or 0,
+            'cliente_nombre': f"{getattr(cliente, 'nombre', '')} {getattr(cliente, 'apellido', '')}".strip() if cliente else '',
+            'numero_cuota': getattr(cuota, 'numero_cuota', 0),
+            'monto': getattr(cuota, 'total', None) or 0,
             'dias_vencida': dias_vencida
         })
     

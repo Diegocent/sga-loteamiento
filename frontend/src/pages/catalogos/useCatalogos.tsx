@@ -1,4 +1,5 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
+import { UserCancelledAction } from "@/lib/userCancelled";
 import { Button } from "@/components/ui/button";
 import { Eye, Edit, Trash2 } from "lucide-react";
 import { apiService } from "@/services/api";
@@ -76,6 +77,13 @@ export function useCatalogos(): CatalogosContextValue {
   // Confirmation modals
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [updateConfirmOpen, setUpdateConfirmOpen] = useState(false);
+  const [createConfirmOpen, setCreateConfirmOpen] = useState(false);
+  const createPendingRef = useRef<{
+    tab: TabName;
+    payload: any;
+    resolve: () => void;
+    reject: (e: unknown) => void;
+  } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<{
     tab?: string;
     id?: number | null;
@@ -157,9 +165,9 @@ export function useCatalogos(): CatalogosContextValue {
       }
       case "clientes": {
         setClienteCodigo(record.codigo ?? record.id ?? "");
-        try { setClientePais(record.pais ?? ""); } catch (e) {}
-        try { setClienteEstadoCivil(record.estado_civil ?? ""); } catch (e) {}
-        try { setClienteSexo(record.sexo ?? ""); } catch (e) {}
+        setClientePais(record.pais ?? "");
+        setClienteEstadoCivil(record.estado_civil ?? "");
+        setClienteSexo(record.sexo ?? "");
         break;
       }
       case "vendedores": {
@@ -526,7 +534,8 @@ export function useCatalogos(): CatalogosContextValue {
     }
   };
 
-  const handleCreate = async (tab: TabName, payload: any) => {
+  /** Alta en API tras confirmar en diálogo */
+  const executeCreate = async (tab: TabName, payload: any) => {
     try {
       let created: any = null;
       switch (tab) {
@@ -552,9 +561,6 @@ export function useCatalogos(): CatalogosContextValue {
           created = await apiService.createUsuario(payload);
           break;
       }
-
-      // Solo cerrar el formulario si no hay errores
-      // setShowForm((s) => ({ ...s, [tab]: false })); - Movido después de verificar errores
 
       const normalizeResp = (r: any) => (r && r.data ? r.data : r || []);
 
@@ -637,21 +643,17 @@ export function useCatalogos(): CatalogosContextValue {
             break;
           }
         }
-        // Solo cerrar el formulario si todo fue exitoso
         setShowForm((s) => ({ ...s, [tab]: false }));
         showNotification("success", "El registro se inserto con exito", "Proceso Completado");
       } catch (refreshErr) {
-        // Solo cerrar el formulario si todo fue exitoso
         setShowForm((s) => ({ ...s, [tab]: false }));
         showNotification("success", "El registro se inserto con exito");
       }
     } catch (err: any) {
       const body = err && err.body ? err.body : null;
       if (body && body.errors) {
-        // No cerrar el formulario cuando hay errores de validación
-        // Los errores visuales son manejados por cada Tab vía su propio estado
         const errorFields = Object.keys(body.errors);
-        let errorMessages: string[] = [];
+        const errorMessages: string[] = [];
         errorFields.forEach((field) => {
           const fieldMsg = body.errors[field];
           const message = Array.isArray(fieldMsg) ? fieldMsg.join(", ") : String(fieldMsg);
@@ -665,7 +667,39 @@ export function useCatalogos(): CatalogosContextValue {
         const msg = err && err.message ? err.message : String(err);
         showNotification("error", `Error al insertar: ${msg}`, "Error al insertar");
       }
-      // No cerrar el formulario cuando hay errores
+    }
+  };
+
+  const handleCreate = async (tab: TabName, payload: any) => {
+    await new Promise<void>((resolve, reject) => {
+      createPendingRef.current = { tab, payload, resolve, reject };
+      setCreateConfirmOpen(true);
+    });
+  };
+
+  const confirmCreate = async () => {
+    const pending = createPendingRef.current;
+    if (!pending) {
+      setCreateConfirmOpen(false);
+      return;
+    }
+    const { tab, payload, resolve, reject } = pending;
+    createPendingRef.current = null;
+    setCreateConfirmOpen(false);
+    try {
+      await executeCreate(tab, payload);
+      resolve();
+    } catch (e) {
+      reject(e);
+    }
+  };
+
+  const cancelCreate = () => {
+    setCreateConfirmOpen(false);
+    const pending = createPendingRef.current;
+    createPendingRef.current = null;
+    if (pending) {
+      pending.reject(new UserCancelledAction());
     }
   };
 
@@ -745,7 +779,9 @@ export function useCatalogos(): CatalogosContextValue {
         if (!mounted) return;
         const raw = resp && (resp.data || resp) ? resp.data || resp : resp || [];
         setPaises(raw);
-      } catch (err: any) {}
+      } catch (_err: any) {
+        // Ignorar error al cargar paises
+      }
     };
 
     const loadVendedores = async () => {
@@ -1062,6 +1098,10 @@ export function useCatalogos(): CatalogosContextValue {
     setDeleteConfirmOpen,
     updateConfirmOpen,
     setUpdateConfirmOpen,
+    createConfirmOpen,
+    setCreateConfirmOpen,
+    confirmCreate,
+    cancelCreate,
     deleteTarget,
     setDeleteTarget,
     updateTarget,

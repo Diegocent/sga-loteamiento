@@ -19,6 +19,7 @@ import { Save, Plus } from "lucide-react";
 import { apiService } from "@/services/api";
 import { usuariosColumns } from "../columns";
 import type { CatalogosContextValue } from "../types";
+import { isUserCancelledAction } from "@/lib/userCancelled";
 import { useAuthStore } from "@/store/authStore";
 
 interface UsuariosTabProps {
@@ -193,6 +194,7 @@ export function UsuariosTab({ catalogos, permisos }: UsuariosTabProps) {
         await createUsuarioFn();
       }
     } catch (err) {
+      if (isUserCancelledAction(err)) return;
       showNotification("error", "Error al guardar el usuario");
     }
   };

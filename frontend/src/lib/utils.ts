@@ -95,8 +95,29 @@ export function parseFormattedNumber(value: string): number {
 }
 
 export function formatDate(date: Date | string): string {
-  const d = typeof date === "string" ? new Date(date) : date;
+  const d = typeof date === "string" ? parseLocalDate(date) ?? new Date(date) : date;
   return new Intl.DateTimeFormat("es-PY").format(d);
+}
+
+export function parseLocalDate(value: string | Date | null | undefined): Date | null {
+  if (value == null) return null;
+  if (value instanceof Date) return isNaN(value.getTime()) ? null : value;
+  const s = String(value).trim();
+  if (!s) return null;
+  if (/^\d{4}-\d{2}-\d{2}(T.*)?$/.test(s)) {
+    const isoDate = s.includes("T") ? s.split("T")[0] : s;
+    const parts = isoDate.split("-");
+    if (parts.length === 3) {
+      const y = Number(parts[0]);
+      const m = Number(parts[1]);
+      const d = Number(parts[2]);
+      if (!Number.isNaN(y) && !Number.isNaN(m) && !Number.isNaN(d)) {
+        return new Date(y, m - 1, d);
+      }
+    }
+  }
+  const dt = new Date(s);
+  return Number.isNaN(dt.getTime()) ? null : dt;
 }
 
 export function validateVentaFormat(value: string): boolean {

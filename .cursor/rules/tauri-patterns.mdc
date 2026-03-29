@@ -1,0 +1,31 @@
+---
+description: Patrones específicos para desarrollo con Tauri v2
+globs: "src-tauri/**/*.rs"
+alwaysApply: false
+---
+
+# Patrones Tauri
+
+## Comandos
+- Definir structs con `#[derive(Debug, Serialize, Deserialize)]` para inputs.
+- Retornar `Result<T, String>` con `.map_err(|e| e.to_string())`.
+- Registrar todo comando nuevo en `main.rs` → `invoke_handler`.
+
+## Permisos
+- Configurar en `src-tauri/capabilities/default.json`.
+- Para abrir archivos locales, usar comando Rust custom con `std::process::Command` (no `shell:open` que solo acepta URLs).
+
+## Migraciones de DB
+- Nunca usar `ALTER TABLE ... IF NOT EXISTS` (SQLite no lo soporta).
+- Usar helper que ignora el error si la columna ya existe:
+
+```rust
+fn add_column_if_not_exists(conn: &Connection, table: &str, column: &str, col_type: &str) {
+    let sql = format!("ALTER TABLE {} ADD COLUMN {} {}", table, column, col_type);
+    let _ = conn.execute(&sql, []);
+}
+```
+
+## Queries
+- Siempre especificar columnas explícitas en SELECT.
+- Columnas agregadas por migración van al final de la tabla en SQLite.

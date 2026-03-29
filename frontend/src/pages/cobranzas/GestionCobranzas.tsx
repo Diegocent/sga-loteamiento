@@ -9,6 +9,8 @@ import { FormularioCobranza } from "./components/FormularioCobranza"
 import { usePermisos } from "@/hooks/usePermisos"
 import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert"
 import { AccesoDenegado } from "@/components/AccesoDenegado"
+import { getApiErrorMessage } from "@/lib/apiError"
+import { enriquecerCobranzasDesdeVentas } from "@/lib/cobranzasListaEnriquecida"
 
 export function GestionCobranzas() {
   const { obtenerPermisosPantalla, loading: permisosLoading } = usePermisos()
@@ -60,26 +62,22 @@ export function GestionCobranzas() {
   const cargarCobranzas = async () => {
     try {
       setLoading(true)
-      const data = await apiService.getCobranzas()
+      const raw = await apiService.getCobranzas()
+      const data = await enriquecerCobranzasDesdeVentas(raw)
 
       // Mapear datos para la tabla con información completa
-      const cobranzasMapeadas = data.map((cob: any) => {
-        // Extraer datos de la cuota y venta si están disponibles
-        return {
-          id: cob.id,
-          fecha_cobro: cob.fecha_cobro,
-          cliente_nombre: cob.cliente_nombre || "N/A",
-          ubicacion: cob.ubicacion || "-",
-          concepto: cob.concepto || `Cuota ${cob.cuota_id}`,
-          total_cobrado: cob.total_cobrado,
-          cobrador_nombre: cob.cobrador_nombre || "Sistema",
-          ...cob,
-        }
-      })
+      const cobranzasMapeadas = data.map((cob: any) => ({
+        ...cob,
+        cliente_nombre: (cob.cliente_nombre && String(cob.cliente_nombre).trim()) || "—",
+        ubicacion: cob.ubicacion?.trim?.() || cob.ubicacion || "—",
+        concepto: cob.concepto || (cob.cuota_id != null ? `Cuota ${cob.cuota_id}` : "—"),
+        cobrador_nombre: cob.cobrador_nombre || "Sistema",
+      }))
 
       setCobranzas(cobranzasMapeadas)
-    } catch (error) {
-      // Error handling
+    } catch (error: unknown) {
+      const backendMessage = getApiErrorMessage(error, "No se pudieron cargar las cobranzas.")
+      showNotification("error", `Error al cargar cobranzas: ${backendMessage}`)
     } finally {
       setLoading(false)
     }

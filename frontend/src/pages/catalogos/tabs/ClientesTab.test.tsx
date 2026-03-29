@@ -1,0 +1,53 @@
+import React from "react";
+import { render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { ClientesTab } from "./ClientesTab";
+
+vi.mock("@/components/AppDataGrid", () => ({
+  AppDataGrid: () => <div data-testid="grid" />,
+}));
+
+vi.mock("@/services/api", () => ({
+  apiService: {
+    updateCliente: vi.fn(),
+    getClientes: vi.fn().mockResolvedValue([]),
+  },
+}));
+
+function buildCatalogosMock() {
+  return {
+    showForm: { clientes: true },
+    clientes: [],
+    paises: [],
+    formMode: "create",
+    clientePais: "",
+    setClientePais: vi.fn(),
+    clienteEstadoCivil: "",
+    setClienteEstadoCivil: vi.fn(),
+    clienteSexo: "",
+    setClienteSexo: vi.fn(),
+    clienteCodigo: "",
+    currentRecord: null,
+    setShowForm: vi.fn(),
+    setFormMode: vi.fn(),
+    setClientes: vi.fn(),
+    setUpdateTarget: vi.fn(),
+    setUpdateConfirmOpen: vi.fn(),
+    handleAgregar: vi.fn(),
+    handleCancelar: vi.fn(),
+    handleCreate: vi.fn(),
+    getValue: vi.fn(),
+    getColumnsFor: vi.fn().mockReturnValue([]),
+    showNotification: vi.fn(),
+  };
+}
+
+describe("ClientesTab", () => {
+  it("muestra 'Titulo' como campo opcional (sin asterisco)", () => {
+    render(<ClientesTab catalogos={buildCatalogosMock() as any} />);
+
+    const label = screen.getByText("Título");
+    expect(label).toBeTruthy();
+    expect(label.textContent).toBe("Título");
+  });
+});

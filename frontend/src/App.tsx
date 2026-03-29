@@ -11,6 +11,7 @@ import { CierreCaja } from "@/pages/tesoreria/CierreCaja";
 import { Catalogos } from "@/pages/catalogos/Catalogos";
 import { Reportes } from "@/pages/reportes/Reportes";
 import { Configuracion } from "@/pages/configuracion/Configuracion";
+import { PdfPreviewDialog } from "@/components/PdfPreviewDialog";
 
 function App() {
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
@@ -38,6 +39,7 @@ function App() {
 
   return (
     <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+      <PdfPreviewDialog />
       <Routes>
         <Route
           path="/login"

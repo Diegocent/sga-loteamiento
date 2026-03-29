@@ -73,7 +73,9 @@ class Fraccion(db.Model):
     resolucion_municipal = db.Column(db.String(100))
     fecha_resolucion = db.Column(db.Date)
     propietarios = db.Column(db.String(255))
-    comision_administracion = db.Column(db.Float)
+    comision_administracion = db.Column(db.Float)  # Compatibilidad: se usa si no están definidos los específicos
+    comision_administracion_cuotas = db.Column(db.Float)  # % comisión por administración cuando se cobra a cuotas
+    comision_administracion_contado = db.Column(db.Float)  # % comisión por administración cuando se cobra al contado
     comision_venta = db.Column(db.Float)
     cuotas_comision = db.Column(db.String(100))
     notas = db.Column(db.Text)
@@ -83,28 +85,36 @@ class Fraccion(db.Model):
     manzanas = db.relationship('Manzana', backref='fraccion', lazy=True, cascade='all, delete-orphan')
     
     def to_dict(self):
+        sl = getattr(self, 'superficie_lotes', None) or 0
+        sc = getattr(self, 'superficie_calles', None) or 0
+        sp = getattr(self, 'superficie_plaza', None) or 0
+        fr = getattr(self, 'fecha_resolucion', None)
+        if fr is not None and hasattr(fr, 'isoformat'):
+            fr = fr.isoformat()
         return {
             'id': self.id,
-            'numero': self.numero,
-            'nombre': self.nombre,
-            'distrito': self.distrito,
-            'departamento': self.departamento,
-            'numero_finca': self.numero_finca,
-            'numero_padron': self.numero_padron,
-            'cantidad_manzanas': self.cantidad_manzanas,
-            'cantidad_lotes': self.cantidad_lotes,
-            'superficie_lotes': self.superficie_lotes,
-            'superficie_calles': self.superficie_calles,
-            'superficie_plaza': self.superficie_plaza,
-            'superficie_total': (self.superficie_lotes or 0) + (self.superficie_calles or 0) + (self.superficie_plaza or 0),
-            'resolucion_municipal': self.resolucion_municipal,
-            'fecha_resolucion': self.fecha_resolucion.isoformat() if self.fecha_resolucion else None,
-            'propietarios': self.propietarios,
-            'comision_administracion': self.comision_administracion,
-            'comision_venta': self.comision_venta,
-            'cuotas_comision': self.cuotas_comision,
-            'notas': self.notas,
-            'activo': self.activo
+            'numero': getattr(self, 'numero', ''),
+            'nombre': getattr(self, 'nombre', ''),
+            'distrito': getattr(self, 'distrito', None),
+            'departamento': getattr(self, 'departamento', None),
+            'numero_finca': getattr(self, 'numero_finca', None),
+            'numero_padron': getattr(self, 'numero_padron', None),
+            'cantidad_manzanas': getattr(self, 'cantidad_manzanas', None),
+            'cantidad_lotes': getattr(self, 'cantidad_lotes', None),
+            'superficie_lotes': getattr(self, 'superficie_lotes', None),
+            'superficie_calles': getattr(self, 'superficie_calles', None),
+            'superficie_plaza': getattr(self, 'superficie_plaza', None),
+            'superficie_total': sl + sc + sp,
+            'resolucion_municipal': getattr(self, 'resolucion_municipal', None),
+            'fecha_resolucion': fr,
+            'propietarios': getattr(self, 'propietarios', None),
+            'comision_administracion': getattr(self, 'comision_administracion', None),
+            'comision_administracion_cuotas': getattr(self, 'comision_administracion_cuotas', None),
+            'comision_administracion_contado': getattr(self, 'comision_administracion_contado', None),
+            'comision_venta': getattr(self, 'comision_venta', None),
+            'cuotas_comision': getattr(self, 'cuotas_comision', None),
+            'notas': getattr(self, 'notas', None),
+            'activo': getattr(self, 'activo', True)
         }
 
 class Manzana(db.Model):
@@ -369,7 +379,9 @@ class Venta(db.Model):
     descuento_porcentaje = db.Column(db.Float, default=0)  # Mantener para compatibilidad, pero ahora almacena monto
     descuento_monto = db.Column(db.Float, default=0)  # Nuevo campo para monto de descuento
     anticipo = db.Column(db.Float, default=0)  # Anticipo pagado al momento de la venta
-    refuerzo = db.Column(db.Float, default=0)  # Refuerzo pagado al momento de la venta
+    refuerzo = db.Column(db.Float, default=0)  # Monto de refuerzo anual (se paga a fin de año; Refuerzo 1, 2, 3...)
+    cantidad_refuerzos = db.Column(db.Integer, default=0)  # Número de refuerzos (años); total refuerzo = refuerzo * cantidad_refuerzos; descuenta del capital a cuotas
+    monto_entrega = db.Column(db.Float, default=0)  # Monto de entrega; se descuenta del total y se cobra como ítem antes de cuota 1
     iva_porcentaje = db.Column(db.Integer, default=5)  # Por defecto 5%, puede ser 5 o 10
     precio_neto = db.Column(db.Float)
     forma_pago = db.Column(db.String(20), default='Credito')
@@ -378,11 +390,12 @@ class Venta(db.Model):
     importe_comision = db.Column(db.Float)
     cuotas_comision = db.Column(db.String(100))
     tipo_libreta = db.Column(db.String(50), default='Individual')
-    cobrar_interes = db.Column(db.Boolean, default=False)
+    cobrar_interes = db.Column(db.Boolean, default=True)
     porcentaje_interes = db.Column(db.Float, default=0)
     iva_interes = db.Column(db.Boolean, default=False)
     cantidad_cuotas = db.Column(db.Integer, default=1)
     fecha_inicio = db.Column(db.Date)
+    fecha_primer_refuerzo = db.Column(db.Date)
     dia_vencimiento = db.Column(db.Integer, default=1)
     usuario_registra_id = db.Column(db.Integer, db.ForeignKey('usuarios.id'))
     numero_ventas_lote = db.Column(db.Integer, default=1)
@@ -390,6 +403,7 @@ class Venta(db.Model):
     fecha_creacion = db.Column(db.DateTime, default=datetime.utcnow)
     numero_factura = db.Column(db.String(100))
     numero_contrato = db.Column(db.String(100))
+    fecha_entrega = db.Column(db.Date, nullable=True)  # Cuando está definida, se puede imprimir factura de entrega
     
     lote = db.relationship('Lote')
     plan_comision = db.relationship('TipoComision')
@@ -407,6 +421,10 @@ class Venta(db.Model):
             'vendedor_id': self.vendedor_id,
             'precio': self.precio,
             'descuento_porcentaje': self.descuento_porcentaje,
+            'descuento_monto': getattr(self, 'descuento_monto', None),
+            'anticipo': getattr(self, 'anticipo', 0) or 0,
+            'refuerzo': getattr(self, 'refuerzo', 0) or 0,
+            'cantidad_refuerzos': getattr(self, 'cantidad_refuerzos', 0) or 0,
             'iva_porcentaje': self.iva_porcentaje,
             'precio_neto': self.precio_neto,
             'forma_pago': self.forma_pago,
@@ -420,11 +438,14 @@ class Venta(db.Model):
             'iva_interes': self.iva_interes,
             'cantidad_cuotas': self.cantidad_cuotas or (len(self.cuotas) if self.cuotas else 0),
             'fecha_inicio': self.fecha_inicio.isoformat() if self.fecha_inicio else None,
+            'fecha_primer_refuerzo': self.fecha_primer_refuerzo.isoformat() if self.fecha_primer_refuerzo else None,
             'dia_vencimiento': self.dia_vencimiento,
             'numero_ventas_lote': self.numero_ventas_lote,
             'estado': self.estado,
             'numero_factura': self.numero_factura,
             'numero_contrato': self.numero_contrato,
+            'fecha_entrega': self.fecha_entrega.isoformat() if self.fecha_entrega else None,
+            'monto_entrega': getattr(self, 'monto_entrega', 0) or 0,
         }
 
 # MÓDULO DE HISTORIAL DE VENTAS
@@ -502,7 +523,9 @@ class Cobranza(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     numero_recibo = db.Column(db.String(100), unique=True)  # Mantener por compatibilidad
     numero_factura = db.Column(db.String(100), unique=True)  # Nuevo campo para número de factura
-    cuota_id = db.Column(db.Integer, db.ForeignKey('cuotas.id'), nullable=False)
+    cuota_id = db.Column(db.Integer, db.ForeignKey('cuotas.id'), nullable=True)  # Null para tipo entrega/refuerzo
+    venta_id = db.Column(db.Integer, db.ForeignKey('ventas.id'), nullable=True)  # Obligatorio para tipo entrega/refuerzo
+    tipo_cobranza = db.Column(db.String(20), default='cuota')  # 'cuota' | 'entrega' | 'refuerzo' | 'contado'
     fecha_cobro = db.Column(db.Date, nullable=False)
     cobrador_id = db.Column(db.Integer, db.ForeignKey('cobradores.id'))
     concepto = db.Column(db.String(255))
@@ -514,15 +537,39 @@ class Cobranza(db.Model):
     descuento_interes = db.Column(db.Float, default=0)
     subtotal = db.Column(db.Float)
     total_cobrado = db.Column(db.Float, nullable=False)
+    comision_administrativa = db.Column(db.Float, default=0)  # % sobre cuota+interés (por administración); descontado del total para reportes
     nuevo_saldo = db.Column(db.Float)
     cierre_caja_id = db.Column(db.Integer, db.ForeignKey('cierres_caja.id'))
     fecha_creacion = db.Column(db.DateTime, default=datetime.utcnow)
     anulado = db.Column(db.Boolean, default=False)
     fecha_anulacion = db.Column(db.DateTime)
     usuario_anula_id = db.Column(db.Integer, db.ForeignKey('usuarios.id'))
-    
+    # JSON: {"lineas":[{"cuota_id":int,"aplicado_al_saldo":float}], "adelantado":{"cuota_id":int,"monto":float}?}
+    # Para cobranzas de registrar-multiple: permite anular restaurando cada cuota + el adelantado.
+    desglose_cuotas_json = db.Column(db.Text)
+
     cobrador = db.relationship('Cobrador', foreign_keys=[cobrador_id])
     usuario_anula = db.relationship('Usuario', foreign_keys=[usuario_anula_id])
+    venta = db.relationship('Venta', foreign_keys=[venta_id], backref='cobranzas_extra')
+
+    def inferir_tipo_cobranza(self):
+        """
+        Con cuota_id → siempre cuota. Sin cuota_id: primero por concepto (corrige BD con default 'cuota'),
+        luego por tipo guardado.
+        """
+        if self.cuota_id:
+            return 'cuota'
+        con = (self.concepto or '').lower()
+        if 'refuerzo' in con:
+            return 'refuerzo'
+        if 'entrega' in con:
+            return 'entrega'
+        if 'contado' in con or 'pago al contado' in con:
+            return 'contado'
+        t = getattr(self, 'tipo_cobranza', None)
+        if t is not None and str(t).strip() != '':
+            return str(t).strip().lower()
+        return 'cuota'
     
     def to_dict(self):
         return {
@@ -530,6 +577,8 @@ class Cobranza(db.Model):
             'numero_recibo': self.numero_recibo,  # Mantener por compatibilidad
             'numero_factura': self.numero_factura or self.numero_recibo,  # Usar numero_factura si existe
             'cuota_id': self.cuota_id,
+            'venta_id': self.venta_id,
+            'tipo_cobranza': self.inferir_tipo_cobranza(),
             'fecha_cobro': self.fecha_cobro.isoformat(),
             'concepto': self.concepto,
             'importe_cuota': self.importe_cuota,
@@ -540,6 +589,7 @@ class Cobranza(db.Model):
             'descuento_interes': self.descuento_interes,
             'subtotal': self.subtotal,
             'total_cobrado': self.total_cobrado,
+            'comision_administrativa': getattr(self, 'comision_administrativa', 0) or 0,
             'nuevo_saldo': self.nuevo_saldo,
             'cierre_caja_id': self.cierre_caja_id,
             'cobrador_id': self.cobrador_id,

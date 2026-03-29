@@ -5,7 +5,7 @@ import { useForm } from "react-hook-form"
 import { Card, CardHeader, CardTitle } from "@/components/ui/card"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Button } from "@/components/ui/button"
-import { Save, X, FileText, Edit, AlertCircle, CheckCircle2, Check } from "lucide-react"
+import { Save, X, FileText, Edit, AlertCircle, CheckCircle2, Check, Receipt } from "lucide-react"
 import { apiService } from "@/services/api"
 import { DatosGeneralesTab } from "./tabs/DatosGeneralesTab"
 import { DatosClienteTab } from "./tabs/DatosClienteTab"
@@ -48,6 +48,7 @@ export function VentaForm({ mode, ventaData, onClose, onSave, permisos }: VentaF
   const [datosCliente, setDatosCliente] = useState<any>({})
   const [datosPlanPagos, setDatosPlanPagos] = useState<any>({})
   const [updateConfirmOpen, setUpdateConfirmOpen] = useState(false)
+  const [createConfirmOpen, setCreateConfirmOpen] = useState(false)
   
   // Notification state for toast
   const [notification, setNotification] = useState<{
@@ -84,6 +85,7 @@ export function VentaForm({ mode, ventaData, onClose, onSave, permisos }: VentaF
     defaultValues: {
       precio: 0,
       descuento: 0,
+      refuerzo: 0,
       ivasCuotas: 5,  // Por defecto 5%
       formaPago: "Crédito",
       tipoLibreta: "Individual",
@@ -164,10 +166,18 @@ export function VentaForm({ mode, ventaData, onClose, onSave, permisos }: VentaF
         comision_porcentaje: ventaCompleta.comision_porcentaje || 0,
         importe_comision: ventaCompleta.importe_comision || 0,
         cuotas_comision: ventaCompleta.cuotas_comision || "",
-        cobrar_interes: ventaCompleta.cobrar_interes || false,
+        cobrar_interes: true,
         porcentaje_interes: ventaCompleta.porcentaje_interes || 0,
         iva_interes: ventaCompleta.iva_interes || false,
         precio_neto: ventaCompleta.precio_neto || 0,
+        anticipo: ventaCompleta.anticipo || 0,
+        refuerzo: ventaCompleta.refuerzo || 0,
+        cantidad_refuerzos: ventaCompleta.cantidad_refuerzos ?? 0,
+        monto_entrega: ventaCompleta.monto_entrega ?? 0,
+        fecha_entrega: ventaCompleta.fecha_entrega || undefined,
+        fecha_primer_refuerzo: ventaCompleta.fecha_primer_refuerzo || undefined,
+        aplicar_descuento:
+          (Number(ventaCompleta.descuento_monto) || Number(ventaCompleta.descuento_porcentaje) || 0) > 0,
       })
 
       // Configurar datos del cliente
@@ -195,6 +205,7 @@ export function VentaForm({ mode, ventaData, onClose, onSave, permisos }: VentaF
       setValue("importeComision", ventaCompleta.importe_comision || 0)
       setValue("cuotasComision", ventaCompleta.cuotas_comision || "")
       setValue("porcentajeInteres", ventaCompleta.porcentaje_interes || 0)
+      setValue("refuerzo", ventaCompleta.refuerzo || 0)
     } catch (error) {
       showNotification("error", "Error al cargar los datos de la venta", "Error")
     } finally {
@@ -221,13 +232,46 @@ export function VentaForm({ mode, ventaData, onClose, onSave, permisos }: VentaF
       return
     }
 
-    // Si es modo edición, mostrar confirmación
+    const formaPago = watch("formaPago")
+    const precio = Number(watch("precio")) || 0
+    if (formaPago !== "Contado") {
+      const montoEntrega = Number(datosGenerales.monto_entrega) || 0
+      const refuerzo = Number(watch("refuerzo")) || 0
+      if (montoEntrega > precio) {
+        showNotification("error", "El monto de entrega no puede ser mayor al precio")
+        return
+      }
+      if (refuerzo > precio) {
+        showNotification("error", "El monto de refuerzo anual no puede ser mayor al precio")
+        return
+      }
+      const cantRef = Math.max(0, Math.floor(Number(datosGenerales.cantidad_refuerzos) || 0))
+      if (refuerzo * cantRef > precio) {
+        showNotification("error", "El total de refuerzos (refuerzo × cantidad) no puede ser mayor al precio")
+        return
+      }
+      if (!datosPlanPagos.cantidad_cuotas || datosPlanPagos.cantidad_cuotas < 1) {
+        showNotification("error", "Debe configurar el plan de pagos (al menos una cuota)")
+        return
+      }
+    }
+    const porcentajeInteres = Number(watch("porcentajeInteres")) || 0
+    if (porcentajeInteres <= 0) {
+      showNotification("error", "Debe seleccionar un porcentaje de interés moratorio")
+      return
+    }
+
+    // Edición o alta: siempre confirmar en popup antes de persistir
     if (isEditMode && ventaData?.id) {
       setUpdateConfirmOpen(true)
     } else {
-      // Si es creación, guardar directamente
-      guardarVenta()
+      setCreateConfirmOpen(true)
     }
+  }
+
+  const confirmCreateVenta = async () => {
+    setCreateConfirmOpen(false)
+    await guardarVenta()
   }
 
   const guardarVenta = async () => {
@@ -243,7 +287,11 @@ export function VentaForm({ mode, ventaData, onClose, onSave, permisos }: VentaF
         vendedor_id: datosGenerales.vendedor_id ? Number.parseInt(datosGenerales.vendedor_id) : undefined,
         precio: Number(watch("precio")) || 0,
         descuento_porcentaje: 0,  // Ya no se usa porcentaje
-        descuento_monto: Number(watch("descuento")) || 0,  // Ahora es monto directo
+        descuento_monto: Number(watch("descuento")) || 0,
+        refuerzo: watch("formaPago") === "Contado" ? 0 : (Number(watch("refuerzo")) || 0),
+        cantidad_refuerzos: watch("formaPago") === "Contado" ? 0 : Math.max(0, Math.floor(Number(datosGenerales.cantidad_refuerzos) || 0)),
+        monto_entrega: watch("formaPago") === "Contado" ? 0 : (Number(datosGenerales.monto_entrega) || 0),
+        fecha_primer_refuerzo: watch("formaPago") === "Contado" ? undefined : datosGenerales.fecha_primer_refuerzo,
         iva_porcentaje: Number(watch("ivasCuotas")) || 5,  // Por defecto 5%
         forma_pago: watch("formaPago") === "Crédito" ? "Credito" : "Contado",
         tipo_libreta: watch("tipoLibreta") || "Individual",
@@ -256,27 +304,30 @@ export function VentaForm({ mode, ventaData, onClose, onSave, permisos }: VentaF
         cuotas_comision: watch("cuotasComision") || "",
 
         // Datos de intereses
-        cobrar_interes: datosGenerales.cobrar_interes || false,
-        porcentaje_interes: datosGenerales.cobrar_interes ? Number(watch("porcentajeInteres")) || 3 : 0,
+        cobrar_interes: true,
+        porcentaje_interes: Number(watch("porcentajeInteres")) || 0,
         iva_interes: datosGenerales.iva_interes || false,
 
-        // Datos del plan de pagos
-        cantidad_cuotas: datosPlanPagos.cantidad_cuotas || 1,
-        fecha_inicio: datosPlanPagos.fecha_inicio || new Date().toISOString().split("T")[0],
-        dia_vencimiento: datosPlanPagos.dia_vencimiento || 1,
-        cuotas: Array.isArray(datosPlanPagos.cuotas_preview)
-          ? datosPlanPagos.cuotas_preview.map((cuota: any, index: number) => ({
-              numero_cuota: cuota.numero_cuota ?? index + 1,
-              fecha_vencimiento: cuota.fecha_vencimiento,
-              capital: cuota.capital,
-              interes: cuota.interes,
-              iva: cuota.iva,
-              total: cuota.total,
-              saldo: cuota.total,
-            }))
-          : undefined,
+        // Plan de pagos: solo cuando es Crédito
+        cantidad_cuotas: watch("formaPago") === "Contado" ? 0 : (datosPlanPagos.cantidad_cuotas || 1),
+        fecha_inicio: watch("formaPago") === "Contado" ? undefined : (datosPlanPagos.fecha_inicio || new Date().toISOString().split("T")[0]),
+        dia_vencimiento: watch("formaPago") === "Contado" ? 1 : (datosPlanPagos.dia_vencimiento || 1),
+        cuotas: watch("formaPago") === "Contado"
+          ? undefined
+          : (Array.isArray(datosPlanPagos.cuotas_preview)
+            ? datosPlanPagos.cuotas_preview.map((cuota: any, index: number) => ({
+                numero_cuota: cuota.numero_cuota ?? index + 1,
+                fecha_vencimiento: cuota.fecha_vencimiento,
+                capital: cuota.capital,
+                interes: cuota.interes,
+                iva: cuota.iva,
+                total: cuota.total,
+                saldo: cuota.total,
+              }))
+            : undefined),
 
         estado: "Vendido",
+        fecha_entrega: (isEditMode && datosGenerales.fecha_entrega) ? datosGenerales.fecha_entrega : undefined,
       }
 
       // Llamar al API
@@ -387,6 +438,36 @@ export function VentaForm({ mode, ventaData, onClose, onSave, permisos }: VentaF
     }
   }
 
+  const imprimirFactura = async () => {
+    try {
+      const venta = ventaData as any;
+      const cliente = (venta?.cliente || datosCliente?.cliente || datosCliente) || {};
+      const fechaEntrega = datosGenerales.fecha_entrega || venta?.fecha_entrega || new Date().toISOString().split("T")[0];
+      const numeroFactura = venta?.numero_factura || `ENT-${venta?.numero_venta || "V"}-${fechaEntrega.replace(/-/g, "")}`;
+      const { generarFacturaEntrega } = await import("@/lib/facturaGenerator");
+      await generarFacturaEntrega({
+        numeroFactura,
+        fecha: fechaEntrega,
+        cliente: {
+          nombre: cliente.nombre || "",
+          apellido: cliente.apellido || "",
+          cedula: cliente.cedula || cliente.ci || "",
+          direccion: cliente.direccion || cliente.direccion_particular,
+        },
+        venta: {
+          numeroVenta: venta?.numero_venta || "",
+          fraccion: venta?.lote?.fraccion_nombre || venta?.fraccion?.numero || datosGenerales.fraccionNumero,
+          manzana: venta?.lote?.manzana || datosGenerales.manzana,
+          lote: venta?.lote?.numero?.toString() || venta?.lote?.lote || datosGenerales.loteNumero,
+        },
+        total: venta?.precio_neto || datosGenerales.precio_neto || 0,
+        formaPago: venta?.forma_pago === "Credito" ? "Crédito" : "Contado",
+      });
+    } catch (error: any) {
+      showNotification("error", `Error al generar factura: ${error.message || "Error desconocido"}`);
+    }
+  };
+
   return (
     <div className="space-y-4">
       {notification.type && (
@@ -413,6 +494,33 @@ export function VentaForm({ mode, ventaData, onClose, onSave, permisos }: VentaF
         </div>
       )}
       
+      {/* Confirmar nueva venta */}
+      <Dialog
+        open={createConfirmOpen}
+        onOpenChange={(v) => (v ? setCreateConfirmOpen(true) : setCreateConfirmOpen(false))}
+      >
+        {createConfirmOpen && (
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Confirmar nueva venta</DialogTitle>
+              <DialogDescription>
+                ¿Está seguro de que desea registrar esta venta? Los datos se guardarán en el sistema y se generará el plan de pagos si corresponde.
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <div className="flex gap-2">
+                <Button variant="outline" onClick={() => setCreateConfirmOpen(false)}>
+                  Cancelar
+                </Button>
+                <Button onClick={() => void confirmCreateVenta()} disabled={loading}>
+                  {loading ? "Guardando…" : "Sí, registrar venta"}
+                </Button>
+              </div>
+            </DialogFooter>
+          </DialogContent>
+        )}
+      </Dialog>
+
       {/* Update confirmation modal */}
       <Dialog
         open={updateConfirmOpen}
@@ -423,17 +531,17 @@ export function VentaForm({ mode, ventaData, onClose, onSave, permisos }: VentaF
             <DialogHeader>
               <DialogTitle>Confirmar actualización</DialogTitle>
               <DialogDescription>
-                ¿Está seguro que desea actualizar el registro?
+                ¿Está seguro de que desea guardar los cambios de esta venta?
               </DialogDescription>
             </DialogHeader>
 
             <DialogFooter>
               <div className="flex gap-2">
                 <Button variant="outline" onClick={() => setUpdateConfirmOpen(false)}>
-                  No
+                  Cancelar
                 </Button>
                 <Button onClick={confirmUpdate}>
-                  Sí, actualizar
+                  Sí, guardar cambios
                 </Button>
               </div>
             </DialogFooter>
@@ -465,6 +573,15 @@ export function VentaForm({ mode, ventaData, onClose, onSave, permisos }: VentaF
                     <FileText className="mr-2 h-4 w-4" />
                     Imprimir Contrato
                   </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={imprimirFactura}
+                    title={datosGenerales.fecha_entrega || ventaData?.fecha_entrega ? "Imprimir factura de entrega" : "Registre fecha de entrega para habilitar"}
+                  >
+                    <Receipt className="mr-2 h-4 w-4" />
+                    Imprimir factura
+                  </Button>
                 </>
               )}
               {(isEditMode || mode === "create") && (
@@ -479,10 +596,12 @@ export function VentaForm({ mode, ventaData, onClose, onSave, permisos }: VentaF
       </Card>
 
       <Tabs value={activeTab} onValueChange={setActiveTab}>
-        <TabsList className="grid w-full grid-cols-3">
+        <TabsList className={watch("formaPago") === "Contado" ? "grid w-full grid-cols-2" : "grid w-full grid-cols-3"}>
           <TabsTrigger value="general">Datos Generales</TabsTrigger>
           <TabsTrigger value="cliente">Datos del Cliente</TabsTrigger>
-          <TabsTrigger value="pagos">Plan de Pagos</TabsTrigger>
+          {watch("formaPago") !== "Contado" && (
+            <TabsTrigger value="pagos">Plan de Pagos</TabsTrigger>
+          )}
         </TabsList>
 
         <TabsContent value="general">
@@ -529,23 +648,34 @@ export function VentaForm({ mode, ventaData, onClose, onSave, permisos }: VentaF
           )}
         </TabsContent>
 
-        <TabsContent value="pagos">
-          <PlanPagosTab 
-            data={datosPlanPagos} 
-            onChange={setDatosPlanPagos} 
-            datosFinancieros={{
-              precio: Number(watch("precio")) || 0,
-              descuento: Number(watch("descuento")) || 0,
-              aplicarDescuento: Number(watch("descuento")) > 0,
-              ivasCuotas: Number(watch("ivasCuotas")) || 5,  // Por defecto 5%
-              aplicarIva: Number(watch("ivasCuotas")) > 0,
-              cobrarInteres: datosGenerales.cobrar_interes || false,
-              porcentajeInteres: Number(watch("porcentajeInteres")) || 0,
-              ivasSobreIntereses: datosGenerales.iva_interes || false,
-            }}
-            readOnly={isViewMode} 
-          />
-        </TabsContent>
+        {watch("formaPago") !== "Contado" && (
+          <TabsContent value="pagos">
+            <PlanPagosTab
+              data={{
+                ...datosPlanPagos,
+                monto_entrega: datosGenerales.monto_entrega,
+                fecha_entrega: datosGenerales.fecha_entrega,
+                refuerzo: datosGenerales.refuerzo ?? watch("refuerzo"),
+                cantidad_refuerzos: datosGenerales.cantidad_refuerzos ?? 0,
+                fecha_primer_refuerzo: datosGenerales.fecha_primer_refuerzo,
+              }} 
+              onChange={setDatosPlanPagos} 
+              datosFinancieros={{
+                precio: Number(watch("precio")) || 0,
+                descuento: Number(watch("descuento")) || 0,
+                aplicarDescuento:
+                  datosGenerales.aplicar_descuento === true ||
+                  (datosGenerales.aplicar_descuento !== false && Number(watch("descuento")) > 0),
+                ivasCuotas: Number(watch("ivasCuotas")) || 5,
+                aplicarIva: Number(watch("ivasCuotas")) > 0,
+                cobrarInteres: true,
+                porcentajeInteres: Number(watch("porcentajeInteres")) || 0,
+                ivasSobreIntereses: datosGenerales.iva_interes || false,
+              }}
+              readOnly={isViewMode} 
+            />
+          </TabsContent>
+        )}
       </Tabs>
     </div>
   )

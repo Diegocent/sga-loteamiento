@@ -7,9 +7,13 @@ import { DesgloseImportes } from "./DesgloseImportes"
 import { Button } from "@/components/ui/button"
 import { Save, Printer, FileText } from "lucide-react"
 import { apiService } from "@/services/api"
+import { useAuthStore } from "@/store/authStore"
 import { generarEstadoCuenta, generarPlanillaCaja } from "@/lib/pdfGenerator"
 import { generarFacturaPreimpresa } from "@/lib/facturaGenerator"
 import { formatCurrency } from "@/lib/utils"
+import { getApiErrorMessage } from "@/lib/apiError"
+import { ConfirmActionDialog } from "@/components/ConfirmActionDialog"
+import { saldoTotalOperacion } from "@/lib/cobranzaSaldo"
 import type { CuotaSeleccionada, DatosPagoForm } from "@/types/cobranza"
 
 interface FormularioCobranzaProps {
@@ -19,6 +23,7 @@ interface FormularioCobranzaProps {
 }
 
 export function FormularioCobranza({ onCancel, onSuccess, showNotification }: FormularioCobranzaProps) {
+  const { user } = useAuthStore()
   const [clienteCargado, setClienteCargado] = useState(false)
   const [cuotasSeleccionadas, setCuotasSeleccionadas] = useState<CuotaSeleccionada[]>([])
   const [datosPago, setDatosPago] = useState<DatosPagoForm>({
@@ -38,11 +43,24 @@ export function FormularioCobranza({ onCancel, onSuccess, showNotification }: Fo
   const [clienteData, setClienteData] = useState<any>(null)
   const [ventaData, setVentaData] = useState<any>(null)
   const [saving, setSaving] = useState(false)
+  const [confirmGuardarOpen, setConfirmGuardarOpen] = useState(false)
 
   const handleBusquedaExitosa = (cuotas: any[], cliente: any, venta: any) => {
     setClienteCargado(true)
     setClienteData(cliente)
     setVentaData(venta)
+    setCuotasSeleccionadas([])
+    setDescuentos({
+      descuento_capital: 0,
+      descuento_interes: 0,
+      otros_cargos: 0,
+    })
+    setDatosPago((prev) => ({
+      ...prev,
+      concepto: "",
+      tipo_pago: "normal",
+      monto_adelantado: 0,
+    }))
     // Si no hay cuotas pero hay venta, permitir pago adelantado
     if (cuotas.length === 0 && venta) {
       // No mostrar alerta, simplemente permitir continuar
@@ -76,7 +94,10 @@ export function FormularioCobranza({ onCancel, onSuccess, showNotification }: Fo
       "diciembre",
     ]
 
-    const conceptoParts = cuotasUnicas.map((c) => {
+    const conceptoParts = cuotasUnicas.map((c: any) => {
+      if (c.id === "entrega" || c.es_entrega) return "Entrega"
+      if (c.id === "contado" || c.es_contado) return "Pago al contado"
+      if (c.es_refuerzo) return String(c.numero_cuota || "Refuerzo")
       let monthName = ""
       let year = ""
       if (c.fecha_vencimiento) {
@@ -91,7 +112,7 @@ export function FormularioCobranza({ onCancel, onSuccess, showNotification }: Fo
 
     setDatosPago((prev) => ({
       ...prev,
-      concepto: conceptoParts.length > 0 ? `Pago de cuota/s: ${conceptoParts.join("; ")}` : "",
+      concepto: conceptoParts.length > 0 ? (conceptoParts[0] === "Pago al contado" ? "Pago al contado" : `Pago de cuota/s: ${conceptoParts.join("; ")}`) : "",
     }))
   }
 
@@ -150,9 +171,63 @@ export function FormularioCobranza({ onCancel, onSuccess, showNotification }: Fo
     })
   }
 
+  const esEntrega = (c: any) => c.id === "entrega" || c.es_entrega === true
+  const esContado = (c: any) => c.id === "contado" || c.es_contado === true
+  const esRefuerzo = (c: any) =>
+    c?.es_refuerzo === true ||
+    (typeof c?.id === "string" && String(c.id).startsWith("refuerzo-pendiente-"))
+
+  const numeroRefuerzoDesdeId = (c: any): number => {
+    const m = String(c?.id ?? "").match(/refuerzo-pendiente-(\d+)/)
+    return m ? parseInt(m[1], 10) : 0
+  }
+
+  const validarRefuerzosSeleccion = (refuerzoItems: any[], venta: any): string | null => {
+    if (refuerzoItems.length === 0) return null
+    const pagados = Number(venta?.cantidad_refuerzos_pagados) || 0
+    const firstPending = pagados + 1
+    const ns = refuerzoItems
+      .map((r) => numeroRefuerzoDesdeId(r))
+      .filter((n) => n > 0)
+      .sort((a, b) => a - b)
+    if (ns.length !== refuerzoItems.length) return "Selección de refuerzo inválida."
+    for (let i = 0; i < ns.length; i++) {
+      if (ns[i] !== firstPending + i) {
+        return "Los refuerzos deben pagarse en orden, sin saltos (desde el siguiente pendiente)."
+      }
+    }
+    return null
+  }
+  const buildFacturaItemDesdeCobranza = (totalCobrado: number, descripcion: string, ivaPorcentaje: number) => {
+    const exentas = totalCobrado * 0.70
+    const baseGravada = totalCobrado * 0.30
+    const iva = baseGravada * (ivaPorcentaje / 100)
+    let iva5 = 0,
+      iva10 = 0,
+      baseGravada5 = 0,
+      baseGravada10 = 0
+    if (ivaPorcentaje === 5) {
+      iva5 = iva
+      baseGravada5 = baseGravada
+    } else {
+      iva10 = iva
+      baseGravada10 = baseGravada
+    }
+    return {
+      descripcion,
+      cantidad: 1,
+      precioUnitario: totalCobrado,
+      exentas,
+      iva5,
+      iva10,
+      baseGravada5,
+      baseGravada10,
+    }
+  }
+
   const handleGuardar = async () => {
     if (cuotasSeleccionadas.length === 0) {
-      showNotification("error", "Debe seleccionar al menos una cuota")
+      showNotification("error", "Debe seleccionar al menos un ítem (Entrega o cuotas)")
       return
     }
 
@@ -161,8 +236,7 @@ export function FormularioCobranza({ onCancel, onSuccess, showNotification }: Fo
       return
     }
 
-    // Si es "oficina", enviar null (el backend lo manejará)
-    let cobradorId = null
+    let cobradorId: number | null = null
     if (datosPago.cobrador_id !== "oficina") {
       cobradorId = Number.parseInt(datosPago.cobrador_id)
       if (Number.isNaN(cobradorId)) {
@@ -171,44 +245,156 @@ export function FormularioCobranza({ onCancel, onSuccess, showNotification }: Fo
       }
     }
 
-    if (datosPago.tipo_pago === "adelantado") {
+    const entregaItems = cuotasSeleccionadas.filter((c: any) => esEntrega(c))
+    const contadoItems = cuotasSeleccionadas.filter((c: any) => esContado(c))
+    const refuerzoItems = cuotasSeleccionadas
+      .filter((c: any) => esRefuerzo(c))
+      .sort((a, b) => numeroRefuerzoDesdeId(a) - numeroRefuerzoDesdeId(b))
+    const itemsCuotasMensuales = cuotasSeleccionadas.filter((c: any) => !esEntrega(c) && !esRefuerzo(c) && !esContado(c))
+
+    const errRef = validarRefuerzosSeleccion(refuerzoItems, ventaData)
+    if (errRef) {
+      showNotification("error", errRef)
+      return
+    }
+
+    if (datosPago.tipo_pago === "adelantado" && itemsCuotasMensuales.length > 0) {
       if (!datosPago.monto_adelantado || datosPago.monto_adelantado <= 0) {
         showNotification("error", "Debe ingresar un monto adelantado válido")
         return
       }
-      
-      // Obtener la próxima cuota pendiente para validaciones
-      const proximaCuota = ventaData?.cuotas?.find((c: any) => 
-        c.estado === 'Pendiente' || c.estado === 'Vencida'
-      ) || cuotasSeleccionadas[0]
-      
+      const proximaCuota = itemsCuotasMensuales[0]
       if (!proximaCuota) {
         showNotification("error", "No hay cuotas pendientes para aplicar el pago adelantado")
         return
       }
-      
-      const saldoCuota = proximaCuota.saldo !== null && proximaCuota.saldo !== undefined 
-        ? proximaCuota.saldo 
-        : proximaCuota.total
+      const saldoCuota =
+        proximaCuota.saldo !== null && proximaCuota.saldo !== undefined ? proximaCuota.saldo : proximaCuota.total
       const montoMaximoCuota = Math.min(saldoCuota || 0, proximaCuota.total || 0)
-      
-      // El monto máximo es el menor entre el saldo de la cuota y el nuevo saldo base (sin adelanto)
-      // La validación es: monto_adelantado <= nuevo_saldo_base
       const montoMaximo = Math.min(montoMaximoCuota, nuevoSaldoBase)
-      
       if (datosPago.monto_adelantado > montoMaximo) {
-        showNotification("error", `El monto adelantado no puede ser mayor a ${formatCurrency(montoMaximo)} (nuevo saldo disponible)`)
+        showNotification(
+          "error",
+          `El monto adelantado no puede ser mayor a ${formatCurrency(montoMaximo)} (nuevo saldo disponible)`
+        )
         return
       }
     }
 
+    setConfirmGuardarOpen(true)
+  }
+
+  const ejecutarGuardar = async () => {
+    if (cuotasSeleccionadas.length === 0) {
+      setConfirmGuardarOpen(false)
+      showNotification("error", "Debe seleccionar al menos un ítem (Entrega o cuotas)")
+      return
+    }
+
+    if (!datosPago.cobrador_id) {
+      setConfirmGuardarOpen(false)
+      showNotification("error", "Debe seleccionar un cobrador")
+      return
+    }
+
+    let cobradorId: number | null = null
+    if (datosPago.cobrador_id !== "oficina") {
+      cobradorId = Number.parseInt(datosPago.cobrador_id)
+      if (Number.isNaN(cobradorId)) {
+        setConfirmGuardarOpen(false)
+        showNotification("error", "El cobrador seleccionado no es válido")
+        return
+      }
+    }
+
+    const entregaItems = cuotasSeleccionadas.filter((c: any) => esEntrega(c))
+    const contadoItems = cuotasSeleccionadas.filter((c: any) => esContado(c))
+    const refuerzoItems = cuotasSeleccionadas
+      .filter((c: any) => esRefuerzo(c))
+      .sort((a, b) => numeroRefuerzoDesdeId(a) - numeroRefuerzoDesdeId(b))
+    const itemsCuotasMensuales = cuotasSeleccionadas.filter((c: any) => !esEntrega(c) && !esRefuerzo(c) && !esContado(c))
+
+    const errRef = validarRefuerzosSeleccion(refuerzoItems, ventaData)
+    if (errRef) {
+      setConfirmGuardarOpen(false)
+      showNotification("error", errRef)
+      return
+    }
+
+    if (datosPago.tipo_pago === "adelantado" && itemsCuotasMensuales.length > 0) {
+      if (!datosPago.monto_adelantado || datosPago.monto_adelantado <= 0) {
+        setConfirmGuardarOpen(false)
+        showNotification("error", "Debe ingresar un monto adelantado válido")
+        return
+      }
+      const proximaCuota = itemsCuotasMensuales[0]
+      if (!proximaCuota) {
+        setConfirmGuardarOpen(false)
+        showNotification("error", "No hay cuotas pendientes para aplicar el pago adelantado")
+        return
+      }
+      const saldoCuota =
+        proximaCuota.saldo !== null && proximaCuota.saldo !== undefined ? proximaCuota.saldo : proximaCuota.total
+      const montoMaximoCuota = Math.min(saldoCuota || 0, proximaCuota.total || 0)
+      const montoMaximo = Math.min(montoMaximoCuota, nuevoSaldoBase)
+      if (datosPago.monto_adelantado > montoMaximo) {
+        setConfirmGuardarOpen(false)
+        showNotification(
+          "error",
+          `El monto adelantado no puede ser mayor a ${formatCurrency(montoMaximo)} (nuevo saldo disponible)`,
+        )
+        return
+      }
+    }
+
+    const ivaPorcentajeVenta = ventaData?.iva_porcentaje || 5
     try {
       setSaving(true)
+      let cobranzaEntrega: any = null
+      let cobranzaContado: any = null
+      let responseMulti: any = null
+      const cobranzasRefuerzo: any[] = []
 
-        const distribucionCapital = distribuirMonto(descuentos.descuento_capital, cuotasSeleccionadas, "capital")
-        const distribucionInteres = distribuirMonto(descuentos.descuento_interes, cuotasSeleccionadas, "interes")
+      if (contadoItems.length > 0 && ventaData?.id) {
+        const itemContado = contadoItems[0]
+        const payloadContado = {
+          tipo_cobranza: "contado",
+          venta_id: ventaData.id,
+          fecha_cobro: datosPago.fecha_cobro,
+          cobrador_id: cobradorId,
+          concepto: "Pago al contado",
+          importe_cuota: Number(itemContado.total) || Number(ventaData.precio_neto) || Number(ventaData.precio) || 0,
+          iva_cobrado: Number(itemContado.iva) || 0,
+          interes_cobrado: 0,
+          otros_cargos: 0,
+          descuento_capital: 0,
+          descuento_interes: 0,
+        }
+        cobranzaContado = await apiService.createCobranza(payloadContado)
+      }
 
-        const cuotasPayload = cuotasSeleccionadas.map((cuota, index) => ({
+      if (entregaItems.length > 0 && ventaData?.id) {
+        const itemEntrega = entregaItems[0]
+        const payloadEntrega = {
+          tipo_cobranza: "entrega",
+          venta_id: ventaData.id,
+          fecha_cobro: datosPago.fecha_cobro,
+          cobrador_id: cobradorId,
+          concepto: "Entrega",
+          importe_cuota: Number(itemEntrega.total) || Number(ventaData.monto_entrega) || 0,
+          iva_cobrado: Number(itemEntrega.iva) || 0,
+          interes_cobrado: Number(itemEntrega.interes) || 0,
+          otros_cargos: 0,
+          descuento_capital: 0,
+          descuento_interes: 0,
+        }
+        cobranzaEntrega = await apiService.createCobranza(payloadEntrega)
+      }
+
+      if (itemsCuotasMensuales.length > 0) {
+        const distribucionCapital = distribuirMonto(descuentos.descuento_capital, itemsCuotasMensuales, "capital")
+        const distribucionInteres = distribuirMonto(descuentos.descuento_interes, itemsCuotasMensuales, "interes")
+        const cuotasPayload = itemsCuotasMensuales.map((cuota, index) => ({
           cuota_id: cuota.id,
           capital: Number(cuota.capital) || 0,
           interes: Number(cuota.interes) || 0,
@@ -217,163 +403,186 @@ export function FormularioCobranza({ onCancel, onSuccess, showNotification }: Fo
           descuento_capital: distribucionCapital[index] || 0,
           descuento_interes: distribucionInteres[index] || 0,
         }))
-
-      const totalesCalculados = calcularTotales()
-      
-      // Preparar payload unificado (puede incluir pago adelantado)
-      const payload: any = {
+        const totalCobrarCuotas =
+          itemsCuotasMensuales.reduce((s, c) => s + (Number(c.total) || 0), 0) -
+          descuentos.descuento_capital -
+          descuentos.descuento_interes +
+          descuentos.otros_cargos
+        const payload: any = {
           cuotas: cuotasPayload,
           fecha_cobro: datosPago.fecha_cobro,
           cobrador_id: cobradorId,
           concepto: datosPago.concepto,
           cliente_id: clienteData.id,
           venta_id: ventaData?.id,
-        total_cobrar: totalesCalculados.totalCobrar,  // Siempre enviar el total de las cuotas seleccionadas
+          total_cobrar: totalCobrarCuotas,
+        }
+        if (datosPago.tipo_pago === "adelantado" && datosPago.monto_adelantado > 0) {
+          payload.monto_adelantado = datosPago.monto_adelantado
+        }
+        responseMulti = await apiService.registrarCobranzasMultiples(payload)
       }
-      
-      // Si es pago adelantado, agregar el monto adelantado (se sumará al total en el backend)
-      if (datosPago.tipo_pago === "adelantado" && datosPago.monto_adelantado > 0) {
-        payload.monto_adelantado = datosPago.monto_adelantado
-      }
-      
-      const response = await apiService.registrarCobranzasMultiples(payload)
 
-      // Preparar datos para la factura (NO generar todavía, solo guardar los datos)
-      if (response.recibos && response.recibos.length > 0) {
-        const cobranza = response.recibos[0] // Tomar la primera cobranza (puede haber solo una)
-        
-        // Preparar datos para la factura
-        // Obtener el porcentaje de IVA de la venta (5% o 10%)
-        const ivaPorcentajeVenta = ventaData?.iva_porcentaje || 5 // Por defecto 5%
-        
-        const items = cuotasSeleccionadas.map((cuota) => {
+      if (refuerzoItems.length > 0 && ventaData?.id) {
+        for (const item of refuerzoItems) {
+          const payloadRef = {
+            tipo_cobranza: "refuerzo",
+            venta_id: ventaData.id,
+            fecha_cobro: datosPago.fecha_cobro,
+            cobrador_id: cobradorId,
+            importe_cuota: Number(item.total) || 0,
+            iva_cobrado: 0,
+            interes_cobrado: 0,
+            otros_cargos: 0,
+            descuento_capital: 0,
+            descuento_interes: 0,
+          }
+          const cob = await apiService.createCobranza(payloadRef)
+          cobranzasRefuerzo.push(cob)
+        }
+      }
+
+      // Construir facturaData: si hubo entrega, pago contado y/o cuotas
+      const itemsFactura: any[] = []
+      let subtotalFactura = 0
+      let totalFactura = 0
+
+      if (cobranzaContado) {
+        const totalCobrado = cobranzaContado.total_cobrado || cobranzaContado.subtotal || 0
+        itemsFactura.push(
+          buildFacturaItemDesdeCobranza(totalCobrado, "Pago al contado", ivaPorcentajeVenta)
+        )
+        subtotalFactura += cobranzaContado.subtotal || 0
+        totalFactura += totalCobrado
+      }
+
+      if (cobranzaEntrega) {
+        const totalCobrado = cobranzaEntrega.total_cobrado || cobranzaEntrega.subtotal || 0
+        itemsFactura.push(
+          buildFacturaItemDesdeCobranza(totalCobrado, "Entrega", ivaPorcentajeVenta)
+        )
+        subtotalFactura += cobranzaEntrega.subtotal || 0
+        totalFactura += totalCobrado
+      }
+
+      if (responseMulti?.recibos && responseMulti.recibos.length > 0) {
+        const cobranza = responseMulti.recibos[0]
+        const itemsCuotas = itemsCuotasMensuales.map((cuota) => {
           const capital = Number(cuota.capital) || 0
           const interes = Number(cuota.interes) || 0
           const iva = Number(cuota.iva) || 0
-          
-          // Precio unitario = capital + interés + IVA (ya viene calculado del backend)
           const precioUnitario = capital + interes + iva
-          
-          // Exenta = 70% del precio
           const exentas = precioUnitario * 0.70
-          
-          // Base gravada = 30% del precio total
           const baseGravada = precioUnitario * 0.30
-          
-          // El interés siempre tiene IVA 10% sobre el interés mismo
-          // Pero el interés también está incluido en el precio
-          // Necesitamos separar: base gravada del capital (sin interés) y base gravada del interés
-          
-          // Si hay interés, el interés es parte de la base gravada
-          // Base gravada del capital = base gravada total - interés
           const baseGravadaCapital = baseGravada - interes
-          
-          // Determinar qué columna usar (5% o 10%)
-          let iva5 = 0
-          let iva10 = 0
-          let baseGravada5 = 0
-          let baseGravada10 = 0
-          
+          let iva5 = 0,
+            iva10 = 0,
+            baseGravada5 = 0,
+            baseGravada10 = 0
           if (ivaPorcentajeVenta === 5) {
-            // Si es 5%, el capital va en columna 5%
             iva5 = baseGravadaCapital * 0.05
             baseGravada5 = baseGravadaCapital
-            
-            // El interés siempre va en 10%
             if (interes > 0) {
               iva10 = interes * 0.10
               baseGravada10 = interes
             }
           } else {
-            // Si es 10%, el capital y el interés van en columna 10%
-            // IVA sobre capital = base gravada capital × 10%
-            const ivaCapital = baseGravadaCapital * 0.10
-            // IVA sobre interés = interés × 10%
-            const ivaInteres = interes * 0.10
-            iva10 = ivaCapital + ivaInteres
+            iva10 = baseGravadaCapital * 0.10 + interes * 0.10
             baseGravada10 = baseGravada
           }
-          
           return {
-            descripcion: `Cuota ${cuota.numero_cuota} - ${datosPago.concepto || ''}`,
+            descripcion: `Cuota ${cuota.numero_cuota} - ${datosPago.concepto || ""}`,
             cantidad: 1,
-            precioUnitario: precioUnitario,
-            exentas: exentas,
-            iva5: iva5,
-            iva10: iva10,
-            baseGravada5: baseGravada5,
-            baseGravada10: baseGravada10
+            precioUnitario,
+            exentas,
+            iva5,
+            iva10,
+            baseGravada5,
+            baseGravada10,
           }
         })
-
-        // Si hay monto adelantado, agregarlo como un item adicional
+        itemsFactura.push(...itemsCuotas)
         if (datosPago.tipo_pago === "adelantado" && datosPago.monto_adelantado > 0) {
           const precioAdelantado = Number(datosPago.monto_adelantado)
           const exentasAdelantado = precioAdelantado * 0.70
           const baseGravadaAdelantado = precioAdelantado * 0.30
           const ivaAdelantado = baseGravadaAdelantado * (ivaPorcentajeVenta / 100)
-          
-          let iva5Adelantado = 0
-          let iva10Adelantado = 0
-          let baseGravada5Adelantado = 0
-          let baseGravada10Adelantado = 0
-          
-          if (ivaPorcentajeVenta === 5) {
-            iva5Adelantado = ivaAdelantado
-            baseGravada5Adelantado = baseGravadaAdelantado
-          } else {
-            iva10Adelantado = ivaAdelantado
-            baseGravada10Adelantado = baseGravadaAdelantado
-          }
-          
-          items.push({
+          itemsFactura.push({
             descripcion: "Pago adelantado",
             cantidad: 1,
             precioUnitario: precioAdelantado,
             exentas: exentasAdelantado,
-            iva5: iva5Adelantado,
-            iva10: iva10Adelantado,
-            baseGravada5: baseGravada5Adelantado,
-            baseGravada10: baseGravada10Adelantado
+            iva5: ivaPorcentajeVenta === 5 ? ivaAdelantado : 0,
+            iva10: ivaPorcentajeVenta === 10 ? ivaAdelantado : 0,
+            baseGravada5: ivaPorcentajeVenta === 5 ? baseGravadaAdelantado : 0,
+            baseGravada10: ivaPorcentajeVenta === 10 ? baseGravadaAdelantado : 0,
           })
         }
+        subtotalFactura += cobranza.subtotal || 0
+        totalFactura += cobranza.total_cobrado || 0
+      }
 
-        const subtotal = cobranza.subtotal || 0
-        
-        // Calcular IVA total: suma de todos los IVA de los items
-        const iva5Total = items.reduce((sum, item) => sum + (item.iva5 || 0), 0)
-        const iva10Total = items.reduce((sum, item) => sum + (item.iva10 || 0), 0)
-        const totalIva = iva5Total + iva10Total
-        const total = cobranza.total_cobrado || 0
+      for (const cob of cobranzasRefuerzo) {
+        const totalCobrado = cob.total_cobrado || cob.subtotal || 0
+        const conceptoR = cob.concepto || "Refuerzo"
+        itemsFactura.push(buildFacturaItemDesdeCobranza(totalCobrado, conceptoR, ivaPorcentajeVenta))
+        subtotalFactura += cob.subtotal || 0
+        totalFactura += totalCobrado
+      }
 
-        // Guardar los datos de la factura para imprimir después
+      const cobranzaRef =
+        cobranzaContado || cobranzaEntrega || responseMulti?.recibos?.[0] || cobranzasRefuerzo[0]
+      if (itemsFactura.length > 0 && cobranzaRef) {
+        const iva5Total = itemsFactura.reduce((sum, item) => sum + (item.iva5 || 0), 0)
+        const iva10Total = itemsFactura.reduce((sum, item) => sum + (item.iva10 || 0), 0)
         setFacturaData({
-          numeroFactura: cobranza.numero_factura || cobranza.numero_recibo || '',
+          numeroFactura: cobranzaRef.numero_factura || cobranzaRef.numero_recibo || "",
           fechaEmision: datosPago.fecha_cobro,
           cliente: {
-            nombre: clienteData?.nombre || '',
-            apellido: clienteData?.apellido || '',
-            cedula: clienteData?.ci || '',
-            direccion: clienteData?.direccion || '',
-            telefono: clienteData?.telefono || ''
+            nombre: clienteData?.nombre || "",
+            apellido: clienteData?.apellido || "",
+            cedula: clienteData?.ci || "",
+            direccion: clienteData?.direccion || "",
+            telefono: clienteData?.telefono || "",
           },
-          items: items,
-          subtotal: subtotal,
+          items: itemsFactura,
+          subtotal: subtotalFactura,
           iva5: iva5Total,
           iva10: iva10Total,
-          totalIva: totalIva,
-          total: total
+          totalIva: iva5Total + iva10Total,
+          total: totalFactura,
         })
-        
-        // Marcar que la cobranza fue guardada (NO cerrar el formulario)
         setCobranzaGuardada(true)
       }
 
+      // Refrescar venta desde el servidor (entrega cobrada, refuerzos, cuotas) para PDF y próximos cobros
+      try {
+        const lote = ventaData?.lote
+        if (lote?.fraccion_id != null && lote.id != null) {
+          const resp = await apiService.getCuotasVencidas(
+            Number(lote.fraccion_id),
+            lote.manzana ?? "",
+            Number(lote.id),
+          ) as any
+          if (resp.venta) {
+            const vUp = resp.venta
+            if (!vUp.cuotas && resp.cuotas) vUp.cuotas = resp.cuotas
+            setVentaData(vUp)
+          }
+          if (resp.cliente) setClienteData(resp.cliente)
+          setCuotasSeleccionadas([])
+        }
+      } catch {
+        // Si falla el refresco, el usuario puede volver a buscar el lote
+      }
+
       showNotification("success", "Cobranza registrada exitosamente. Puede imprimir la factura ahora.")
-    } catch (error: any) {
-      showNotification("error", `Error al guardar: ${error.message || "Error desconocido"}`)
+    } catch (error: unknown) {
+      const backendMessage = getApiErrorMessage(error, "No se pudo registrar la cobranza.")
+      showNotification("error", `Error al registrar cobranza: ${backendMessage}`)
     } finally {
       setSaving(false)
+      setConfirmGuardarOpen(false)
     }
   }
 
@@ -386,37 +595,60 @@ export function FormularioCobranza({ onCancel, onSuccess, showNotification }: Fo
     await generarFacturaPreimpresa(facturaData)
   }
 
-  const imprimirEstadoCuenta = () => {
-    generarEstadoCuenta({
-      cliente: clienteData,
-      cuotas: cuotasSeleccionadas,
-    })
+  const [cargandoEstadoCuenta, setCargandoEstadoCuenta] = useState(false)
+
+  const imprimirEstadoCuenta = async () => {
+    if (!clienteData || !ventaData) {
+      showNotification("error", "Cargue la venta con la búsqueda antes de imprimir el estado de cuenta")
+      return
+    }
+    const lote = ventaData.lote
+    if (lote?.fraccion_id == null || lote.id == null) {
+      showNotification("error", "Falta ubicación del lote para armar el estado de cuenta. Vuelva a buscar.")
+      return
+    }
+    const usuarioNombre = user?.nombre || user?.usuario || ""
+    try {
+      setCargandoEstadoCuenta(true)
+      const resp = await apiService.getEstadoCuentaDetalle(
+        Number(lote.fraccion_id),
+        lote.manzana ?? "",
+        Number(lote.id),
+      ) as any
+      const ventaPdf = { ...(resp.venta || ventaData), estado_cuenta_completo: true as const }
+      if (resp.cuotas) ventaPdf.cuotas = resp.cuotas
+      if (resp.cliente) {
+        await generarEstadoCuenta({
+          cliente: resp.cliente,
+          ventaData: ventaPdf,
+          usuario: usuarioNombre,
+          usuarioGenerador: usuarioNombre,
+        })
+      } else {
+        await generarEstadoCuenta({
+          cliente: clienteData,
+          ventaData: ventaPdf,
+          usuario: usuarioNombre,
+          usuarioGenerador: usuarioNombre,
+        })
+      }
+    } catch (e: unknown) {
+      const msg = getApiErrorMessage(e, "No se pudo obtener el plan completo")
+      showNotification("error", `${msg} Se intentará con los datos cargados.`)
+      await generarEstadoCuenta({
+        cliente: clienteData,
+        ventaData,
+        usuario: usuarioNombre,
+        usuarioGenerador: usuarioNombre,
+      })
+    } finally {
+      setCargandoEstadoCuenta(false)
+    }
   }
 
   const totales = calcularTotales()
   
-  // Calcular saldo total actual sumando los saldos de todas las cuotas pendientes
-  // Si una cuota tiene saldo === null, usar el total de esa cuota
-  const calcularSaldoTotalActual = () => {
-    if (!ventaData?.cuotas || ventaData.cuotas.length === 0) {
-      return 0
-    }
-    return ventaData.cuotas.reduce((suma: number, cuota: any) => {
-      // Solo considerar cuotas pendientes o vencidas
-      if (cuota.estado !== 'Pendiente' && cuota.estado !== 'Vencida') {
-        return suma
-      }
-      // Si el saldo es null o undefined, usar el total de la cuota
-      const saldoCuota = cuota.saldo !== null && cuota.saldo !== undefined 
-        ? cuota.saldo 
-        : (cuota.total || 0)
-      return suma + (saldoCuota || 0)
-    }, 0)
-  }
-  
-  const saldoTotalActual = calcularSaldoTotalActual()
-  const totalDescuentos = descuentos.descuento_capital + descuentos.descuento_interes
-  
+  const saldoTotalActual = saldoTotalOperacion(ventaData)
   // Calcular totalCobrar sin adelanto para el nuevo saldo base
   const subtotalSinAdelanto = 
     totales.capital +
@@ -427,15 +659,28 @@ export function FormularioCobranza({ onCancel, onSuccess, showNotification }: Fo
   const totalCobrarSinAdelanto = subtotalSinAdelanto + totales.iva
   
   // Nuevo saldo base (sin adelanto) para validación
-  // Nuevo saldo = saldo total actual - total a cobrar (sin adelanto) - descuentos
-  const nuevoSaldoBase = Math.max(0, saldoTotalActual - totalCobrarSinAdelanto - totalDescuentos)
+  const nuevoSaldoBase = Math.max(0, saldoTotalActual - totalCobrarSinAdelanto)
   
   // Nuevo saldo final (con adelanto incluido en totalCobrar)
-  // Nuevo saldo = saldo total actual - total a cobrar (con adelanto) - descuentos
-  const nuevoSaldo = Math.max(0, saldoTotalActual - totales.totalCobrar - totalDescuentos)
+  const nuevoSaldo = Math.max(0, saldoTotalActual - totales.totalCobrar)
 
   return (
     <div className="space-y-6">
+      <ConfirmActionDialog
+        open={confirmGuardarOpen}
+        onOpenChange={(open) => {
+          if (!open) setConfirmGuardarOpen(false)
+        }}
+        title="Confirmar registro de cobro"
+        description={
+          "¿Está seguro de que desea registrar este cobro en el sistema?\n\nSe generarán los recibos y se actualizarán cuotas / entrega / refuerzos según corresponda."
+        }
+        confirmLabel="Sí, registrar cobro"
+        cancelLabel="Cancelar"
+        loading={saving}
+        onConfirm={ejecutarGuardar}
+      />
+
       <BusquedaRapida onBusquedaExitosa={handleBusquedaExitosa} showNotification={showNotification} />
 
       {clienteCargado && (
@@ -460,7 +705,7 @@ export function FormularioCobranza({ onCancel, onSuccess, showNotification }: Fo
             montoAdelantado={datosPago.tipo_pago === "adelantado" ? Number(datosPago.monto_adelantado) || 0 : 0}
           />
 
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button variant="outline" className="flex-1 bg-transparent" onClick={cobranzaGuardada ? onSuccess : onCancel} disabled={saving}>
               {cobranzaGuardada ? "Volver a Lista" : "Cancelar"}
             </Button>
@@ -474,15 +719,18 @@ export function FormularioCobranza({ onCancel, onSuccess, showNotification }: Fo
                 Imprimir Factura
               </Button>
             )}
-            <Button
-              variant="outline"
-              className="flex-1 bg-transparent"
-              onClick={imprimirEstadoCuenta}
-              disabled={cuotasSeleccionadas.length === 0}
-            >
-              <FileText className="mr-2 h-4 w-4" />
-              Estado de Cuenta
-            </Button>
+            {ventaData?.forma_pago !== 'Contado' && (
+              <Button
+                variant="outline"
+                className="flex-1 bg-transparent"
+                onClick={imprimirEstadoCuenta}
+                disabled={!clienteData || !ventaData || cargandoEstadoCuenta}
+                title="Incluye cuotas pagadas (fecha y estado) y pendientes"
+              >
+                <FileText className="mr-2 h-4 w-4" />
+                {cargandoEstadoCuenta ? "Generando…" : "Estado de Cuenta"}
+              </Button>
+            )}
             {!cobranzaGuardada && (
               <Button className="flex-1" onClick={handleGuardar} disabled={saving || cuotasSeleccionadas.length === 0}>
                 <Save className="mr-2 h-4 w-4" />

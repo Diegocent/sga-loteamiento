@@ -1,6 +1,6 @@
 // Generador de contratos usando React-PDF con texto justificado
 import { Document, Page, Text, View, StyleSheet, Image as PDFImage } from '@react-pdf/renderer';
-import { formatCurrency } from './utils';
+import { formatCurrency, parseLocalDate } from './utils';
 import { format } from 'date-fns';
 import { apiService } from '@/services/api';
 import logoImage from '@/assets/logo.png';
@@ -160,21 +160,26 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   signatures: {
-    marginTop: 50,
-    paddingTop: 20,
-    borderTop: '1pt solid #000',
+    marginTop: 30,
     display: 'flex',
     flexDirection: 'row',
     justifyContent: 'space-between',
+    alignItems: 'flex-end',
   },
   signatureBox: {
-    width: '30%',
+    flex: 1,
+    maxWidth: '30%',
     textAlign: 'center',
   },
-  signatureLine: {
-    borderTop: '1pt solid #000',
-    marginTop: 50,
-    paddingTop: 5,
+  signatureLineBox: {
+    height: 36,
+    borderBottomWidth: 1,
+    borderBottomColor: '#000',
+    marginBottom: 4,
+  },
+  signatureLabel: {
+    fontSize: 8,
+    fontWeight: 'bold',
   },
 });
 
@@ -202,7 +207,9 @@ function reemplazarVariables(texto: string, datosVenta: any, numeroContrato: str
   const compradorMin = esFemenino ? "la compradora" : "el comprador";
   
   // Fecha de venta
-  const fechaVenta = datosVenta.fecha ? new Date(datosVenta.fecha) : new Date();
+  const fechaVenta = datosVenta.fecha
+    ? (parseLocalDate(datosVenta.fecha) || new Date(datosVenta.fecha))
+    : new Date();
   const dia = fechaVenta.getDate();
   const meses = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
   const mes = meses[fechaVenta.getMonth()];
@@ -279,7 +286,7 @@ function reemplazarVariables(texto: string, datosVenta: any, numeroContrato: str
     .replace(/\{finca_madre\}/g, fraccion.numero_finca || fraccion.finca_madre || "[Número de Finca Madre]")
     .replace(/\{distrito\}/g, fraccion.distrito || "[Distrito]")
     .replace(/\{resolucion_municipal\}/g, fraccion.resolucion_municipal || "[Número de Resolución]")
-    .replace(/\{fecha_resolucion\}/g, fraccion.fecha_resolucion ? format(new Date(fraccion.fecha_resolucion), "dd/MM/yyyy") : "[Fecha de Resolución]")
+    .replace(/\{fecha_resolucion\}/g, fraccion.fecha_resolucion ? format(parseLocalDate(fraccion.fecha_resolucion) || new Date(fraccion.fecha_resolucion), "dd/MM/yyyy") : "[Fecha de Resolución]")
     .replace(/\{cuenta_catastral\}/g, cuentaCatastral)
     .replace(/\{superficie\}/g, superficieFormato)
     .replace(/\{limites_linderos\}/g, limitesTexto)
@@ -843,26 +850,23 @@ const ContratoDocument = ({ datosVenta, contratoConfig, numeroContrato, tamañoL
           </View>
         )}
 
-        {/* Firmas */}
+        {/* Firmas: las 3 en la misma línea, sin línea extra encima */}
         <View style={styles.signatures}>
           <View style={styles.signatureBox}>
-            <Text style={styles.signatureLine}>Vendedor</Text>
+            <View style={styles.signatureLineBox} />
+            <Text style={styles.signatureLabel}>Vendedor</Text>
           </View>
           <View style={styles.signatureBox}>
-            <Text style={styles.signatureLine}>Administradora</Text>
+            <View style={styles.signatureLineBox} />
+            <Text style={styles.signatureLabel}>Administradora</Text>
           </View>
           <View style={styles.signatureBox}>
-            <Text style={styles.signatureLine}>
+            <View style={styles.signatureLineBox} />
+            <Text style={styles.signatureLabel}>
               {(() => {
                 if (!datosVenta.cliente?.sexo) return "Comprador/a";
                 const sexo = String(datosVenta.cliente.sexo).toUpperCase().trim();
-                const esFemenino = sexo === "F" || 
-                                  sexo === "FEMENINO" || 
-                                  sexo === "FEMALE" || 
-                                  sexo === "FEM" ||
-                                  sexo === "FEMENINA" ||
-                                  sexo.includes("FEMENINO") ||
-                                  sexo.includes("FEMALE");
+                const esFemenino = sexo === "F" || sexo === "FEMENINO" || sexo === "FEMALE" || sexo === "FEM" || sexo === "FEMENINA" || sexo.includes("FEMENINO") || sexo.includes("FEMALE");
                 return esFemenino ? "Compradora" : "Comprador";
               })()}
             </Text>
@@ -872,58 +876,6 @@ const ContratoDocument = ({ datosVenta, contratoConfig, numeroContrato, tamañoL
     </Document>
   );
 };
-
-// Función para detectar si estamos en Tauri
-async function detectTauri(): Promise<boolean> {
-  logger.debug('Detectando entorno Tauri');
-  try {
-    if (typeof window === 'undefined') {
-      logger.debug('window no está definido, no es Tauri');
-      return false;
-    }
-
-    // Verificar hostname y protocolo (más confiable para Tauri 2.0)
-    if (window.location.hostname === 'tauri.localhost' ||
-      window.location.protocol === 'tauri:') {
-      logger.debug('Tauri detectado mediante hostname/protocolo', {
-        hostname: window.location.hostname,
-        protocol: window.location.protocol
-      });
-      return true;
-    }
-
-    // Verificar __TAURI__ (común en versiones antiguas)
-    if ((window as any).__TAURI__) {
-      logger.debug('Tauri detectado mediante __TAURI__');
-      return true;
-    }
-
-    // Verificar __TAURI_METADATA__ (Tauri 2.0+)
-    if ((window as any).__TAURI_METADATA__) {
-      logger.debug('Tauri detectado mediante __TAURI_METADATA__');
-      return true;
-    }
-
-    // Verificar user agent
-    if (navigator.userAgent.includes('Tauri')) {
-      logger.debug('Tauri detectado mediante userAgent');
-      return true;
-    }
-
-    // Intentar importar una API de Tauri para verificar (más confiable)
-    try {
-      await import('@tauri-apps/api/core');
-      logger.debug('Tauri detectado mediante importación exitosa de APIs');
-      return true;
-    } catch (e) {
-      logger.debug('No se pudo importar APIs de Tauri, asumiendo navegador');
-      return false;
-    }
-  } catch (error: any) {
-    logger.error('Error al detectar Tauri', { error: error?.message });
-    return false;
-  }
-}
 
 // Función principal para generar el contrato
 export async function generarContratoPersonalizadoReactPDF(
@@ -1039,192 +991,8 @@ export async function generarContratoPersonalizadoReactPDF(
   const blob = await pdf(ContratoDoc).toBlob();
   logger.info('PDF generado exitosamente', { blobSize: blob.size });
   
-  // Detectar si estamos en Tauri
-  const isTauri = await detectTauri();
-  logger.debug('Entorno detectado', { isTauri });
-  
-  if (isTauri) {
-    // En Tauri, crear una ventana de previsualización con el PDF
-    logger.debug('Creando ventana de previsualización en Tauri');
-    try {
-      const { WebviewWindow } = await import('@tauri-apps/api/webviewWindow');
-      logger.debug('WebviewWindow importado correctamente');
-
-      // Convertir blob a base64 usando FileReader (más eficiente y evita stack overflow)
-      logger.debug('Convirtiendo blob a base64');
-      const base64 = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onloadend = () => {
-          if (typeof reader.result === 'string') {
-            // Remover el prefijo "data:application/pdf;base64,"
-            const base64String = reader.result.split(',')[1] || reader.result;
-            logger.debug('Blob convertido a base64', { base64Length: base64String.length });
-            resolve(base64String);
-          } else {
-            logger.error('Error: reader.result no es string', { resultType: typeof reader.result });
-            reject(new Error('Error al convertir blob a base64'));
-          }
-        };
-        reader.onerror = (error) => {
-          logger.error('Error en FileReader', { error });
-          reject(error);
-        };
-        reader.readAsDataURL(blob);
-      });
-      
-      const pdfDataUrl = `data:application/pdf;base64,${base64}`;
-      logger.debug('PDF data URL creado');
-
-      // Crear HTML para la previsualización del PDF (sin botones personalizados)
-      const filename = `Contrato_${numeroContrato}.pdf`;
-      const htmlContent = `
-<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="UTF-8">
-  <title>Previsualización: ${filename}</title>
-  <style>
-    * { margin: 0; padding: 0; box-sizing: border-box; }
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-      height: 100vh;
-      background: #525252;
-      overflow: hidden;
-    }
-    iframe {
-      border: none;
-      width: 100%;
-      height: 100%;
-      display: block;
-    }
-  </style>
-</head>
-<body>
-  <iframe src="${pdfDataUrl}" width="100%" height="100%"></iframe>
-</body>
-</html>`;
-
-      // Convertir HTML a data URL
-      const htmlDataUrl = 'data:text/html;charset=utf-8,' + encodeURIComponent(htmlContent);
-
-      // Crear ventana desde data URL
-      const windowId = `contrato-preview-${Date.now()}`;
-      logger.debug('Creando WebviewWindow', { 
-        windowId, 
-        htmlDataUrlLength: htmlDataUrl.length,
-        pdfBlobSize: blob.size,
-        base64Length: base64.length
-      });
-      
-      // Verificar si el data URL es demasiado grande (límite aproximado de 2MB para data URLs)
-      if (htmlDataUrl.length > 2 * 1024 * 1024) {
-        logger.warn('Data URL muy grande, usando método alternativo', { 
-          size: htmlDataUrl.length,
-          windowId 
-        });
-        // Si es muy grande, usar el método de blob URL en su lugar
-        const url = URL.createObjectURL(blob);
-        window.open(url, '_blank');
-        logger.info('PDF abierto en navegador (data URL muy grande)', { windowId });
-        return;
-      }
-      
-      let webview: any;
-      try {
-        webview = new WebviewWindow(windowId, {
-          url: htmlDataUrl,
-          title: `Contrato ${numeroContrato}`,
-          width: 1000,
-          height: 700,
-          center: true,
-          resizable: true,
-          minimizable: true,
-          maximizable: true,
-          closable: true,
-          decorations: true,
-          transparent: false,
-          alwaysOnTop: false,
-        });
-
-        logger.debug('WebviewWindow creado, estableciendo foco');
-        
-        // Limpiar recursos cuando se cierra la ventana
-        webview.once('tauri://close-requested', () => {
-          logger.debug('Ventana de contrato cerrada, limpiando recursos', { windowId });
-          // Los recursos se limpiarán automáticamente cuando la ventana se cierre
-        });
-
-        // Escuchar errores de la ventana
-        webview.once('tauri://error', (error: any) => {
-          logger.error('Error en ventana de contrato', { windowId, error: error?.toString() || error });
-        });
-        
-        // Esperar un poco antes de establecer el foco para asegurar que la ventana esté lista
-        await new Promise(resolve => setTimeout(resolve, 100));
-        
-        // Intentar establecer el foco, pero no fallar si no se puede
-        try {
-          await webview.setFocus();
-          logger.info('Ventana de previsualización de contrato abierta exitosamente', { windowId });
-        } catch (focusError: any) {
-          logger.warn('No se pudo establecer foco en la ventana, pero la ventana se creó', { 
-            windowId, 
-            error: focusError?.message || focusError?.toString() || focusError 
-          });
-          // No lanzar error, la ventana se creó correctamente
-        }
-      } catch (webviewError: any) {
-        // Si hay un error al crear la ventana, lanzarlo para que se capture en el catch externo
-        logger.error('Error al crear WebviewWindow', { 
-          windowId,
-          error: webviewError?.message || webviewError?.toString() || String(webviewError),
-          stack: webviewError?.stack,
-          errorType: webviewError?.constructor?.name
-        });
-        throw webviewError;
-      }
-    } catch (error: any) {
-      // Capturar el error de forma más robusta
-      const errorMessage = error?.message || error?.toString() || String(error) || 'Error desconocido';
-      const errorStack = error?.stack || 'No hay stack trace disponible';
-      const errorType = error?.constructor?.name || typeof error;
-      
-      logger.error('Error al crear ventana de Tauri', { 
-        error: errorMessage,
-        stack: errorStack,
-        errorType,
-        errorObject: error
-      });
-      
-      // Fallback: intentar abrir en el navegador
-      logger.warn('Intentando fallback: abrir en navegador');
-      try {
-        const url = URL.createObjectURL(blob);
-        const newWindow = window.open(url, '_blank');
-        if (newWindow) {
-          logger.info('PDF abierto en navegador (fallback)');
-          // Limpiar URL después de un tiempo
-          setTimeout(() => {
-            URL.revokeObjectURL(url);
-          }, 1000);
-        } else {
-          logger.error('No se pudo abrir ventana nueva (posible bloqueador de popups)');
-          throw new Error('No se pudo abrir el PDF. Por favor, verifica que los popups no estén bloqueados.');
-        }
-      } catch (fallbackError: any) {
-        logger.error('Error en fallback de navegador', { 
-          error: fallbackError?.message || fallbackError?.toString() || String(fallbackError),
-          stack: fallbackError?.stack
-        });
-        throw new Error(`Error al abrir PDF: ${errorMessage}`);
-      }
-    }
-  } else {
-    // En el navegador, usar window.open como antes
-    logger.debug('Abriendo PDF en navegador');
-    const url = URL.createObjectURL(blob);
-    window.open(url, '_blank');
-    logger.info('PDF abierto en navegador exitosamente');
-  }
+  const filename = `Contrato_${numeroContrato}.pdf`;
+  const { openPdfPreview } = await import("@/store/pdfPreviewStore");
+  openPdfPreview(blob, filename);
+  logger.info("Contrato PDF listo en vista previa", { filename });
 }
-

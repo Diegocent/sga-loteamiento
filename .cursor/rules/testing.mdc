@@ -1,0 +1,31 @@
+---
+description: Estrategia y convenciones de testing del proyecto
+alwaysApply: true
+---
+
+# Testing
+
+## Backend (Rust)
+- Tests con `cargo test` en `src-tauri/src/database.rs` (módulo `tests`).
+- Usar `Connection::open_in_memory()` con `init_schema()` para tests aislados.
+- Obtener IDs con `conn.last_insert_rowid()` en vez de hardcodear valores.
+- Al modificar el schema, actualizar también `init_schema` de tests.
+
+```rust
+// ✅ Correcto: ID dinámico
+conn.execute("INSERT INTO filamentos ...", []).unwrap();
+let id = conn.last_insert_rowid();
+
+// ❌ Incorrecto: ID hardcodeado
+let id = 1; // puede fallar si hay datos seed
+```
+
+## Frontend (TypeScript)
+- Tests con Vitest, config en `vitest.config.mts`.
+- Testear lógica de negocio pura (ej: `calculadora-logic.ts`).
+- Mockear `safeInvoke` para tests de servicios.
+
+## Después de Cambios
+- Al modificar schema de DB: correr `cargo test`.
+- Al modificar lógica de cálculo: correr `npx vitest run`.
+- Al agregar columnas nuevas: verificar que migraciones y tests estén sincronizados.

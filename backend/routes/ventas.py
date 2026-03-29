@@ -281,6 +281,14 @@ def create_venta(current_user):
         # Si no se puede generar, dejar None y se asignará después
         numero_contrato = None
 
+    fecha_primer_refuerzo = None
+    try:
+        fpr = data.get('fecha_primer_refuerzo')
+        if fpr:
+            fecha_primer_refuerzo = datetime.fromisoformat(str(fpr)).date()
+    except Exception:
+        fecha_primer_refuerzo = None
+
     venta = Venta(
         numero_venta=numero_venta_str,
         fecha=fecha_val,
@@ -290,18 +298,21 @@ def create_venta(current_user):
         precio=precio,
         descuento_porcentaje=data.get('descuento_porcentaje', 0),  # Mantener para compatibilidad
         descuento_monto=data.get('descuento_monto', data.get('descuento', 0)),  # Nuevo campo para monto
-        anticipo=data.get('anticipo', 0),  # Anticipo pagado
-        refuerzo=data.get('refuerzo', 0),  # Refuerzo pagado
+        anticipo=0,  # Deprecado: se usa solo monto_entrega (entrega inicial)
+        refuerzo=data.get('refuerzo', 0),  # Monto de refuerzo anual (se paga a fin de año; Refuerzo 1, 2, 3...)
+        cantidad_refuerzos=int(data.get('cantidad_refuerzos', 0) or 0),  # Número de refuerzos; capital a cuotas = total - entrega - (refuerzo * cantidad_refuerzos)
+        monto_entrega=float(data.get('monto_entrega', 0) or 0),  # Monto de entrega; se descuenta del total y se cobra antes de cuota 1
         iva_porcentaje=data.get('iva_porcentaje', 5),  # Por defecto 5%
         forma_pago=data.get('forma_pago', 'Credito'),
         plan_comision_id=plan_comision_id,
         comision_porcentaje=data.get('comision_porcentaje'),
         tipo_libreta=data.get('tipo_libreta', 'Individual'),
-        cobrar_interes=data.get('cobrar_interes', False),
-        porcentaje_interes=data.get('porcentaje_interes', 0),
+        cobrar_interes=True,
+        porcentaje_interes=float(data.get('porcentaje_interes', 0) or 0),
         iva_interes=data.get('iva_interes', False),
         cantidad_cuotas=cantidad_cuotas,
         fecha_inicio=fecha_inicio,
+        fecha_primer_refuerzo=fecha_primer_refuerzo,
         dia_vencimiento=dia_vencimiento,
         usuario_registra_id=current_user.id,
         estado=data.get('estado', 'Vendido'),
@@ -317,63 +328,51 @@ def create_venta(current_user):
 
     # Descuento ahora es monto directo (no porcentaje)
     descuento = venta.descuento_monto or (venta.descuento_porcentaje or 0)  # Usar monto si existe, sino porcentaje (compatibilidad)
-    
-    # Punto 15: Incluir IVA como parte del precio del lote (no sumar después)
-    # El precio ya incluye IVA, así que la base es el precio sin IVA
+
+    # Precio total acordado (incluye IVA en el negocio): no se "saca" IVA del precio ni se suma IVA al total de venta.
+    # El % IVA sobre cuotas aplica en plan de pagos / facturación: IVA = % × (30% del monto de cada cuota o entrega/refuerzo).
     try:
         precio_venta = float(venta.precio or 0)
         iva_porcentaje_raw = float(venta.iva_porcentaje or 5)
-        
-        # Evitar división por cero
         if iva_porcentaje_raw < 0 or iva_porcentaje_raw > 100:
-            iva_porcentaje_raw = 5  # Valor por defecto seguro
-        
-        precio_sin_iva = precio_venta / (1 + iva_porcentaje_raw / 100) if precio_venta > 0 else 0
-        base = precio_sin_iva - float(descuento or 0)
-        
-        # Calcular IVA sobre la base (70% exenta, 30% con IVA según porcentaje seleccionado) - Punto 13
-        # El porcentaje de IVA puede ser 5% o 10% según lo seleccionado en la venta
-        iva_porcentaje_venta = iva_porcentaje_raw / 100  # Por defecto 5%
-        base_exenta = base * 0.70  # 70% exenta
-        base_gravada = base * 0.30  # 30% con IVA (5% o 10% según selección)
-        iva_base = base_gravada * iva_porcentaje_venta  # IVA sobre el 30% según porcentaje seleccionado
-        
-        # Anticipo y refuerzo con cálculo de IVA - Punto 22
-        anticipo = float(venta.anticipo or 0)
+            iva_porcentaje_raw = 5
+        iva_porcentaje_venta = iva_porcentaje_raw / 100.0
+        total_venta = max(0.0, precio_venta - float(descuento or 0))
+        # Base para repartir en cuotas (capital + IVA desglosado por línea)
+        base = total_venta
+        monto_ent = float(getattr(venta, 'monto_entrega', 0) or 0)
         refuerzo = float(venta.refuerzo or 0)
-        iva_anticipo = anticipo * iva_porcentaje_venta if anticipo > 0 else 0  # IVA sobre anticipo según porcentaje
-        iva_refuerzo = refuerzo * iva_porcentaje_venta if refuerzo > 0 else 0  # IVA sobre refuerzo según porcentaje
+        # Entrega/refuerzo: IVA desglosable = % del 30% del monto (misma regla que cada cuota)
+        iva_anticipo = monto_ent * 0.30 * iva_porcentaje_venta if monto_ent > 0 else 0
+        iva_refuerzo = refuerzo * 0.30 * iva_porcentaje_venta if refuerzo > 0 else 0
     except Exception as e:
-        # Si hay error en el cálculo, usar valores por defecto
         import logging
-        logging.error(f"Error calculando IVA en venta: {e}")
-        base = float(venta.precio or 0) - float(descuento or 0)
-        iva_porcentaje_venta = 0.05  # 5% por defecto
-        base_exenta = base * 0.70
-        base_gravada = base * 0.30
-        iva_base = base_gravada * iva_porcentaje_venta
-        anticipo = float(venta.anticipo or 0)
+        logging.error(f"Error calculando totales en venta: {e}")
+        total_venta = max(0.0, float(venta.precio or 0) - float(descuento or 0))
+        base = total_venta
+        iva_porcentaje_venta = 0.05
+        monto_ent = float(getattr(venta, 'monto_entrega', 0) or 0)
         refuerzo = float(venta.refuerzo or 0)
-        iva_anticipo = anticipo * iva_porcentaje_venta if anticipo > 0 else 0
-        iva_refuerzo = refuerzo * iva_porcentaje_venta if refuerzo > 0 else 0
+        iva_anticipo = monto_ent * 0.30 * iva_porcentaje_venta if monto_ent > 0 else 0
+        iva_refuerzo = refuerzo * 0.30 * iva_porcentaje_venta if refuerzo > 0 else 0
 
     # NOTA: Los intereses son MORATORIOS (solo se cobran cuando una cuota está vencida)
     # No se incluyen en el precio neto de la venta, solo se calculan al momento de cobrar una cuota vencida
     # El porcentaje_interes se guarda en la venta para usarlo cuando se cobre una cuota vencida
 
+    # Total refuerzo = refuerzo anual × cantidad de refuerzos (descuenta del capital a cuotas)
+    cantidad_refuerzos = int(getattr(venta, 'cantidad_refuerzos', 0) or 0)
+    monto_entrega = float(getattr(venta, 'monto_entrega', 0) or 0)
+    total_refuerzos = refuerzo * cantidad_refuerzos if cantidad_refuerzos > 0 else 0
+
     # Si el frontend envía el detalle de cuotas usamos esos totales
     if cuotas_desde_front:
-        # Los intereses en cuotas_desde_front deberían ser 0 (solo moratorio al cobrar)
-        # El precio neto es la suma de todos los totales de las cuotas
-        venta.precio_neto = sum(c['total'] for c in cuotas_desde_front)
+        # Las cuotas ya vienen calculadas sobre (total - entrega - total_refuerzos)
+        # Precio neto = entrega + total refuerzos + suma de cuotas
+        venta.precio_neto = monto_entrega + total_refuerzos + sum(c['total'] for c in cuotas_desde_front)
     else:
-        # Precio neto = base + IVA base + anticipo + refuerzo + IVA anticipo/refuerzo
-        # NO incluir intereses porque son solo moratorios (se calculan al cobrar cuotas vencidas)
-        venta.precio_neto = base + iva_base + anticipo + refuerzo + iva_anticipo + iva_refuerzo
-
-    # Calcular importe comisión (sobre el precio neto)
-    if venta.comision_porcentaje:
-        venta.importe_comision = venta.precio_neto * (venta.comision_porcentaje / 100)
+        # Se generarán cuotas abajo; precio_neto se fija después de generarlas
+        pass
 
     db.session.add(venta)
     db.session.flush()
@@ -468,68 +467,75 @@ def create_venta(current_user):
             )
             db.session.add(cuota)
     else:
-        for i in range(1, cantidad_cuotas + 1):
-            # Verificar que no exista ya una cuota con este número para esta venta
-            cuota_existente = Cuota.query.filter_by(
-                venta_id=venta.id,
-                numero_cuota=i
-            ).first()
-            
-            if cuota_existente:
-                # Si ya existe, eliminarla antes de crear la nueva
-                db.session.delete(cuota_existente)
-                db.session.flush()
-            
-            # Calcular fecha de vencimiento
-            # La primera cuota vence en el mes siguiente a la fecha de inicio
-            mes_objetivo = fecha_inicio.month + i
-            ano_objetivo = fecha_inicio.year
-            
-            # Ajustar año si el mes supera 12
-            while mes_objetivo > 12:
-                mes_objetivo -= 12
-                ano_objetivo += 1
-            
-            # Obtener el último día del mes objetivo
-            ultimo_dia_mes = calendar.monthrange(ano_objetivo, mes_objetivo)[1]
-            
-            # Usar el día de vencimiento o el último día del mes si es menor
-            dia_real = min(dia_vencimiento, ultimo_dia_mes)
-            
+        suma_cuotas = 0.0
+        if cantidad_cuotas == 0:
+            # Venta al contado: total = precio acordado menos descuento (sin sumar IVA desglosado)
+            venta.precio_neto = total_venta
+        else:
+            # Misma regla que frontend (planPagosCuotas.generarCuotasPlan):
+            # primera cuota en el mes de fecha inicio; si día venc. < día inicio, la 1.ª es la fecha inicio exacta.
             try:
-                fecha_vence = datetime(ano_objetivo, mes_objetivo, dia_real).date()
-            except ValueError:
-                # Fallback al día 28 si algo falla
-                fecha_vence = datetime(ano_objetivo, mes_objetivo, 28).date()
+                dia_v = int(dia_vencimiento)
+            except Exception:
+                dia_v = 10
+            if dia_v < 1 or dia_v > 31:
+                dia_v = 10
+            dia_inicio = fecha_inicio.day
+            primera_es_fecha_inicio = dia_v < dia_inicio
 
-            # Distribuir monto entre cuotas
-            capital = (base) / cantidad_cuotas if cantidad_cuotas else 0
-            # NOTA: El interés NO se calcula aquí porque es moratorio (solo para cuotas vencidas)
-            # El interés moratorio se calculará cuando se cobre una cuota vencida
-            interes = 0  # Siempre 0 al crear la cuota
-            
-            # Calcular IVA solo sobre el capital (no sobre interés porque no hay)
-            iva = capital * ((venta.iva_porcentaje or 5) / 100)
+            for i in range(1, cantidad_cuotas + 1):
+                # Verificar que no exista ya una cuota con este número para esta venta
+                cuota_existente = Cuota.query.filter_by(
+                    venta_id=venta.id,
+                    numero_cuota=i
+                ).first()
+                if cuota_existente:
+                    db.session.delete(cuota_existente)
+                    db.session.flush()
+                # Calcular fecha de vencimiento
+                if primera_es_fecha_inicio and i == 1:
+                    fecha_vence = fecha_inicio
+                else:
+                    mes_objetivo = fecha_inicio.month + (i - 1)
+                    ano_objetivo = fecha_inicio.year
+                    while mes_objetivo > 12:
+                        mes_objetivo -= 12
+                        ano_objetivo += 1
+                    ultimo_dia_mes = calendar.monthrange(ano_objetivo, mes_objetivo)[1]
+                    dia_real = min(dia_v, ultimo_dia_mes)
+                    try:
+                        fecha_vence = datetime(ano_objetivo, mes_objetivo, dia_real).date()
+                    except ValueError:
+                        fecha_vence = datetime(ano_objetivo, mes_objetivo, 28).date()
+                base_para_cuotas = base - monto_entrega - total_refuerzos
+                if base_para_cuotas < 0:
+                    base_para_cuotas = 0
+                total_por_cuota = (base_para_cuotas / cantidad_cuotas) if cantidad_cuotas else 0
+                interes = 0
+                iva_pct = float(venta.iva_porcentaje or 5) / 100.0
+                iva = total_por_cuota * 0.30 * iva_pct
+                capital = total_por_cuota - iva
+                total_cuota = total_por_cuota
+                fecha_actual = date.today()
+                estado_cuota = 'Vencida' if fecha_vence < fecha_actual else 'Pendiente'
+                cuota = Cuota(
+                    venta_id=venta.id,
+                    numero_cuota=i,
+                    fecha_vencimiento=fecha_vence,
+                    capital=capital,
+                    interes=interes,
+                    iva=iva,
+                    total=total_cuota,
+                    estado=estado_cuota,
+                    saldo=total_cuota
+                )
+                db.session.add(cuota)
+                suma_cuotas += total_cuota
+            venta.precio_neto = monto_entrega + total_refuerzos + suma_cuotas
 
-            total_cuota = capital + interes + iva
-
-            # Determinar estado según fecha de vencimiento
-            # Si la fecha de vencimiento es menor a la fecha actual, está vencida
-            fecha_actual = date.today()
-            estado_cuota = 'Vencida' if fecha_vence < fecha_actual else 'Pendiente'
-
-            cuota = Cuota(
-                venta_id=venta.id,
-                numero_cuota=i,
-                fecha_vencimiento=fecha_vence,
-                capital=capital,
-                interes=interes,  # Siempre 0 al crear
-                iva=iva,
-                total=total_cuota,
-                estado=estado_cuota,  # Pendiente o Vencida según fecha
-                saldo=total_cuota
-            )
-            db.session.add(cuota)
+    # Comisión sobre el total de la operación (precio_neto ya definido en todos los casos)
+    if venta.comision_porcentaje:
+        venta.importe_comision = venta.precio_neto * (venta.comision_porcentaje / 100)
 
     # Obtener y asignar número de factura
     try:
@@ -688,17 +694,19 @@ def update_venta(current_user, id):
         )
         db.session.add(historial)
     
-    # Actualizar campos permitidos
+    # Actualizar campos permitidos (anticipo deprecado: se usa monto_entrega)
     campos_permitidos = [
-        'cliente_id', 'vendedor_id', 'precio', 'descuento_porcentaje', 'descuento_monto', 'anticipo', 'refuerzo',
-        'iva_porcentaje', 'precio_neto', 'forma_pago', 'plan_comision_id',
+        'cliente_id', 'vendedor_id', 'precio', 'descuento_porcentaje', 'descuento_monto', 'refuerzo', 'cantidad_refuerzos',
+        'monto_entrega', 'iva_porcentaje', 'precio_neto', 'forma_pago', 'plan_comision_id',
         'comision_porcentaje', 'importe_comision', 'cuotas_comision',
         'tipo_libreta', 'cobrar_interes', 'porcentaje_interes', 'iva_interes',
-        'cantidad_cuotas', 'dia_vencimiento', 'estado',
-        'numero_factura', 'numero_contrato'
+        'cantidad_cuotas', 'dia_vencimiento', 'estado', 'fecha_primer_refuerzo',
+        'numero_factura', 'numero_contrato', 'fecha_entrega', 'monto_entrega'
     ]
     
     for key in campos_permitidos:
+        if key == 'fecha_entrega':
+            continue  # Se maneja abajo
         if key in data and hasattr(venta, key):
             setattr(venta, key, data[key])
     
@@ -714,7 +722,31 @@ def update_venta(current_user, id):
             if fecha_inicio:
                 venta.fecha_inicio = fecha_inicio
         except Exception:
-            # Si hay error al convertir, mantener el valor actual
+            pass
+    
+    # Manejar fecha_entrega (entrega como parte de la venta; permite imprimir factura)
+    if 'fecha_entrega' in data:
+        try:
+            val = data['fecha_entrega']
+            if val is None or val == '':
+                venta.fecha_entrega = None
+            elif isinstance(val, str):
+                venta.fecha_entrega = datetime.fromisoformat(val.replace('Z', '')).date()
+            elif isinstance(val, date):
+                venta.fecha_entrega = val
+        except Exception:
+            pass
+
+    if 'fecha_primer_refuerzo' in data:
+        try:
+            val = data['fecha_primer_refuerzo']
+            if val is None or val == '':
+                venta.fecha_primer_refuerzo = None
+            elif isinstance(val, str):
+                venta.fecha_primer_refuerzo = datetime.fromisoformat(val.replace('Z', '')).date()
+            elif isinstance(val, date):
+                venta.fecha_primer_refuerzo = val
+        except Exception:
             pass
     
     db.session.commit()

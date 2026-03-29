@@ -20,6 +20,7 @@ import {
 } from "@/components/ui/select";
 import { Save, Eye, Plus, Trash2 } from "lucide-react";
 import { apiService } from "@/services/api";
+import { getApiErrorMessage } from "@/lib/apiError";
 import { useAuthStore } from "@/store/authStore";
 import ReactQuill from "react-quill";
 import "react-quill/dist/quill.snow.css";
@@ -227,7 +228,7 @@ export function EditorContratos() {
 
   async function saveContratos() {
     if (!isAdmin) {
-      alert("Solo los administradores pueden guardar contratos");
+      alert("Acceso denegado: solo los usuarios administradores pueden guardar contratos.");
       return;
     }
 
@@ -242,9 +243,10 @@ export function EditorContratos() {
       setInitialAnchoLogo(anchoLogo);
       setInitialAltoLogo(altoLogo);
       setHasChanges(false);
-      alert("Contratos guardados correctamente");
-    } catch (error: any) {
-      alert(`Error al guardar: ${error.message || "Error desconocido"}`);
+      alert("Contratos guardados correctamente.");
+    } catch (error: unknown) {
+      const backendMessage = getApiErrorMessage(error, "Error desconocido");
+      alert(`No se pudieron guardar los contratos: ${backendMessage}`);
     } finally {
       setSaving(false);
     }

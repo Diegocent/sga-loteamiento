@@ -7,18 +7,23 @@ from sqlalchemy.orm import joinedload
 
 cierre_caja_bp = Blueprint('cierre_caja', __name__, url_prefix='/api/cierre-caja')
 
+def _query_cobranzas_pendientes_cierre():
+    return (Cobranza.query
+            .filter(
+                Cobranza.cierre_caja_id.is_(None),
+                db.or_(Cobranza.anulado.is_(False), Cobranza.anulado.is_(None))
+            )
+            .order_by(Cobranza.fecha_cobro.asc(), Cobranza.fecha_creacion.asc()))
+
 @cierre_caja_bp.route('', methods=['POST'])
 @permiso_required('cierre-caja', 'agregar')
 def crear_cierre_caja(current_user):
     """POST /api/cierre-caja - Ejecuta cierre de caja"""
-    data = request.get_json()
+    data = request.get_json() or {}
     
     # Obtener TODAS las cobranzas pendientes sin cierre (no solo las de hoy)
     # Esto permite cerrar cobranzas de días anteriores que no fueron cerradas
-    cobranzas = Cobranza.query.filter(
-        Cobranza.cierre_caja_id == None,
-        Cobranza.anulado == False  # Excluir cobranzas anuladas
-    ).order_by(Cobranza.fecha_cobro.asc()).all()
+    cobranzas = _query_cobranzas_pendientes_cierre().all()
     
     # Validar que haya cobranzas para cerrar
     if not cobranzas or len(cobranzas) == 0:
@@ -90,7 +95,10 @@ def get_planilla(current_user, numero_planilla):
         # Obtener cobranzas con relaciones cargadas
         cobranzas = (Cobranza.query
                      .options(joinedload(Cobranza.cuota).joinedload(Cuota.venta).joinedload(Venta.cliente))
-                     .filter_by(cierre_caja_id=cierre.id)
+                     .filter(
+                         Cobranza.cierre_caja_id == cierre.id,
+                         db.or_(Cobranza.anulado.is_(False), Cobranza.anulado.is_(None))
+                     )
                      .all())
         
         # Enriquecer datos de cobranzas con información de cliente y venta
@@ -147,7 +155,7 @@ def get_planilla(current_user, numero_planilla):
 @permiso_required('cierre-caja', 'listar')
 def get_pendientes(current_user):
     """GET /api/cierre-caja/pendientes - Cobranzas sin asignar a un cierre"""
-    cobranzas = Cobranza.query.filter(Cobranza.cierre_caja_id == None).order_by(Cobranza.fecha_cobro.asc()).all()
+    cobranzas = _query_cobranzas_pendientes_cierre().all()
     total_cobrado = sum(c.total_cobrado or 0 for c in cobranzas)
     total_iva = sum(c.iva_cobrado or 0 for c in cobranzas)
     total_intereses = sum(c.interes_cobrado or 0 for c in cobranzas)

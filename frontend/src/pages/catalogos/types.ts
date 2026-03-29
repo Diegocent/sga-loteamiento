@@ -89,6 +89,10 @@ export interface CatalogosContextValue {
   setDeleteConfirmOpen: (open: boolean) => void;
   updateConfirmOpen: boolean;
   setUpdateConfirmOpen: (open: boolean) => void;
+  createConfirmOpen: boolean;
+  setCreateConfirmOpen: (open: boolean) => void;
+  confirmCreate: () => Promise<void>;
+  cancelCreate: () => void;
   deleteTarget: { tab?: string; id?: number | null; row?: any };
   setDeleteTarget: (target: { tab?: string; id?: number | null; row?: any }) => void;
   updateTarget: { tab?: string; payload?: any; recordId?: number };

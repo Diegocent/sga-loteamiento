@@ -1,14 +1,17 @@
 export interface CuotaSeleccionada {
-  id: number
-  venta_id: number
+  id: number | string  // number para cuotas, 'entrega' para ítem entrega
+  venta_id?: number
   numero_cuota: number
-  fecha_vencimiento: string
+  fecha_vencimiento?: string
   capital: number
   interes: number
   iva: number
   total: number
   estado: string
-  saldo: number
+  saldo?: number
+  es_entrega?: boolean
+  /** Fila de refuerzo anual (misma selección que cuotas) */
+  es_refuerzo?: boolean
 }
 
 export interface DatosPagoForm {

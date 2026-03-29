@@ -20,6 +20,8 @@ import { Save, Plus } from "lucide-react";
 import { apiService } from "@/services/api";
 import { getLotesColumns } from "../columns";
 import type { CatalogosContextValue } from "../types";
+import { getApiErrorMessage } from "@/lib/apiError";
+import { isUserCancelledAction } from "@/lib/userCancelled";
 
 interface LotesTabProps {
   catalogos: CatalogosContextValue;
@@ -243,8 +245,10 @@ export function LotesTab({ catalogos, permisos }: LotesTabProps) {
       } else {
         await createLoteFn();
       }
-    } catch (err) {
-      showNotification("error", "Error al guardar el lote");
+    } catch (err: unknown) {
+      if (isUserCancelledAction(err)) return;
+      const backendMessage = getApiErrorMessage(err, "No se pudo guardar el lote.");
+      showNotification("error", `Error al guardar el lote: ${backendMessage}`);
     }
   };
 

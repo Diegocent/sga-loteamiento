@@ -58,171 +58,79 @@ def estado_cuenta(current_user):
     if not ventas:
         return jsonify({'error': 'No se encontraron ventas para este cliente'}), 404
     
-    # PRIMERO: Recopilar TODAS las cuotas de TODAS las ventas para calcular totales
-    # Esto se hace ANTES de aplicar filtros para que los totales siempre se muestren
-    todas_las_cuotas = []
-    for venta in ventas:
-        for cuota in venta.cuotas:
-            todas_las_cuotas.append({
-                'venta_id': venta.id,
-                'cuota': cuota
-            })
-    
-    # Calcular totales ANTES de aplicar filtros
-    total_pagado = 0
-    total_adeudado = 0
-    for item in todas_las_cuotas:
-        cuota = item['cuota']
-        if cuota.estado == 'Pagada':
-            total_pagado += cuota.total or 0
-        else:
-            total_adeudado += cuota.total or 0
-    
-    # Obtener todas las cobranzas de las ventas para mapear fechas de pago
-    venta_ids = [v.id for v in ventas]
-    cobranzas_ventas = Cobranza.query.join(Cuota).filter(
-        Cuota.venta_id.in_(venta_ids),
-        Cobranza.anulado == False
-    ).all()
-    
-    # Crear un mapa de cuota_id -> fecha_pago más reciente
-    cuota_fecha_pago = {}
-    
-    # Primero, mapear directamente por cuota_id
-    for cobranza in cobranzas_ventas:
-        cuota_id = cobranza.cuota_id
-        fecha_cobro = cobranza.fecha_cobro
-        
-        # Si la cuota ya tiene una fecha, usar la más reciente
-        if cuota_id not in cuota_fecha_pago or fecha_cobro > cuota_fecha_pago[cuota_id]:
-            cuota_fecha_pago[cuota_id] = fecha_cobro
-    
-    # Segundo, buscar cuotas pagadas en la misma fecha analizando el concepto
-    # Esto es importante cuando una cobranza paga múltiples cuotas
-    for cobranza in cobranzas_ventas:
-        if cobranza.concepto:
-            cuota_cobranza = Cuota.query.get(cobranza.cuota_id)
-            if not cuota_cobranza:
-                continue
-                
-            venta_id = cuota_cobranza.venta_id
-            venta = next((v for v in ventas if v.id == venta_id), None)
-            if not venta:
-                continue
-            
-            # Buscar números de cuota en el concepto (ej: "Pago de cuota/s: 1, 2, 3")
-            numeros_cuota = re.findall(r'cuota[s]?\s*:?\s*(\d+)', cobranza.concepto.lower())
-            if not numeros_cuota:
-                # Intentar buscar números separados por comas después de "cuota/s"
-                match = re.search(r'cuota[s]?[:\s]+([\d,\s]+)', cobranza.concepto.lower())
-                if match:
-                    numeros_cuota = re.findall(r'\d+', match.group(1))
-            
-            # Si encontramos números de cuota, buscar esas cuotas en la venta
-            if numeros_cuota:
-                for num_str in numeros_cuota:
-                    num_cuota = int(num_str)
-                    # Buscar la cuota por número en la venta (tomar la más reciente si hay duplicados)
-                    cuotas_encontradas = [c for c in venta.cuotas if c.numero_cuota == num_cuota]
-                    if cuotas_encontradas:
-                        # Tomar la cuota más reciente (mayor ID) si hay múltiples
-                        cuota_encontrada = max(cuotas_encontradas, key=lambda c: c.id)
-                        if cuota_encontrada.estado == 'Pagada':
-                            # Asignar la misma fecha de pago a todas las cuotas pagadas en la misma cobranza
-                            if cuota_encontrada.id not in cuota_fecha_pago or cobranza.fecha_cobro > cuota_fecha_pago[cuota_encontrada.id]:
-                                cuota_fecha_pago[cuota_encontrada.id] = cobranza.fecha_cobro
-    
-    # AHORA: Procesar cuotas para mostrar en la tabla (aplicando filtros)
+    from routes.cobranzas import _build_lista_estado_cuenta_completo
+
+    def _parse_fecha(value):
+        if not value:
+            return None
+        if isinstance(value, (date, datetime)):
+            return value.date() if isinstance(value, datetime) else value
+        try:
+            return datetime.fromisoformat(str(value).split('T')[0]).date()
+        except Exception:
+            return None
+
+    def _fmt_fecha(value):
+        f = _parse_fecha(value)
+        return f.strftime('%d/%m/%Y') if f else None
+
+    total_pagado = 0.0
+    total_adeudado = 0.0
     cuotas_data = []
-    # Usar un set para evitar duplicados por (venta_id, numero_cuota)
-    cuotas_procesadas = set()
-    
+
     for venta in ventas:
-        lote = venta.lote
-        # Obtener cuotas únicas por número (por si hay duplicados en la BD)
-        # Agrupar por numero_cuota y tomar solo la primera (más reciente por ID)
-        cuotas_por_numero = {}
-        for cuota in venta.cuotas:
-            num_cuota = cuota.numero_cuota
-            if num_cuota not in cuotas_por_numero:
-                cuotas_por_numero[num_cuota] = cuota
+        plan = _build_lista_estado_cuenta_completo(venta)
+        for item in plan:
+            estado = item.get('estado') or ('Pagada' if item.get('fecha_pago') else 'Pendiente')
+            total = float(item.get('total') or 0)
+            saldo_val = item.get('saldo')
+            saldo = float(saldo_val if saldo_val is not None else (0 if estado == 'Pagada' else total))
+
+            if estado == 'Pagada':
+                total_pagado += total
             else:
-                # Si hay duplicados, tomar la que tiene el ID más alto (más reciente)
-                if cuota.id > cuotas_por_numero[num_cuota].id:
-                    cuotas_por_numero[num_cuota] = cuota
-        
-        # Ordenar cuotas por número antes de procesar
-        cuotas_ordenadas = sorted(cuotas_por_numero.values(), key=lambda c: c.numero_cuota)
-        
-        for cuota in cuotas_ordenadas:
-            # Evitar duplicados usando (venta_id, numero_cuota) como clave única
-            clave_cuota = (venta.id, cuota.numero_cuota)
-            if clave_cuota in cuotas_procesadas:
+                total_adeudado += saldo if saldo > 0 else total
+
+            if incluir == 'pendientes' and estado == 'Pagada':
                 continue
-            cuotas_procesadas.add(clave_cuota)
-            
-            # Aplicar filtro de incluir (solo afecta qué se muestra en la tabla)
-            if incluir == 'pendientes' and cuota.estado == 'Pagada':
+            if incluir == 'pagadas' and estado != 'Pagada':
                 continue
-            if incluir == 'pagadas' and cuota.estado != 'Pagada':
-                continue
-            
-            # Obtener fecha de pago del mapa
-            fecha_pago = None
-            if cuota.id in cuota_fecha_pago:
-                fecha_pago = cuota_fecha_pago[cuota.id].strftime('%d/%m/%Y')
-            
-            # Calcular saldo acumulado
-            saldo_anterior = 0
-            if cuota.numero_cuota > 1:
-                # Sumar saldos de cuotas anteriores de la misma venta
-                for c_ant in cuotas_ordenadas:
-                    if c_ant.numero_cuota < cuota.numero_cuota:
-                        if c_ant.estado != 'Pagada':
-                            saldo_anterior += c_ant.saldo if c_ant.saldo else c_ant.total
-            
-            saldo = (saldo_anterior + cuota.total) if cuota.estado != 'Pagada' else 0
-            
-            # Obtener IVA de la cuota (en lugar de descuento)
-            iva_a_pagar = cuota.iva or 0
-            
-            # Determinar estado de la cuota
-            estado_cuota = cuota.estado or 'Pendiente'
-            if cuota.estado == 'Pagada':
-                estado_cuota = 'Pagada'
-            elif cuota.estado == 'Vencida':
-                estado_cuota = 'Vencida'
-            else:
-                # Verificar si está vencida comparando fecha_vencimiento con hoy
-                if cuota.fecha_vencimiento and cuota.fecha_vencimiento < date.today():
-                    estado_cuota = 'Vencida'
-                else:
-                    estado_cuota = 'Pendiente'
-            
-            # Formatear mes en español
-            mes_espanol = ''
-            if cuota.fecha_vencimiento:
-                meses_es = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 
-                           'jul', 'ago', 'sep', 'oct', 'nov', 'dic']
-                mes_num = cuota.fecha_vencimiento.month - 1
-                mes_espanol = f"{meses_es[mes_num]}/{cuota.fecha_vencimiento.year}"
-            
-            cuota_info = {
-                'numero': cuota.numero_cuota,
-                'mes': mes_espanol,
-                'importe': cuota.capital or 0,
-                'interes': cuota.interes or 0,
-                'iva': iva_a_pagar,
-                'total': cuota.total or 0,
-                'fechaPago': fecha_pago,
+
+            numero = item.get('numero_cuota')
+            if item.get('es_entrega'):
+                numero = 'Entrega'
+
+            fecha_vto = _parse_fecha(item.get('fecha_vencimiento'))
+            mes = _formatear_mes_espanol(fecha_vto) if fecha_vto else ''
+
+            cuotas_data.append({
+                'numero': numero,
+                'mes': mes,
+                'importe': float(item.get('capital') or 0),
+                'interes': float(item.get('interes') or 0),
+                'iva': float(item.get('iva') or 0),
+                'total': total,
+                'fechaPago': _fmt_fecha(item.get('fecha_pago')),
                 'saldo': saldo,
-                'estado': estado_cuota
-            }
-            
-            cuotas_data.append(cuota_info)
-    
-    # Ordenar cuotas por número
-    cuotas_data.sort(key=lambda x: x['numero'])
+                'estado': estado
+            })
+
+    def _orden_fila_estado_cuenta(row):
+        numero = row.get('numero')
+        numero_str = str(numero or '')
+        if numero_str.lower() == 'entrega':
+            return (0, 0, '')
+        if numero_str.lower().startswith('refuerzo'):
+            match = re.search(r'(\d+)', numero_str)
+            n_ref = int(match.group(1)) if match else 9999
+            return (2, n_ref, numero_str)
+        try:
+            n_cuota = int(numero)
+            return (1, n_cuota, numero_str)
+        except Exception:
+            return (1, 9999, numero_str)
+
+    cuotas_data.sort(key=_orden_fila_estado_cuenta)
     
     logger.info(f'[ESTADO-CUENTA] Reporte generado exitosamente - Cuotas: {len(cuotas_data)}, Total adeudado: {total_adeudado}, Total pagado: {total_pagado}')
     
@@ -487,7 +395,51 @@ def comision_vendedores(current_user):
                             fracciones_dict[fraccion_id] = 0
                         fracciones_dict[fraccion_id] += comision_cuota
             
-            total_vendedor += comision_cuotas_venta  # Sumar comisiones de cuotas
+            # Incluir entrega y refuerzo en la base de comisión del vendedor (en período si se filtra por fechas)
+            query_extra = Cobranza.query.filter(
+                Cobranza.venta_id == venta.id,
+                Cobranza.tipo_cobranza.in_(['entrega', 'refuerzo']),
+                Cobranza.anulado == False
+            )
+            if fecha_desde:
+                try:
+                    query_extra = query_extra.filter(Cobranza.fecha_cobro >= datetime.fromisoformat(fecha_desde).date())
+                except Exception:
+                    pass
+            if fecha_hasta:
+                try:
+                    query_extra = query_extra.filter(Cobranza.fecha_cobro <= datetime.fromisoformat(fecha_hasta).date())
+                except Exception:
+                    pass
+            cobranzas_extra = query_extra.all()
+            for cobranza in cobranzas_extra:
+                importe_extra = (cobranza.importe_cuota or 0) + (cobranza.iva_cobrado or 0)
+                if importe_extra <= 0:
+                    importe_extra = cobranza.total_cobrado or 0
+                comision_extra = importe_extra * (venta.comision_porcentaje / 100) if venta.comision_porcentaje else 0
+                ventas_data.append({
+                    'manzana': str(lote.manzana.numero) if lote and lote.manzana else '',
+                    'lote': str(lote.numero) if lote else '',
+                    'cliente': f"{venta.cliente.nombre} {venta.cliente.apellido}" if venta.cliente else '',
+                    'cuota': 0,
+                    'concepto': cobranza.concepto or getattr(cobranza, 'tipo_cobranza', ''),
+                    'porcentaje': venta.comision_porcentaje or 0,
+                    'importe': importe_extra,
+                    'fechaPago': cobranza.fecha_cobro.strftime('%d/%m/%Y'),
+                    'comision': comision_extra,
+                    'comisionVenta': comision_venta,
+                    'comisionCuotas': comision_extra,
+                    'fraccion_id': lote.manzana.fraccion.id if lote and lote.manzana and lote.manzana.fraccion else None
+                })
+                comision_cuotas_venta += comision_extra
+                total_comision_cuotas += comision_extra
+                if lote and lote.manzana and lote.manzana.fraccion:
+                    fraccion_id = lote.manzana.fraccion.id
+                    if fraccion_id not in fracciones_dict:
+                        fracciones_dict[fraccion_id] = 0
+                    fracciones_dict[fraccion_id] += comision_extra
+            
+            total_vendedor += comision_cuotas_venta  # Sumar comisiones de cuotas + entrega/refuerzo
         
         # Solo incluir vendedores que realmente tengan comisiones a cobrar
         # IMPORTANTE: Verificar que haya comisiones calculadas (total_vendedor > 0) Y hay ventas con datos
@@ -545,7 +497,8 @@ def planilla_caja(current_user):
         fecha_obj = date.today()
     
     cobranzas = Cobranza.query.filter(
-        Cobranza.fecha_cobro == fecha_obj
+        Cobranza.fecha_cobro == fecha_obj,
+        Cobranza.anulado == False
     ).all()
     
     cobranzas_data = []
@@ -554,22 +507,43 @@ def planilla_caja(current_user):
     total_interes = 0
     
     for cobranza in cobranzas:
-        cuota = cobranza.cuota if hasattr(cobranza, 'cuota') else Cuota.query.get(cobranza.cuota_id)
-        if not cuota:
-            continue
+        cuota = cobranza.cuota if hasattr(cobranza, 'cuota') else (Cuota.query.get(cobranza.cuota_id) if cobranza.cuota_id else None)
+        venta = None
+        lote = None
+        cliente = None
+        if cuota:
+            venta = cuota.venta
+            lote = venta.lote if venta else None
+            cliente = venta.cliente if venta else None
+        elif getattr(cobranza, 'venta_id', None):
+            venta = Venta.query.get(cobranza.venta_id)
+            lote = venta.lote if venta else None
+            cliente = venta.cliente if venta else None
         
-        venta = cuota.venta
-        lote = venta.lote if venta else None
-        cliente = venta.cliente if venta else None
+        if not venta:
+            continue
         
         fraccion_nombre = ''
         if lote and lote.manzana and lote.manzana.fraccion:
             fraccion_nombre = lote.manzana.fraccion.nombre or str(lote.manzana.fraccion.numero)
         
-        # Obtener hora del cobro (si está disponible)
         hora = '0:00'
         if cobranza.fecha_creacion:
             hora = cobranza.fecha_creacion.strftime('%H:%M')
+        
+        tipo_cob = getattr(cobranza, 'tipo_cobranza', None) or 'cuota'
+        if cuota:
+            cuota_info = {
+                'numero_cuota': cuota.numero_cuota,
+                'total_cuotas': len(venta.cuotas) if venta else 0,
+                'mes': cuota.fecha_vencimiento.strftime('%b/%Y').lower() if cuota.fecha_vencimiento else ''
+            }
+        else:
+            cuota_info = {
+                'numero_cuota': 0,
+                'total_cuotas': len(venta.cuotas) if venta else 0,
+                'mes': (cobranza.concepto or tipo_cob).lower()[:20]
+            }
         
         cobranza_dict = cobranza.to_dict()
         cobranza_dict.update({
@@ -578,11 +552,8 @@ def planilla_caja(current_user):
             'lote': str(lote.numero) if lote else '',
             'cliente': f"{cliente.nombre} {cliente.apellido}" if cliente else '',
             'hora': hora,
-            'cuota': {
-                'numero_cuota': cuota.numero_cuota,
-                'total_cuotas': len(venta.cuotas) if venta else 0,
-                'mes': cuota.fecha_vencimiento.strftime('%b/%Y').lower() if cuota.fecha_vencimiento else ''
-            }
+            'cuota': cuota_info,
+            'tipo_cobranza': tipo_cob
         })
         
         cobranzas_data.append(cobranza_dict)
@@ -613,13 +584,14 @@ def saldo_fraccion(current_user):
     except:
         fecha_corte_obj = date.today()
     
+    # Todos los lotes de la fracción (Libre, Vendido, Recuperado, etc.), ordenados por manzana y lote
     query = Lote.query.join(Manzana)
     if fraccion_id:
         query = query.filter(Manzana.fraccion_id == fraccion_id)
-    
+    query = query.order_by(Manzana.numero.asc(), Lote.numero.asc())
     lotes = query.all()
     lotes_data = []
-    
+
     # Obtener información de la fracción si se especificó
     fraccion_nombre = ''
     fraccion_numero = ''
@@ -628,46 +600,45 @@ def saldo_fraccion(current_user):
         if fraccion_obj:
             fraccion_nombre = fraccion_obj.nombre or ''
             fraccion_numero = str(fraccion_obj.numero) if fraccion_obj.numero else ''
-    
+
     for lote in lotes:
+        # Estado: siempre el de base de datos; solo primera letra en mayúscula
+        estado_raw = (lote.estado or 'Disponible').strip()
+        estado_mostrar = estado_raw.capitalize() if estado_raw else 'Disponible'
+
         venta_activa = Venta.query.filter_by(lote_id=lote.id, estado='Vendido').first()
-        
-        # Verificar si el lote está libre
         estado_lote = (lote.estado or '').strip()
         es_libre = estado_lote.lower() == 'libre' or estado_lote == ''
-        
+
         if venta_activa:
-            # Contar cuotas no pagadas
             cuotas_no_pagadas = Cuota.query.filter_by(
                 venta_id=venta_activa.id,
                 estado='Pendiente'
             ).count()
-            
-            # Calcular monto a recaudar
             cuotas_pendientes = Cuota.query.filter_by(
                 venta_id=venta_activa.id,
                 estado='Pendiente'
             ).all()
-            
             monto_recaudar = sum(c.saldo or c.total or 0 for c in cuotas_pendientes)
-            
-            cliente_nombre = f"{venta_activa.cliente.nombre} {venta_activa.cliente.apellido}" if venta_activa.cliente else ''
+            cliente_obj = getattr(venta_activa, 'cliente', None)
+            if cliente_obj:
+                cliente_nombre = f"{getattr(cliente_obj, 'nombre', '')} {getattr(cliente_obj, 'apellido', '')}".strip()
+            else:
+                cliente_nombre = '(Sin asignar)'
             precio_total = venta_activa.precio_neto or venta_activa.precio or 0
         else:
             cuotas_no_pagadas = 0
             cliente_nombre = ''
             precio_total = lote.precio or 0
-            
-            # Si el lote está libre, el monto a recaudar es el precio total del lote
             if es_libre:
                 monto_recaudar = precio_total
             else:
                 monto_recaudar = 0
-        
+
         lotes_data.append({
             'manzana': lote.manzana.numero if lote.manzana else '',
             'lote': lote.numero,
-            'estado': lote.estado or 'Disponible',
+            'estado': estado_mostrar,
             'cliente': cliente_nombre,
             'cuotasNoPagadas': cuotas_no_pagadas,
             'montoARecaudar': monto_recaudar,
@@ -732,18 +703,23 @@ def comparativo_cobranza(current_user):
                     }
                 fracciones_dict[fraccion_id]['meses'][mes_key]['cobranzaIdeal'] += cuota.total or 0
     
-    # Calcular cobranza real (cobranzas registradas) agrupado por fracción
+    # Calcular cobranza real (cobranzas registradas, incl. entrega y refuerzo) agrupado por fracción
     cobranzas = Cobranza.query.filter(
         Cobranza.fecha_cobro >= desde,
-        Cobranza.fecha_cobro <= hasta
+        Cobranza.fecha_cobro <= hasta,
+        Cobranza.anulado == False
     ).all()
     
     for cobranza in cobranzas:
-        cuota = cobranza.cuota if hasattr(cobranza, 'cuota') else Cuota.query.get(cobranza.cuota_id)
-        if not cuota:
+        cuota = cobranza.cuota if hasattr(cobranza, 'cuota') else (Cuota.query.get(cobranza.cuota_id) if cobranza.cuota_id else None)
+        if cuota:
+            venta = cuota.venta
+        elif getattr(cobranza, 'venta_id', None):
+            venta = Venta.query.get(cobranza.venta_id)
+        else:
             continue
-        
-        venta = cuota.venta
+        if not venta:
+            continue
         lote = venta.lote if venta else None
         
         if not lote or not lote.manzana or not lote.manzana.fraccion:
@@ -869,13 +845,17 @@ def clientes_reclamo(current_user):
                 )
             ).all()
             
-            # Calcular total pagado - usar total_cobrado de las cobranzas (monto real pagado) - SOLO para esta venta
-            cobranzas_pagadas = Cobranza.query.join(Cuota).filter(
+            # Calcular total pagado: cobranzas de cuotas de esta venta + entrega y refuerzo de esta venta
+            cobranzas_cuotas = Cobranza.query.join(Cuota).filter(
                 Cuota.venta_id == venta.id,
-                Cuota.estado == 'Pagada',
                 Cobranza.anulado == False
             ).all()
-            total_pagado = sum(float(c.total_cobrado or 0) for c in cobranzas_pagadas)
+            cobranzas_extra = Cobranza.query.filter(
+                Cobranza.venta_id == venta.id,
+                Cobranza.tipo_cobranza.in_(['entrega', 'refuerzo']),
+                Cobranza.anulado == False
+            ).all()
+            total_pagado = sum(float(c.total_cobrado or 0) for c in cobranzas_cuotas) + sum(float(c.total_cobrado or 0) for c in cobranzas_extra)
             
             importe_cuotas = sum(float(c.capital or 0) for c in cuotas_atrasadas)
             iva_cuotas = sum(float(c.iva or 0) for c in cuotas_atrasadas)
@@ -1102,13 +1082,11 @@ def cobranzas_periodo(current_user):
     
     query = Cobranza.query.filter(
         Cobranza.fecha_cobro >= desde,
-        Cobranza.fecha_cobro <= hasta
+        Cobranza.fecha_cobro <= hasta,
+        Cobranza.anulado == False
     )
-    
-    if fraccion_id:
-        query = query.join(Cuota).join(Venta).join(Lote).join(Manzana).filter(Manzana.fraccion_id == fraccion_id)
-    
     cobranzas = query.all()
+    # Filtrar por fracción en Python para incluir tanto cobranzas de cuotas como entrega/refuerzo
     
     cobranzas_data = []
     total_cobrado = 0
@@ -1117,19 +1095,30 @@ def cobranzas_periodo(current_user):
     total_iva = 0
     
     for cobranza in cobranzas:
-        cuota = cobranza.cuota if hasattr(cobranza, 'cuota') else Cuota.query.get(cobranza.cuota_id)
-        if not cuota:
+        cuota = cobranza.cuota if hasattr(cobranza, 'cuota') else (Cuota.query.get(cobranza.cuota_id) if cobranza.cuota_id else None)
+        if cuota:
+            venta = cuota.venta
+        elif getattr(cobranza, 'venta_id', None):
+            venta = Venta.query.get(cobranza.venta_id)
+        else:
             continue
-        
-        venta = cuota.venta
+        if not venta:
+            continue
+        if fraccion_id and venta.lote and venta.lote.manzana and venta.lote.manzana.fraccion_id != fraccion_id:
+            continue
         lote = venta.lote if venta else None
         cliente = venta.cliente if venta else None
         
-        # Aplicar filtro de estado
-        if estado == 'pendientes' and cuota.estado == 'Pagada':
-            continue
-        if estado == 'pagadas' and cuota.estado != 'Pagada':
-            continue
+        if cuota:
+            if estado == 'pendientes' and cuota.estado == 'Pagada':
+                continue
+            if estado == 'pagadas' and cuota.estado != 'Pagada':
+                continue
+            estado_cuota = cuota.estado or 'Pendiente'
+            numero_cuota = cuota.numero_cuota
+        else:
+            estado_cuota = 'Pagada'
+            numero_cuota = 0
         
         fraccion_nombre = ''
         if lote and lote.manzana and lote.manzana.fraccion:
@@ -1142,12 +1131,14 @@ def cobranzas_periodo(current_user):
             'manzana': str(lote.manzana.numero) if lote and lote.manzana else '',
             'lote': str(lote.numero) if lote else '',
             'cliente': f"{cliente.nombre} {cliente.apellido}" if cliente else '',
-            'cuota': cuota.numero_cuota,
+            'cuota': numero_cuota,
+            'concepto': (cobranza.concepto or '') if not cuota else '',
             'capital': cobranza.importe_cuota or 0,
             'interes': cobranza.interes_cobrado or 0,
             'iva': cobranza.iva_cobrado or 0,
             'total': cobranza.total_cobrado or 0,
-            'estado': cuota.estado or 'Pendiente'
+            'estado': estado_cuota,
+            'tipo_cobranza': getattr(cobranza, 'tipo_cobranza', None) or 'cuota'
         })
         
         total_cobrado += cobranza.total_cobrado or 0
@@ -1316,12 +1307,12 @@ def consulta_transferencias(current_user):
 @reportes_bp.route('/cobranzas-realizadas', methods=['GET'])
 @permiso_required('reportes', 'listar')
 def cobranzas_realizadas(current_user):
-    """GET /api/reportes/cobranzas-realizadas - Cobranzas realizadas con filtros"""
+    """GET /api/reportes/cobranzas-realizadas - Cobranzas realizadas con filtros (incl. entrega y refuerzo)"""
     fecha_desde = request.args.get('fecha_desde', type=str)
     fecha_hasta = request.args.get('fecha_hasta', type=str)
     fraccion_id = request.args.get('fraccion_id', type=int)
     
-    query = Cobranza.query
+    query = Cobranza.query.filter(Cobranza.anulado == False)
     
     if fecha_desde:
         try:
@@ -1337,24 +1328,30 @@ def cobranzas_realizadas(current_user):
         except:
             pass
     
-    if fraccion_id:
-        query = query.join(Cuota).join(Venta).join(Lote).join(Manzana).filter(Manzana.fraccion_id == fraccion_id)
-    
     cobranzas = query.order_by(Cobranza.fecha_cobro.desc()).all()
     
     cobranzas_data = []
     for cobranza in cobranzas:
-        cuota = cobranza.cuota if hasattr(cobranza, 'cuota') else Cuota.query.get(cobranza.cuota_id)
-        if not cuota:
+        cuota = cobranza.cuota if hasattr(cobranza, 'cuota') else (Cuota.query.get(cobranza.cuota_id) if cobranza.cuota_id else None)
+        if cuota:
+            venta = cuota.venta
+        elif getattr(cobranza, 'venta_id', None):
+            venta = Venta.query.get(cobranza.venta_id)
+        else:
             continue
-        
-        venta = cuota.venta
+        if not venta:
+            continue
+        if fraccion_id and venta.lote and venta.lote.manzana and venta.lote.manzana.fraccion_id != fraccion_id:
+            continue
         lote = venta.lote if venta else None
         cliente = venta.cliente if venta else None
         
         fraccion_nombre = ''
         if lote and lote.manzana and lote.manzana.fraccion:
             fraccion_nombre = lote.manzana.fraccion.nombre or str(lote.manzana.fraccion.numero)
+        
+        numero_cuota = cuota.numero_cuota if cuota else 0
+        concepto_extra = (cobranza.concepto or '') if not cuota else ''
         
         cobranzas_data.append({
             'fecha': cobranza.fecha_cobro.strftime('%d/%m/%Y'),
@@ -1363,8 +1360,10 @@ def cobranzas_realizadas(current_user):
             'manzana': str(lote.manzana.numero) if lote and lote.manzana else '',
             'lote': str(lote.numero) if lote else '',
             'cliente': f"{cliente.nombre} {cliente.apellido}" if cliente else '',
-            'cuota': cuota.numero_cuota,
-            'total': cobranza.total_cobrado or 0
+            'cuota': numero_cuota,
+            'concepto': concepto_extra,
+            'total': cobranza.total_cobrado or 0,
+            'tipo_cobranza': getattr(cobranza, 'tipo_cobranza', None) or 'cuota'
         })
     
     return jsonify({
@@ -1469,21 +1468,37 @@ def rendicion_propietario(current_user):
     except:
         return jsonify({'error': 'Formato de fecha inválido'}), 400
     
-    # Obtener cobranzas del período con todas las relaciones necesarias
+    # Obtener cobranzas del período: con cuota (join) y entrega/refuerzo (por venta_id)
     from sqlalchemy.orm import joinedload
     
-    query = Cobranza.query.options(
+    query_cuotas = Cobranza.query.options(
         joinedload(Cobranza.cuota).joinedload(Cuota.venta).joinedload(Venta.lote).joinedload(Lote.manzana).joinedload(Manzana.fraccion),
         joinedload(Cobranza.cuota).joinedload(Cuota.venta).joinedload(Venta.cliente)
     ).filter(
         Cobranza.fecha_cobro >= desde,
-        Cobranza.fecha_cobro <= hasta
+        Cobranza.fecha_cobro <= hasta,
+        Cobranza.anulado == False,
+        Cobranza.cuota_id.isnot(None)
     )
-    
     if fraccion_id:
-        query = query.join(Cuota).join(Venta).join(Lote).join(Manzana).filter(Manzana.fraccion_id == fraccion_id)
+        query_cuotas = query_cuotas.join(Cuota).join(Venta).join(Lote).join(Manzana).filter(Manzana.fraccion_id == fraccion_id)
+    cobranzas_cuotas = query_cuotas.all()
     
-    cobranzas = query.all()
+    query_extra = Cobranza.query.options(
+        joinedload(Cobranza.venta).joinedload(Venta.lote).joinedload(Lote.manzana).joinedload(Manzana.fraccion),
+        joinedload(Cobranza.venta).joinedload(Venta.cliente)
+    ).filter(
+        Cobranza.fecha_cobro >= desde,
+        Cobranza.fecha_cobro <= hasta,
+        Cobranza.anulado == False,
+        Cobranza.venta_id.isnot(None),
+        Cobranza.tipo_cobranza.in_(['entrega', 'refuerzo'])
+    )
+    if fraccion_id:
+        query_extra = query_extra.join(Venta).join(Lote).join(Manzana).filter(Manzana.fraccion_id == fraccion_id)
+    cobranzas_extra = query_extra.all()
+    
+    cobranzas = list(cobranzas_cuotas) + list(cobranzas_extra)
     
     # Agrupar por fracción y propietario
     rendiciones_data = []
@@ -1493,37 +1508,25 @@ def rendicion_propietario(current_user):
     ventas_con_comision_venta = set()
     
     for cobranza in cobranzas:
-        # Obtener cuota con relación
-        cuota = cobranza.cuota
-        if not cuota:
-            # Si no hay relación cargada, intentar obtenerla directamente
-            cuota = Cuota.query.get(cobranza.cuota_id)
-            if not cuota:
-                logger.warning(f'[RENDICION] Cuota no encontrada para cobranza {cobranza.id}')
-                continue
-        
-        # Obtener venta
-        venta = cuota.venta if hasattr(cuota, 'venta') else Venta.query.get(cuota.venta_id)
+        cuota = cobranza.cuota if hasattr(cobranza, 'cuota') else (Cuota.query.get(cobranza.cuota_id) if cobranza.cuota_id else None)
+        if cuota:
+            venta = cuota.venta if hasattr(cuota, 'venta') else Venta.query.get(cuota.venta_id)
+        elif getattr(cobranza, 'venta_id', None):
+            venta = cobranza.venta if hasattr(cobranza, 'venta') else Venta.query.get(cobranza.venta_id)
+        else:
+            logger.warning(f'[RENDICION] Cobranza {cobranza.id} sin cuota ni venta')
+            continue
         if not venta:
-            logger.warning(f'[RENDICION] Venta no encontrada para cuota {cuota.id}')
             continue
         
-        # Obtener lote
         lote = venta.lote if hasattr(venta, 'lote') else Lote.query.get(venta.lote_id)
         if not lote:
-            logger.warning(f'[RENDICION] Lote no encontrado para venta {venta.id}')
             continue
-        
-        # Obtener manzana
         manzana = lote.manzana if hasattr(lote, 'manzana') else Manzana.query.get(lote.manzana_id)
         if not manzana:
-            logger.warning(f'[RENDICION] Manzana no encontrada para lote {lote.id}')
             continue
-        
-        # Obtener fracción
         fraccion = manzana.fraccion if hasattr(manzana, 'fraccion') else Fraccion.query.get(manzana.fraccion_id)
         if not fraccion:
-            logger.warning(f'[RENDICION] Fracción no encontrada para manzana {manzana.id}')
             continue
         
         fraccion_key = fraccion.id
@@ -1553,11 +1556,13 @@ def rendicion_propietario(current_user):
             }
         
         # Calcular comisión
-        importe_cuota = cobranza.importe_cuota or cuota.capital or 0
-        interes = cobranza.interes_cobrado or cuota.interes or 0
+        importe_cuota = cobranza.importe_cuota or (cuota.capital if cuota else 0) or 0
+        interes = cobranza.interes_cobrado or (cuota.interes if cuota else 0) or 0
         total_cobrado = cobranza.total_cobrado or 0
         
         comision = 0
+        numero_cuota_display = cuota.numero_cuota if cuota else 0
+        mes_display = _formatear_mes_espanol(cuota.fecha_vencimiento) if cuota and cuota.fecha_vencimiento else (cobranza.concepto or '-')[:15]
         
         # Función auxiliar para verificar si una cuota está en el rango de comisiones
         def cuota_en_rango_comision(numero_cuota, rangos_str):
@@ -1600,13 +1605,25 @@ def rendicion_propietario(current_user):
                 # Si hay error al parsear, aplicar a todas las cuotas
                 return True
         
-        # Calcular comisión según el tipo
-        if fraccion.comision_administracion and fraccion.comision_administracion > 0:
-            # Comisión por administración: se calcula sobre el capital de la cuota
-            # Solo si la cuota está en el rango especificado
-            if cuota_en_rango_comision(cuota.numero_cuota, fraccion.cuotas_comision):
-                comision = importe_cuota * (fraccion.comision_administracion / 100)
-        elif fraccion.comision_venta and fraccion.comision_venta > 0:
+        # Calcular comisión según el tipo. Si la cobranza ya tiene comision_administrativa guardada, usarla (entrega/refuerzo o ya calculada).
+        if getattr(cobranza, 'comision_administrativa', None) is not None and (cobranza.comision_administrativa or 0) >= 0:
+            comision = float(cobranza.comision_administrativa or 0)
+        elif cuota and cuota_en_rango_comision(cuota.numero_cuota, fraccion.cuotas_comision) and (fraccion.comision_venta or 0) > 0:
+            # Cuota en rango "por venta" (100% a inmobiliaria): no se suma comisión administrativa
+            comision = 0.0
+        elif (not cuota) or (getattr(fraccion, 'comision_administracion_cuotas', None) or 0) > 0 or (getattr(fraccion, 'comision_administracion_contado', None) or 0) > 0 or (fraccion.comision_administracion or 0) > 0:
+            # Comisión por administración: % sobre (cuota + interés); para entrega/refuerzo ya puede estar en cobranza
+            if not cuota and (getattr(cobranza, 'comision_administrativa', None) or 0) > 0:
+                comision = float(cobranza.comision_administrativa or 0)
+            else:
+                base_comision = importe_cuota + interes
+                if (venta.forma_pago or '').lower() == 'contado':
+                    pct = getattr(fraccion, 'comision_administracion_contado', None) or fraccion.comision_administracion or 0
+                else:
+                    pct = getattr(fraccion, 'comision_administracion_cuotas', None) or fraccion.comision_administracion or 0
+                if pct and pct > 0:
+                    comision = base_comision * (float(pct) / 100)
+        elif cuota and fraccion.comision_venta and fraccion.comision_venta > 0:
             # Comisión por venta: se calcula sobre el precio total de la venta (capital sin intereses)
             # Solo se cobra una vez por venta, en la primera cuota cobrada del período
             venta_id = venta.id
@@ -1633,8 +1650,8 @@ def rendicion_propietario(current_user):
             'manzana': str(lote.manzana.numero) if lote.manzana else '',
             'lote': str(lote.numero),
             'cliente': f"{venta.cliente.nombre} {venta.cliente.apellido}" if venta.cliente else '',
-            'cuota': cuota.numero_cuota,
-            'mes': _formatear_mes_espanol(cuota.fecha_vencimiento),
+            'cuota': numero_cuota_display,
+            'mes': mes_display,
             'importe': importe_cuota,
             'interes': interes,
             'descuentoCapital': cobranza.descuento_capital or 0,

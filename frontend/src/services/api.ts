@@ -593,6 +593,11 @@ class ApiService {
     return this.request("/cobranzas")
   }
 
+  /** Saldo pendiente total de la operación (mismo criterio que "nuevo saldo" tras entrega/refuerzo). */
+  async getSaldoOperacionVenta(ventaId: number) {
+    return this.request(`/cobranzas/saldo-operacion/${ventaId}`)
+  }
+
   async createCobranza(payload: any) {
     return this.request("/cobranzas", {
       method: "POST",
@@ -608,6 +613,16 @@ class ApiService {
       lote: lote.toString()
     });
     return this.request(`/cobranzas/cuotas-vencidas?${params.toString()}`)
+  }
+
+  /** Plan completo para PDF: cuotas pagadas (con fecha) + pendientes + entrega/refuerzos */
+  async getEstadoCuentaDetalle(fraccionId: number, manzana: number | string, lote: number) {
+    const params = new URLSearchParams({
+      fraccion_id: fraccionId.toString(),
+      manzana: String(manzana),
+      lote: lote.toString()
+    });
+    return this.request(`/cobranzas/estado-cuenta-detalle?${params.toString()}`)
   }
 
   async getClienteCuotas(clienteId: number) {

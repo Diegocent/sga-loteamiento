@@ -154,23 +154,6 @@ export function Reportes() {
     estadoCuotas: false
   };
 
-  // Mostrar loading mientras verificamos permisos
-  if (permisosLoading) {
-    return (
-      <div className="flex items-center justify-center min-h-[60vh]">
-        <div className="flex flex-col items-center gap-4">
-          <Loader2 className="h-8 w-8 animate-spin text-primary" />
-          <p className="text-muted-foreground">Cargando...</p>
-        </div>
-      </div>
-    );
-  }
-
-  // Si no tiene permiso para listar, mostrar mensaje
-  if (!permisosReportes.listar) {
-    return <AccesoDenegado />;
-  }
-
   const showNotification = (
     type: "success" | "error",
     message?: string,
@@ -232,7 +215,7 @@ export function Reportes() {
       logger.debug('Ejecutando switch para tipo de reporte', { tipoReporte });
       
       switch (tipoReporte) {
-        case "estado-cuenta":
+        case "estado-cuenta": {
           if (!filtrosEspecificos.clienteEstado) {
             showNotification("error", "Debe seleccionar un cliente");
             return null;
@@ -267,6 +250,7 @@ export function Reportes() {
             total_adeudado: data.total_adeudado || 0
           };
           break;
+        }
         case "clientes-atrasados":
           data = await apiService.getClientesAtrasados(
             filtrosGenerales.fechaDesde || undefined,
@@ -275,7 +259,7 @@ export function Reportes() {
             filtrosEspecificos.incluirDireccion
           );
           break;
-        case "clientes-reclamo":
+        case "clientes-reclamo": {
           const dataReclamo = await apiService.getClientesReclamo(
             filtrosGenerales.fechaDesde || undefined,
             filtrosGenerales.fraccion && filtrosGenerales.fraccion !== "0" ? parseInt(filtrosGenerales.fraccion) : undefined,
@@ -294,6 +278,7 @@ export function Reportes() {
             fecha: filtrosGenerales.fechaDesde || new Date().toISOString().split('T')[0]
           };
           break;
+        }
         case "comision-vendedores":
           data = await apiService.getComisionVendedores(
             filtrosGenerales.fechaDesde || undefined,
@@ -318,7 +303,7 @@ export function Reportes() {
           }
           data = await apiService.getComparativoCobranza(filtrosGenerales.fechaDesde, filtrosGenerales.fechaHasta);
           break;
-        case "registro-lotes":
+        case "registro-lotes": {
           if (!filtrosEspecificos.clienteEstado) {
             showNotification("error", "Debe seleccionar un cliente");
             return null;
@@ -337,6 +322,7 @@ export function Reportes() {
             undefined
           );
           break;
+        }
         case "ventas-periodo":
           if (!filtrosGenerales.fechaDesde || !filtrosGenerales.fechaHasta) {
             showNotification("error", "Debe seleccionar fechas desde y hasta");
@@ -366,7 +352,7 @@ export function Reportes() {
             filtrosGenerales.fraccion && filtrosGenerales.fraccion !== "0" ? parseInt(filtrosGenerales.fraccion) : undefined
           );
           break;
-        case "consulta-transferencias":
+        case "consulta-transferencias": {
           const clienteIdTrans = filtrosEspecificos.clienteEstado && filtrosEspecificos.clienteEstado !== "todos" 
             ? clientesList.find(c => 
                 `${c.nombre} ${c.apellido}` === filtrosEspecificos.clienteEstado
@@ -379,6 +365,7 @@ export function Reportes() {
             filtrosGenerales.fechaHasta || undefined
           );
           break;
+        }
         case "planilla-caja":
           data = await apiService.getPlanillaCaja(filtrosGenerales.fechaDesde || undefined);
           break;
@@ -402,7 +389,7 @@ export function Reportes() {
             filtrosGenerales.fraccion && filtrosGenerales.fraccion !== "0" ? parseInt(filtrosGenerales.fraccion) : undefined
           );
           break;
-        case "cuadro-anual-ingresos":
+        case "cuadro-anual-ingresos": {
           const anio = filtrosGenerales.fechaDesde 
             ? parseInt(filtrosGenerales.fechaDesde.substring(0, 4))
             : new Date().getFullYear();
@@ -411,6 +398,7 @@ export function Reportes() {
             filtrosGenerales.fraccion && filtrosGenerales.fraccion !== "0" ? parseInt(filtrosGenerales.fraccion) : undefined
           );
           break;
+        }
         default:
           showNotification("error", "Tipo de reporte no implementado");
           return null;
@@ -520,7 +508,7 @@ export function Reportes() {
           break;
         default:
           logger.error('Tipo de reporte no implementado', { tipoReporte });
-          alert("Seleccione un tipo de reporte");
+          showNotification("error", "Seleccione un tipo de reporte válido antes de generar.");
       }
       
       logger.info('Reporte generado exitosamente', { tipoReporte });
@@ -530,10 +518,28 @@ export function Reportes() {
         error: error.message,
         stack: error.stack 
       });
-      alert(`Error al generar el reporte: ${error.message || 'Error desconocido'}`);
+      showNotification(
+        "error",
+        `Error al generar el reporte: ${error.message || "Error desconocido"}`
+      );
     }
   };
 
+
+  if (permisosLoading) {
+    return (
+      <div className="flex items-center justify-center min-h-[60vh]">
+        <div className="flex flex-col items-center gap-4">
+          <Loader2 className="h-8 w-8 animate-spin text-primary" />
+          <p className="text-muted-foreground">Cargando...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!permisosReportes.listar) {
+    return <AccesoDenegado />;
+  }
 
   return (
     <div className="space-y-6">

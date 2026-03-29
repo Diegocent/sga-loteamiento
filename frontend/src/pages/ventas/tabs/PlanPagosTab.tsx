@@ -9,6 +9,8 @@ import { Printer } from "lucide-react"
 import { formatCurrency, formatNumber } from "@/lib/utils"
 import { AppDataGrid } from "@/components/AppDataGrid"
 import type { GridColDef } from "@mui/x-data-grid"
+import { useAuthStore } from "@/store/authStore"
+import { generarCuotasPlan, desgloseIvaMontoLinea } from "./planPagosCuotas"
 
 interface PlanPagosTabProps {
   data: any
@@ -66,8 +68,48 @@ function formatFechaDisplay(fechaStr: string): string {
   return `${day}/${month}/${year}`
 }
 
+/** Orden cronológico: entrega (usa fecha_entrega si existe) → refuerzos y cuotas por fecha */
+function ordenarFilasCalendario(
+  rows: Array<Record<string, unknown>>,
+  fechaEntrega?: string
+): Array<Record<string, unknown>> {
+  const ts = (row: Record<string, unknown>): number => {
+    if (row.id === "entrega") {
+      const f = (fechaEntrega as string) || (row.fecha_vencimiento as string)
+      if (f) return parseFechaLocal(f).getTime()
+      return Number.NEGATIVE_INFINITY
+    }
+    const fv = row.fecha_vencimiento as string
+    if (!fv) return Number.MAX_SAFE_INTEGER
+    const t = parseFechaLocal(fv).getTime()
+    return Number.isNaN(t) ? Number.MAX_SAFE_INTEGER : t
+  }
+  const tie = (row: Record<string, unknown>): [number, number] => {
+    if (row.id === "entrega") return [0, 0]
+    const id = String(row.id ?? "")
+    if (id.startsWith("refuerzo-")) {
+      const n = parseInt(id.replace("refuerzo-", ""), 10)
+      return [1, Number.isNaN(n) ? 0 : n]
+    }
+    return [2, Number(row.numero_cuota) || 0]
+  }
+  return [...rows].sort((a, b) => {
+    const d = ts(a) - ts(b)
+    if (d !== 0) return d
+    const [ga, na] = tie(a)
+    const [gb, nb] = tie(b)
+    if (ga !== gb) return ga - gb
+    return na - nb
+  })
+}
+
 export function PlanPagosTab({ data, onChange, datosFinancieros, readOnly = false }: PlanPagosTabProps) {
-  const [cuotasGeneradas, setCuotasGeneradas] = useState<CuotaGenerada[]>([])
+  const { user } = useAuthStore()
+  const [cuotasGeneradas, setCuotasGeneradas] = useState<CuotaGenerada[]>(() => {
+    if (readOnly) return []
+    const p = data?.cuotas_preview
+    return Array.isArray(p) && p.length > 0 ? (p as CuotaGenerada[]) : []
+  })
   const tablaRef = useRef<HTMLDivElement>(null)
 
   // Si hay cuotas del backend (modo view), usarlas SOLO en modo readOnly
@@ -104,16 +146,18 @@ export function PlanPagosTab({ data, onChange, datosFinancieros, readOnly = fals
       const cobrarInteres = datosFinancieros?.cobrarInteres || data.cobrar_interes || false
       const porcentajeInteres = datosFinancieros?.porcentajeInteres || data.porcentaje_interes || 0
       
-      if (cobrarInteres && porcentajeInteres > 0) {
+      if (porcentajeInteres > 0) {
         const capital = Number(cuota.capital) || 0
         const iva = Number(cuota.iva) || 0
         const baseInteres = capital + iva  // Calcular sobre capital con IVA
         const interesMoratorio = baseInteres * (porcentajeInteres / 100)
+        const ivaInteres = (datosFinancieros?.ivasSobreIntereses || data.iva_interes) ? (interesMoratorio * 0.10) : 0
         
         return {
           ...cuota,
           interes: interesMoratorio,
-          total: capital + iva + interesMoratorio,
+          iva: iva + ivaInteres,
+          total: capital + iva + interesMoratorio + ivaInteres,
           estado: 'Vencida' // Asegurar que el estado sea Vencida
         }
       }
@@ -126,27 +170,85 @@ export function PlanPagosTab({ data, onChange, datosFinancieros, readOnly = fals
     }
   })
 
-  // Determinar qué cuotas mostrar
+  // Determinar qué cuotas mostrar (sin caché de preview en el padre: solo backend o simulación local)
   const cuotasAMostrar = cuotasBackend.length > 0 ? cuotasBackendConInteres : cuotasGeneradas
 
-  // Filas para el DataGrid (cada fila con id único)
-  const planPagosRows = useMemo(
-    () =>
-      cuotasAMostrar.map((cuota: CuotaGenerada, index: number) => ({
-        id: cuota.numero_cuota ?? index + 1,
-        numero_cuota: cuota.numero_cuota,
-        fecha_vencimiento: cuota.fecha_vencimiento,
-        capital: cuota.capital,
-        interes: cuota.interes,
-        iva: cuota.iva,
-        total: cuota.total,
-        estado: cuota.estado,
-      })),
-    [cuotasAMostrar]
-  )
+  // Filas para el DataGrid (Entrega, Refuerzos y luego cuotas)
+  const planPagosRows = useMemo(() => {
+    const pctIva = Number(datosFinancieros?.ivasCuotas) || 5
+    const montoEntrega = Number(data.monto_entrega) || 0
+    const desgloseEntrega = montoEntrega > 0 ? desgloseIvaMontoLinea(montoEntrega, pctIva) : null
+    const filaEntrega =
+      montoEntrega > 0 && desgloseEntrega
+        ? [
+            {
+              id: "entrega",
+              numero_cuota: 0,
+              fecha_vencimiento: data.fecha_entrega || "",
+              capital: desgloseEntrega.capital,
+              interes: 0,
+              iva: desgloseEntrega.iva,
+              total: desgloseEntrega.total,
+              estado: "Pendiente",
+            },
+          ]
+        : []
+    const refuerzoAnual = Number(data.refuerzo) || 0
+    const cantidadRefuerzos = Math.max(0, Math.floor(Number(data.cantidad_refuerzos) || 0))
+    // Misma fecha (día/mes) que Datos generales; cada refuerzo = ese día en años consecutivos
+    // (1.º = fecha "primer refuerzo", 2.º = un año después, etc.). Las cuotas mensuales siguen fecha_inicio.
+    const fechaBaseRefuerzo = data.fecha_primer_refuerzo || data.fecha_inicio
+    const filaRefuerzos = Array.from({ length: cantidadRefuerzos }).map((_, idx) => {
+      const n = idx + 1
+      let fechaRef = ""
+      if (fechaBaseRefuerzo) {
+        const fb = parseFechaLocal(fechaBaseRefuerzo)
+        const d = new Date(fb.getFullYear() + idx, fb.getMonth(), fb.getDate())
+        fechaRef = formatFechaISO(d)
+      }
+      const desgloseRef = desgloseIvaMontoLinea(refuerzoAnual, pctIva)
+      return {
+        id: `refuerzo-${n}`,
+        numero_cuota: `Refuerzo ${n}`,
+        fecha_vencimiento: fechaRef,
+        capital: desgloseRef.capital,
+        interes: 0,
+        iva: desgloseRef.iva,
+        total: desgloseRef.total,
+        estado: "Pendiente",
+      }
+    })
+    const filasCuotas = cuotasAMostrar.map((cuota: CuotaGenerada, index: number) => ({
+      id: cuota.numero_cuota ?? index + 1,
+      numero_cuota: cuota.numero_cuota,
+      fecha_vencimiento: cuota.fecha_vencimiento,
+      capital: cuota.capital,
+      interes: cuota.interes,
+      iva: cuota.iva,
+      total: cuota.total,
+      estado: cuota.estado,
+    }))
+    const combinadas = [...filaEntrega, ...filaRefuerzos, ...filasCuotas] as Array<Record<string, unknown>>
+    return ordenarFilasCalendario(combinadas, data.fecha_entrega)
+  }, [
+    cuotasAMostrar,
+    data.monto_entrega,
+    data.fecha_entrega,
+    data.refuerzo,
+    data.cantidad_refuerzos,
+    data.fecha_primer_refuerzo,
+    data.fecha_inicio,
+    datosFinancieros?.ivasCuotas,
+  ])
 
   const planPagosColumns: GridColDef[] = [
-    { field: "numero_cuota", headerName: "Cuota", width: 90, flex: 0.6 },
+    {
+      field: "numero_cuota",
+      headerName: "Cuota",
+      width: 90,
+      flex: 0.6,
+      valueFormatter: (params) => (params.row?.id === "entrega" ? "Entrega" : params.value),
+    },
     {
       field: "fecha_vencimiento",
       headerName: "Fecha Venc.",
@@ -193,93 +295,39 @@ export function PlanPagosTab({ data, onChange, datosFinancieros, readOnly = fals
   useEffect(() => {
     const cantidadCuotas = data.cantidad_cuotas
     const fechaInicio = data.fecha_inicio
-    const diaVencimiento = data.dia_vencimiento
+    const diaVencimientoRaw = Number(data.dia_vencimiento)
+    const diaVencimiento =
+      diaVencimientoRaw >= 1 && diaVencimientoRaw <= 31 ? diaVencimientoRaw : 10
 
-    // Solo generar si tenemos los 3 campos y datos financieros
-    if (cantidadCuotas && cantidadCuotas > 0 && fechaInicio && diaVencimiento && datosFinancieros && !readOnly) {
-      // Calcular precio base (con descuento si aplica - ahora es monto directo)
+    if (cantidadCuotas && cantidadCuotas > 0 && fechaInicio && datosFinancieros && !readOnly) {
       let precioBase = datosFinancieros.precio || 0
       if (datosFinancieros.aplicarDescuento && datosFinancieros.descuento) {
         precioBase = precioBase - Number(datosFinancieros.descuento)
       }
+      const montoEntrega = Number(data.monto_entrega) || 0
+      const refuerzoAnual = Number(data.refuerzo) || 0
+      const cantidadRefuerzos = Math.max(0, Math.floor(Number(data.cantidad_refuerzos) || 0))
+      const totalRefuerzos = refuerzoAnual * cantidadRefuerzos
+      const capitalParaCuotas = Math.max(0, precioBase - montoEntrega - totalRefuerzos)
 
-      // Total Base por cuota (Capital + IVA)
-      const totalBasePorCuota = precioBase / cantidadCuotas
+      const cuotas: CuotaGenerada[] = generarCuotasPlan({
+        cantidadCuotas,
+        fechaInicio,
+        diaVencimiento,
+        capitalParaCuotas,
+        ivasCuotasPercent: datosFinancieros.ivasCuotas || 5,
+        porcentajeInteresMoratorio: datosFinancieros.porcentajeInteres || 0,
+        ivasSobreIntereses: !!datosFinancieros.ivasSobreIntereses,
+      })
 
-      // Cálculo de IVA según regla 70/30
-      // El 30% del total es la base gravada, y a eso se le aplica el IVA seleccionado (5% o 10%)
-      const baseGravada = totalBasePorCuota * 0.30
-      // Obtener el porcentaje de IVA seleccionado (por defecto 5%)
-      const porcentajeIva = datosFinancieros.ivasCuotas || 5
-      // Calcular IVA sobre la base gravada según el porcentaje seleccionado
-      // El IVA se calcula directamente sobre la base gravada (no incluido)
-      let ivaPorCuota = baseGravada * (porcentajeIva / 100)
+      // Siempre sincronizar estado local: al cambiar de tab el componente puede remontarse
+      // con cuotasGeneradas = [] mientras data.cuotas_preview sigue igual; si solo comparamos
+      // con el padre, no se llamaba setCuotasGeneradas y el calendario no volvía a mostrarse.
+      setCuotasGeneradas(cuotas)
 
-      // Capital es el total menos el IVA calculado
-      const capitalPorCuota = totalBasePorCuota - ivaPorCuota
-
-      // Obtener datos de interés para calcular moratorio en cuotas vencidas
-      const cobrarInteres = datosFinancieros?.cobrarInteres || false
-      const porcentajeInteres = datosFinancieros?.porcentajeInteres || 0
-
-      // Generar las cuotas
-      const cuotas: CuotaGenerada[] = []
-      const fechaBase = parseFechaLocal(fechaInicio)
-      const fechaActual = new Date()
-      fechaActual.setHours(0, 0, 0, 0) // Normalizar a inicio del día
-
-      for (let i = 1; i <= cantidadCuotas; i++) {
-        // Calcular fecha de vencimiento
-        // La primera cuota vence en el mes siguiente a la fecha de inicio
-        let mesObjetivo = fechaBase.getMonth() + i
-        let anoObjetivo = fechaBase.getFullYear()
-
-        // Ajustar año si el mes supera 11 (diciembre)
-        while (mesObjetivo > 11) {
-          mesObjetivo -= 12
-          anoObjetivo += 1
-        }
-
-        // Obtener el último día del mes objetivo
-        const ultimoDiaMes = new Date(anoObjetivo, mesObjetivo + 1, 0).getDate()
-
-        // Usar el día de vencimiento o el último día del mes si es menor
-        const diaReal = Math.min(diaVencimiento, ultimoDiaMes)
-
-        const fechaVencimiento = new Date(anoObjetivo, mesObjetivo, diaReal)
-        fechaVencimiento.setHours(0, 0, 0, 0) // Normalizar a inicio del día
-
-        // Determinar estado según fecha de vencimiento
-        // Si la fecha de vencimiento es menor a la fecha actual, está vencida
-        const estaVencida = fechaVencimiento < fechaActual
-        const estado = estaVencida ? "Vencida" : "Pendiente"
-
-        // Calcular interés moratorio solo si la cuota está vencida y hay interés configurado
-        let interesPorCuota = 0
-        if (estaVencida && cobrarInteres && porcentajeInteres > 0) {
-          // Calcular interés moratorio sobre (capital + iva)
-          const baseInteres = capitalPorCuota + ivaPorCuota
-          interesPorCuota = baseInteres * (porcentajeInteres / 100)
-        }
-
-        cuotas.push({
-          numero_cuota: i,
-          fecha_vencimiento: formatFechaISO(fechaVencimiento),
-          capital: Math.round(capitalPorCuota),
-          interes: Math.round(interesPorCuota), // Interés moratorio si está vencida
-          iva: Math.round(ivaPorCuota),
-          total: Math.round(capitalPorCuota + interesPorCuota + ivaPorCuota),
-          estado: estado
-        })
-      }
-
-      // Comparar si las cuotas generadas son diferentes a las actuales para evitar loop infinito
       const cuotasActualesStr = JSON.stringify(data.cuotas_preview || [])
       const nuevasCuotasStr = JSON.stringify(cuotas)
-
       if (cuotasActualesStr !== nuevasCuotasStr) {
-        setCuotasGeneradas(cuotas)
-        // Actualizar el data con las cuotas generadas
         onChange({ ...data, cuotas_preview: cuotas })
       }
     } else if (!readOnly) {
@@ -292,9 +340,13 @@ export function PlanPagosTab({ data, onChange, datosFinancieros, readOnly = fals
     data.cantidad_cuotas,
     data.fecha_inicio,
     data.dia_vencimiento,
+    data.monto_entrega,
+    data.refuerzo,
+    data.cantidad_refuerzos,
     datosFinancieros?.precio,
     datosFinancieros?.descuento,
     datosFinancieros?.aplicarDescuento,
+    datosFinancieros?.ivasCuotas,
     datosFinancieros?.cobrarInteres,
     datosFinancieros?.porcentajeInteres,
     datosFinancieros?.ivasSobreIntereses,
@@ -302,7 +354,7 @@ export function PlanPagosTab({ data, onChange, datosFinancieros, readOnly = fals
   ])
 
   // Calcular totales
-  const totales = cuotasAMostrar.reduce(
+  const totales = planPagosRows.reduce(
     (acc: any, cuota: any) => ({
       capital: acc.capital + (cuota.capital || 0),
       interes: acc.interes + (cuota.interes || 0),
@@ -312,23 +364,41 @@ export function PlanPagosTab({ data, onChange, datosFinancieros, readOnly = fals
     { capital: 0, interes: 0, iva: 0, total: 0 }
   )
 
-  // Función para imprimir la tabla
+  // Función para imprimir la tabla (objetos planos: el DataGrid puede añadir props que rompen jsPDF/autoTable)
   const imprimirTabla = async () => {
     try {
-      // Preparar datos para el reporte PDF
+      const filasPdf = planPagosRows.map((r: any) => ({
+        numero_cuota: r.numero_cuota ?? "",
+        fecha_vencimiento: r.fecha_vencimiento ?? "",
+        capital: Number(r.capital) || 0,
+        interes: Number(r.interes) || 0,
+        iva: Number(r.iva) || 0,
+        total: Number(r.total) || 0,
+        estado: String(r.estado ?? "Pendiente"),
+      }))
+      if (filasPdf.length === 0) {
+        alert("No hay datos para imprimir. Complete el plan de cuotas y espere a que aparezca el calendario.")
+        return
+      }
+
+      const usuarioNombre = user?.nombre || user?.usuario || ""
       const datosReporte = {
-        cliente: data.cliente ? `${data.cliente.nombre || ''} ${data.cliente.apellido || ''}`.trim() : '',
+        cliente: data.cliente ? `${data.cliente.nombre || ""} ${data.cliente.apellido || ""}`.trim() : "",
         cantidadCuotas: data.cantidad_cuotas,
-        fechaInicio: data.fecha_inicio ? formatFechaDisplay(data.fecha_inicio) : '',
-        cuotas: cuotasAMostrar,
-        totales: totales
+        fechaInicio: data.fecha_inicio ? formatFechaDisplay(data.fecha_inicio) : "",
+        cuotas: filasPdf,
+        totales,
+        usuario: usuarioNombre,
+        usuarioGenerador: usuarioNombre,
       }
 
       const { generarPlanPagosPDF } = await import("@/lib/pdfGenerator")
       await generarPlanPagosPDF(datosReporte)
     } catch (error) {
       console.error("Error al generar PDF:", error)
-      alert("Error al generar el documento para impresión")
+      alert(
+        "No se pudo generar el calendario de pagos para impresión. Verifique los datos del plan e intente nuevamente.",
+      )
     }
   }
 
@@ -352,7 +422,9 @@ export function PlanPagosTab({ data, onChange, datosFinancieros, readOnly = fals
                 <NumberInput
                   id="cantidadCuotas"
                   value={data.cantidad_cuotas || 0}
-                  onChange={(value) => onChange({ ...data, cantidad_cuotas: Math.max(1, Math.floor(value)) })}
+                  onChange={(value) =>
+                    onChange({ ...data, cantidad_cuotas: Math.max(1, Math.floor(value)) })
+                  }
                 />
               )}
             </div>
@@ -378,7 +450,12 @@ export function PlanPagosTab({ data, onChange, datosFinancieros, readOnly = fals
                 <NumberInput
                   id="diaVencimiento"
                   value={data.dia_vencimiento || 0}
-                  onChange={(value) => onChange({ ...data, dia_vencimiento: Math.max(1, Math.min(31, Math.floor(value))) })}
+                  onChange={(value) =>
+                    onChange({
+                      ...data,
+                      dia_vencimiento: Math.max(1, Math.min(31, Math.floor(value))),
+                    })
+                  }
                 />
               )}
             </div>
@@ -386,9 +463,17 @@ export function PlanPagosTab({ data, onChange, datosFinancieros, readOnly = fals
 
           {!readOnly && !datosFinancieros?.precio && (
             <p className="text-sm text-amber-600">
-              ⚠️ Complete primero los datos financieros en la pestaña "Datos Generales" (precio del lote) para ver la simulación de cuotas.
+              ⚠️ Complete primero los datos financieros en la pestaña &quot;Datos Generales&quot; (precio del lote) para ver la simulación de cuotas.
             </p>
           )}
+          {!readOnly &&
+            datosFinancieros?.precio > 0 &&
+            cuotasAMostrar.length === 0 &&
+            (!data.cantidad_cuotas || !data.fecha_inicio) && (
+              <p className="text-sm text-amber-600">
+                Indique cantidad de cuotas, fecha de inicio y día de vencimiento para generar el calendario.
+              </p>
+            )}
         </CardContent>
       </Card>
 

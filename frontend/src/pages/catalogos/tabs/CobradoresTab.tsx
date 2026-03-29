@@ -12,6 +12,7 @@ import { Save, Plus } from "lucide-react";
 import { apiService } from "@/services/api";
 import { cobradoresColumns } from "../columns";
 import type { CatalogosContextValue } from "../types";
+import { isUserCancelledAction } from "@/lib/userCancelled";
 
 interface CobradoresTabProps {
   catalogos: CatalogosContextValue;
@@ -167,6 +168,7 @@ export function CobradoresTab({ catalogos, permisos }: CobradoresTabProps) {
         await createCobradorFn();
       }
     } catch (err) {
+      if (isUserCancelledAction(err)) return;
       showNotification("error", "Error al guardar el cobrador");
     }
   };

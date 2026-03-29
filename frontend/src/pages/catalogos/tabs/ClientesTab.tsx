@@ -19,6 +19,7 @@ import { Save, Plus } from "lucide-react";
 import { apiService } from "@/services/api";
 import { clientesColumns } from "../columns";
 import type { CatalogosContextValue } from "../types";
+import { isUserCancelledAction } from "@/lib/userCancelled";
 
 interface ClientesTabProps {
   catalogos: CatalogosContextValue;
@@ -150,7 +151,6 @@ export function ClientesTab({ catalogos, permisos }: ClientesTabProps) {
       { campo: "Estado Civil", valor: clienteEstadoCivil, id: "estadoCivil", tab: "general" },
       { campo: "Sexo", valor: clienteSexo, id: "sexoCliente", tab: "general" },
       { campo: "Ciudad", valor: formFields.ciudad, id: "ciudadCliente", tab: "general" },
-      { campo: "Título", valor: formFields.titulo, id: "tituloCliente", tab: "general" },
     ];
 
     const errores = camposObligatorios.filter(c => !c.valor || c.valor.toString().trim() === "");
@@ -226,6 +226,7 @@ export function ClientesTab({ catalogos, permisos }: ClientesTabProps) {
         await createClienteFn();
       }
     } catch (err) {
+      if (isUserCancelledAction(err)) return;
       showNotification("error", "Error al guardar el cliente");
     }
   };
@@ -393,7 +394,7 @@ export function ClientesTab({ catalogos, permisos }: ClientesTabProps) {
                   </div>
 
                   <div className="space-y-2">
-                    <Label htmlFor="tituloCliente">Título <span className="text-red-500">*</span></Label>
+                    <Label htmlFor="tituloCliente">Título</Label>
                     <Input
                       id="tituloCliente"
                       placeholder="Ing."

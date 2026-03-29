@@ -1,0 +1,23 @@
+---
+description: Mantener DOCUMENTACION.md actualizada al hacer cambios en el proyecto
+alwaysApply: true
+---
+
+# Mantenimiento de Documentación
+
+El proyecto tiene un archivo `DOCUMENTACION.md` en la raíz que documenta toda la arquitectura, funcionalidades, esquema de DB, comandos Tauri y estructura de archivos.
+
+## Reglas
+
+- Al agregar, renombrar o eliminar archivos fuente, actualizar la sección "Estructura del Proyecto" en `DOCUMENTACION.md`.
+- Al agregar o modificar comandos Tauri, actualizar la sección "Comandos Tauri Disponibles".
+- Al modificar el esquema de la base de datos (tablas, campos, índices), actualizar la sección "Base de Datos (SQLite)".
+- Al cambiar la fórmula de cálculo de precios, actualizar la sección "Fórmula de cálculo".
+- Al agregar dependencias significativas al stack, actualizar la sección "Stack Tecnológico".
+- Al implementar funcionalidades marcadas como "pendiente" (ej. reportes, pagos), actualizar su sección correspondiente.
+
+## Estilo de Código
+
+- No agregar comentarios que solo narren lo que el código hace (ej: `// Calcular costo de filamento`).
+- Usar JSDoc/docstrings solo para explicar intención no obvia, contratos de API, o decisiones de diseño.
+- Responder siempre en español.

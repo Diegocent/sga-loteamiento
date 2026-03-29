@@ -5,7 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { NumberInput } from "@/components/ui/number-input"
 import { Label } from "@/components/ui/label"
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
+import { Checkbox } from "@/components/ui/checkbox"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { DialogCuotas } from "./DialogCuotas"
 import { formatCurrency, formatNumber } from "@/lib/utils"
@@ -83,7 +83,7 @@ export function DatosPago({
 
   return (
     <Card>
-      <CardHeader className="flex flex-row items-center justify-between">
+      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
         <CardTitle>Datos del Pago</CardTitle>
         <DialogCuotas
           ventaData={ventaData}
@@ -98,22 +98,27 @@ export function DatosPago({
           <Input id="cliente" disabled value={clienteNombre} />
         </div>
 
-        <div className="space-y-3">
-          <Label>Tipo de Pago</Label>
-          <RadioGroup value={datosPago.tipo_pago} onValueChange={(value) => handleChange("tipo_pago", value)}>
-            <div className="flex items-center space-x-2">
-              <RadioGroupItem value="normal" id="tipo-normal" />
-              <Label htmlFor="tipo-normal" className="font-normal cursor-pointer">
-                Pago de cuotas seleccionadas
-              </Label>
-            </div>
-            <div className="flex items-center space-x-2">
-              <RadioGroupItem value="adelantado" id="tipo-adelantado" />
-              <Label htmlFor="tipo-adelantado" className="font-normal cursor-pointer">
-                Pago adelantado
-              </Label>
-            </div>
-          </RadioGroup>
+        <div className="flex items-start space-x-3 rounded-lg border p-3">
+          <Checkbox
+            id="chk-adelanto"
+            checked={datosPago.tipo_pago === "adelantado"}
+            onCheckedChange={(checked) => {
+              const activo = checked === true
+              onDatosPagoChange({
+                ...datosPago,
+                tipo_pago: activo ? "adelantado" : "normal",
+                monto_adelantado: activo ? datosPago.monto_adelantado : 0,
+              })
+            }}
+          />
+          <div className="space-y-1 leading-none">
+            <Label htmlFor="chk-adelanto" className="cursor-pointer font-medium">
+              Pago adelantado
+            </Label>
+            <p className="text-sm text-muted-foreground">
+              Si está marcado, podrá ingresar un monto adicional sobre la próxima cuota pendiente (además de lo seleccionado en el calendario).
+            </p>
+          </div>
         </div>
 
         {datosPago.tipo_pago === "adelantado" && (
@@ -126,15 +131,21 @@ export function DatosPago({
               onChange={(value) => handleChange("monto_adelantado", value)}
             />
             {(() => {
-              // Obtener la próxima cuota pendiente para validaciones
-              const proximaCuota = ventaData?.cuotas?.find((c: any) => 
-                c.estado === 'Pendiente' || c.estado === 'Vencida'
-              ) || cuotasSeleccionadas[0]
+              const esCuotaMensual = (c: any) =>
+                c &&
+                c.id !== "entrega" &&
+                !c.es_entrega &&
+                !c.es_refuerzo &&
+                !(typeof c.id === "string" && String(c.id).startsWith("refuerzo-pendiente-"))
+              const cuotasMensualesSeleccionadas = cuotasSeleccionadas
+                .filter(esCuotaMensual)
+                .sort((a: any, b: any) => (Number(a?.numero_cuota) || 0) - (Number(b?.numero_cuota) || 0))
+              const proximaCuota = cuotasMensualesSeleccionadas[0]
               
               if (!proximaCuota) {
                 return (
-                  <p className="text-sm text-amber-600">
-                    No hay cuotas pendientes disponibles
+                  <p className="text-sm text-amber-600 font-medium">
+                    Para usar adelanto, primero seleccione al menos una cuota mensual en "Consulta de Vencimientos".
                   </p>
                 )
               }

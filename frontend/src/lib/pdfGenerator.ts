@@ -1,9 +1,18 @@
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
-import { formatCurrency } from "./utils";
+import { formatCurrency, parseLocalDate } from "./utils";
 import type { CierreCaja, Pago } from "@/types";
 import { format } from "date-fns";
 import { logger } from "./logger";
+import {
+  cabeceraEstadoCuentaDesdeVenta,
+  calcularTotalPagadoDesdeVenta,
+  construirFilasEstadoCuentaDesdeVenta,
+  mapearFilasParaPdfEstadoCuenta,
+} from "@/lib/estadoCuentaPdf";
+
+/** Espacio reservado abajo para el pie (fecha/usuario) sin solapar el RESUMEN (jsPDF usa mm por defecto) */
+const ESTADO_CUENTA_FOOTER_RESERVE_MM = 26;
 
 // Datos de la empresa
 const EMPRESA = {
@@ -54,7 +63,7 @@ function getLogoBase64(): Promise<string> {
 
 // Función para agregar header (sin logo para ahorrar tinta en reportes)
 async function addHeader(doc: jsPDF, titulo: string) {
-  let yPos = 20;
+  const yPos = 20;
 
   // Información de la empresa (sin logo para ahorrar tinta)
   doc.setTextColor(0, 0, 0); // Negro para ahorrar tinta
@@ -81,356 +90,56 @@ async function addHeader(doc: jsPDF, titulo: string) {
 // Función para agregar el footer con información de generación
 function addFooter(doc: jsPDF, usuario?: string | null) {
   const pageCount = doc.getNumberOfPages();
-  
+  const nombreGenerador =
+    usuario && String(usuario).trim() ? String(usuario).trim() : "—";
+
   for (let i = 1; i <= pageCount; i++) {
     doc.setPage(i);
     const pageWidth = doc.internal.pageSize.getWidth();
     const pageHeight = doc.internal.pageSize.getHeight();
-    
-    // Información de generación en la parte inferior
+
     doc.setFontSize(7);
     doc.setFont("helvetica", "normal");
-    doc.setTextColor(100, 100, 100); // Gris
-    
-    const fechaGeneracion = new Date().toLocaleString('es-PY', {
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit'
+    doc.setTextColor(100, 100, 100);
+
+    const fechaGeneracion = new Date().toLocaleString("es-PY", {
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
     });
-    
-    let footerText = `Generado el: ${fechaGeneracion}`;
-    if (usuario) {
-      footerText += ` | Usuario: ${usuario}`;
-    }
-    
-    // Alinear a la izquierda en la parte inferior
-    doc.text(footerText, 20, pageHeight - 10);
-    
-    // Número de página
-    doc.text(`Página ${i} de ${pageCount}`, pageWidth - 20, pageHeight - 10, {
-      align: "right"
+
+    // Dos líneas: fecha de generación y usuario que emitió el documento
+    doc.text(`Generado el: ${fechaGeneracion}`, 20, pageHeight - 14);
+    doc.text(`Generado por: ${nombreGenerador}`, 20, pageHeight - 8);
+
+    doc.text(`Página ${i} de ${pageCount}`, pageWidth - 20, pageHeight - 8, {
+      align: "right",
     });
   }
 }
 
-// Función helper para detectar si estamos en Tauri
-async function detectTauri(): Promise<boolean> {
-  try {
-    if (typeof window === 'undefined') return false;
-
-    // PRIMERO: Verificar hostname y protocolo (más confiable para Tauri 2.0)
-    // En Tauri 2.0, el hostname suele ser 'tauri.localhost'
-    if (window.location.hostname === 'tauri.localhost' ||
-      window.location.protocol === 'tauri:') {
-      logger.debug('Tauri detectado mediante hostname/protocolo', {
-        hostname: window.location.hostname,
-        protocol: window.location.protocol
-      });
-      return true;
-    }
-
-    // SEGUNDO: Verificar __TAURI__ (común en versiones antiguas)
-    if ((window as any).__TAURI__) {
-      logger.debug('Tauri detectado mediante __TAURI__');
-      return true;
-    }
-
-    // TERCERO: Verificar __TAURI_METADATA__ (Tauri 2.0+)
-    if ((window as any).__TAURI_METADATA__) {
-      logger.debug('Tauri detectado mediante __TAURI_METADATA__');
-      return true;
-    }
-
-    // CUARTO: Verificar user agent
-    if (navigator.userAgent.includes('Tauri')) {
-      logger.debug('Tauri detectado mediante userAgent');
-      return true;
-    }
-
-    // Intentar importar una API de Tauri para verificar (más confiable)
-    try {
-      const { invoke } = await import('@tauri-apps/api/core');
-      // Si llegamos aquí, las APIs están disponibles
-      logger.debug('Tauri detectado mediante importación exitosa de APIs');
-      return true;
-    } catch (e) {
-      logger.debug('No se pudo importar APIs de Tauri', { error: e });
-      return false;
-    }
-  } catch (error: any) {
-    logger.debug('Error al detectar Tauri', { error: error?.message });
-    return false;
-  }
-}
-
-// Función helper para previsualizar el PDF (sin descarga automática)
+// Función helper para previsualizar el PDF en un diálogo modal (Tauri y navegador)
 async function previewAndSavePDF(doc: jsPDF, filename: string) {
   logger.info(`Iniciando generación de PDF: ${filename}`);
 
   try {
-    // Verificar si estamos en Tauri de forma más robusta
-    const isTauri = await detectTauri();
-    logger.debug(`Entorno detectado: ${isTauri ? 'Tauri' : 'Web'}`, {
+    const pdfBlob = doc.output('blob');
+    logger.info(`PDF generado exitosamente, tamaño: ${pdfBlob.size} bytes`, {
       filename,
-      hostname: typeof window !== 'undefined' ? window.location.hostname : 'undefined',
-      protocol: typeof window !== 'undefined' ? window.location.protocol : 'undefined',
-      hasTAURI: !!(typeof window !== 'undefined' && (window as any).__TAURI__),
-      hasMETADATA: !!(typeof window !== 'undefined' && (window as any).__TAURI_METADATA__),
-      userAgent: typeof navigator !== 'undefined' ? navigator.userAgent.substring(0, 50) : 'undefined'
+      size: pdfBlob.size,
     });
 
-    // Generar el blob del PDF
-    logger.debug('Generando blob del PDF...');
-    const pdfBlob = doc.output('blob');
-    logger.info(`PDF generado exitosamente, tamaño: ${pdfBlob.size} bytes`, { filename, size: pdfBlob.size });
-
-    // En Tauri, crear una ventana de previsualización con el PDF
-    if (isTauri) {
-      try {
-        logger.debug('Creando ventana de previsualización en Tauri...');
-
-        const { WebviewWindow } = await import('@tauri-apps/api/webviewWindow');
-
-        // Convertir blob a base64 usando FileReader (más eficiente y evita stack overflow)
-        logger.debug('Convirtiendo blob a base64 usando FileReader...');
-        const base64 = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onloadend = () => {
-            if (typeof reader.result === 'string') {
-              // Remover el prefijo "data:application/pdf;base64,"
-              const base64String = reader.result.split(',')[1] || reader.result;
-              logger.debug('Blob convertido a base64 exitosamente', { base64Length: base64String.length });
-              resolve(base64String);
-            } else {
-              logger.error('Error: reader.result no es string', { resultType: typeof reader.result });
-              reject(new Error('Error al convertir blob a base64'));
-            }
-          };
-          reader.onerror = (error) => {
-            logger.error('Error en FileReader', { error });
-            reject(error);
-          };
-          reader.readAsDataURL(pdfBlob);
-        });
-        
-        const pdfDataUrl = `data:application/pdf;base64,${base64}`;
-        logger.debug('PDF data URL creado, creando HTML...', {
-          base64Length: base64.length
-        });
-
-        // Crear HTML simple solo con el PDF, sin toolbar personalizada
-        // El visor de PDF nativo ya tiene sus propios controles
-        const htmlContent = `
-<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="UTF-8">
-  <title>Previsualización: ${filename}</title>
-  <style>
-    * { margin: 0; padding: 0; box-sizing: border-box; }
-    html, body {
-      width: 100%;
-      height: 100%;
-      overflow: hidden;
-    }
-    iframe {
-      width: 100%;
-      height: 100%;
-      border: none;
-    }
-  </style>
-</head>
-<body>
-  <iframe src="${pdfDataUrl}" width="100%" height="100%"></iframe>
-</body>
-</html>`;
-
-        // Usar data URL directamente para evitar problemas de permisos con archivos
-        // Convertir HTML a data URL
-        const htmlDataUrl = 'data:text/html;charset=utf-8,' + encodeURIComponent(htmlContent);
-
-        logger.debug('Creando WebviewWindow con data URL...', {
-          htmlDataUrlLength: htmlDataUrl.length
-        });
-
-        // Crear ventana desde data URL (no requiere permisos de archivos)
-        // Usar un ID único para la ventana
-        const windowId = `pdf-preview-${Date.now()}`;
-
-        logger.debug('Creando WebviewWindow...', { windowId, htmlDataUrlLength: htmlDataUrl.length });
-
-        const webview = new WebviewWindow(windowId, {
-          url: htmlDataUrl,
-          title: `Previsualización: ${filename}`,
-          width: 1000,
-          height: 800,
-          center: true,
-          resizable: true,
-          minimizable: true,
-          maximizable: true,
-          closable: true,
-          decorations: true,
-          transparent: false,
-          alwaysOnTop: false,
-          visible: true // Asegurar que la ventana sea visible
-        });
-
-        logger.debug('WebviewWindow creado, esperando eventos...', { windowId });
-
-        // En Tauri 2.0, WebviewWindow es en sí mismo una ventana, no tiene getWindow()
-        // Esperar a que la ventana esté lista y asegurarse de que sea visible
-        webview.once('tauri://created', async () => {
-          logger.debug('Evento tauri://created recibido, mostrando ventana...', { windowId });
-          try {
-            // En Tauri 2.0, usar directamente el webview
-            await webview.show();
-            await webview.setFocus();
-            logger.info('✓ Ventana mostrada y enfocada exitosamente', { windowId });
-          } catch (e: any) {
-            logger.error('Error al mostrar ventana después de created', { windowId, error: e?.message, stack: e?.stack });
-          }
-        });
-
-        // También escuchar el evento de error
-        webview.once('tauri://error', (error) => {
-          logger.error('Error al crear ventana', { windowId, error });
-        });
-
-        // Limpiar recursos cuando se cierra la ventana
-        webview.once('tauri://close-requested', () => {
-          logger.debug('Ventana cerrada, limpiando recursos', { windowId });
-          // Los recursos se limpiarán automáticamente cuando la ventana se cierre
-          // pero podemos forzar la limpieza del blob si es necesario
-          try {
-            // El blob ya está en el data URL, se limpiará cuando la ventana se cierre
-            logger.debug('Recursos de ventana marcados para limpieza', { windowId });
-          } catch (cleanupError) {
-            logger.warn('Error al limpiar recursos de ventana', { windowId, error: cleanupError });
-          }
-        });
-
-        // Intentar mostrar inmediatamente (puede que la ventana ya esté lista)
-        try {
-          // Esperar un poco para que la ventana se cree
-          await new Promise(resolve => setTimeout(resolve, 100));
-          // En Tauri 2.0, usar directamente el webview
-          await webview.show();
-          await webview.setFocus();
-          logger.debug('Ventana mostrada inmediatamente', { windowId });
-        } catch (e: any) {
-          logger.debug('No se pudo mostrar ventana inmediatamente, esperando evento created', { windowId, error: e?.message });
-        }
-
-        logger.info(`✓ Ventana de previsualización creada para: ${filename}`, { filename });
-
-        return;
-      } catch (error: any) {
-        logger.error(`Error al crear ventana de previsualización en Tauri: ${error?.message || error}`, {
-          filename,
-          error: error?.toString(),
-          stack: error?.stack
-        });
-        // No continuar con método web si estamos en Tauri, solo mostrar error
-        throw error;
-      }
-    }
-
-    // Método para Web: crear URL del blob y abrir/descargar
-    logger.debug('Usando método web para abrir PDF...');
-    const pdfUrl = URL.createObjectURL(pdfBlob);
-    logger.debug(`URL del blob creada: ${pdfUrl.substring(0, 50)}...`);
-
-    // Si detectamos que estamos en Tauri pero el método anterior falló, 
-    // intentar crear ventana de Tauri directamente como último recurso
-    if (window.location.hostname === 'tauri.localhost' ||
-      window.location.protocol === 'tauri:' ||
-      navigator.userAgent.includes('Tauri')) {
-      logger.warn('Detección falló pero parece estar en Tauri, intentando crear ventana directamente...');
-      try {
-        const { WebviewWindow } = await import('@tauri-apps/api/webviewWindow');
-        const { invoke } = await import('@tauri-apps/api/core');
-        const { path } = await import('@tauri-apps/api/path');
-
-        // Guardar PDF temporal
-        const tempDir = await path.tempDir();
-        const tempFilePath = await path.join(tempDir, `preview_${Date.now()}_${filename}`);
-        
-        // Convertir blob a base64 usando FileReader (más eficiente)
-        const base64 = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onloadend = () => {
-            if (typeof reader.result === 'string') {
-              const base64String = reader.result.split(',')[1] || reader.result;
-              resolve(base64String);
-            } else {
-              reject(new Error('Error al convertir blob a base64'));
-            }
-          };
-          reader.onerror = reject;
-          reader.readAsDataURL(pdfBlob);
-        });
-
-        await invoke('plugin:fs|write_file', {
-          path: tempFilePath,
-          contents: base64,
-          options: { encoding: 'base64' }
-        });
-
-        // Crear ventana simple con el PDF
-        const webview = new WebviewWindow(`pdf-preview-${Date.now()}`, {
-          url: pdfUrl,
-          title: `Previsualización: ${filename}`,
-          width: 1000,
-          height: 800,
-          center: true,
-        });
-
-        logger.info('✓ Ventana de Tauri creada como último recurso', { filename });
-        return;
-      } catch (fallbackError: any) {
-        logger.error('Error en fallback de Tauri', { error: fallbackError?.message });
-        // Continuar con método web normal
-      }
-    }
-
-    // Intentar abrir en nueva ventana
-    logger.debug('Intentando abrir PDF en nueva ventana...');
-    const newWindow = window.open(pdfUrl, '_blank');
-
-    if (newWindow) {
-      logger.info(`PDF abierto exitosamente en nueva ventana`, { filename });
-
-      // Limpiar URL después de un tiempo
-      setTimeout(() => {
-        URL.revokeObjectURL(pdfUrl);
-        logger.debug('URL del blob revocada');
-      }, 1000);
-    } else {
-      logger.warn(`No se pudo abrir ventana nueva (posible bloqueador de popups)`, { filename });
-
-      // Intentar descarga directa como fallback
-      logger.debug('Intentando descarga directa como fallback...');
-      const link = document.createElement('a');
-      link.href = pdfUrl;
-      link.download = filename;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      logger.info(`PDF descargado directamente como fallback`, { filename });
-
-      // Limpiar URL después de un tiempo
-      setTimeout(() => {
-        URL.revokeObjectURL(pdfUrl);
-        logger.debug('URL del blob revocada');
-      }, 1000);
-    }
-  } catch (error: any) {
-    logger.error(`Error al generar/abrir PDF: ${error.message}`, {
+    const { openPdfPreview } = await import("@/store/pdfPreviewStore");
+    openPdfPreview(pdfBlob, filename);
+  } catch (error: unknown) {
+    const err = error as Error;
+    console.error("[SGA PDF] Error al generar/abrir PDF:", err?.message ?? error, error);
+    logger.error(`Error al generar/abrir PDF: ${err.message}`, {
       filename,
-      error: error.toString(),
-      stack: error.stack
+      error: String(error),
+      stack: err.stack,
     });
     throw error;
   }
@@ -466,7 +175,7 @@ export async function generarReporteTablaPDF(opciones: OpcionesReporteTablaPDF) 
   const useLandscape = columnas.length > 6;
   const doc = new jsPDF(useLandscape ? "landscape" : "portrait");
 
-  let yPos = await addHeader(doc, titulo);
+  const yPos = await addHeader(doc, titulo);
 
   const headRow = columnas.map((c) => c.headerName);
   const body = rows.map((row) =>
@@ -661,7 +370,7 @@ export async function generarContratoVenta(datosVenta: any) {
   doc.text("EL VENDEDOR", 45, yPos);
   doc.text("LA COMPRADORA", 130, yPos);
 
-  const usuario = datos.usuario || datos.usuarioGenerador || '';
+  const usuario = datosVenta.usuario || datosVenta.usuarioGenerador || '';
   addFooter(doc, usuario);
 
   previewAndSavePDF(doc, `Contrato_${datosVenta.numeroVenta}.pdf`);
@@ -754,7 +463,7 @@ export async function generarReporteSaldoPorFraccion(datos: any) {
     `Saldo_Fraccion_${(datos.fraccion || "fraccion")
       .toString()
       .replace(/\s+/g, "_")}_${format(
-        new Date(datos.fechaCorte || new Date()),
+      parseLocalDate(datos.fechaCorte) || new Date(),
         "ddMMyyyy"
       )}.pdf`
   );
@@ -805,13 +514,13 @@ export async function generarPlanPagosPDF(datos: any) {
     }
 
     return [
-      c.numero_cuota,
+      String(c.numero_cuota ?? ""),
       fechaDisplay,
       formatCurrency(c.capital || 0),
       formatCurrency(c.interes || 0),
       formatCurrency(c.iva || 0),
       formatCurrency(c.total || 0),
-      c.estado || "Pendiente"
+      String(c.estado ?? "Pendiente"),
     ];
   });
 
@@ -958,18 +667,49 @@ export async function generarEstadoCuenta(datos: any) {
 
   let yPos = await addHeader(doc, "Estado de cuenta");
 
+  /** Desde cobranzas (venta completa) o desde reportes (cuotas ya mapeadas) */
+  let filasTabla: ReturnType<typeof mapearFilasParaPdfEstadoCuenta>;
+  let nombreClientePdf: string;
+  let cuentaPdf: string;
+  let ventaPdf: string;
+  let manzanaPdf: string;
+  let lotePdf: string;
+
+  if (datos.ventaData && datos.cliente) {
+    const cab = cabeceraEstadoCuentaDesdeVenta(datos.ventaData, datos.cliente);
+    nombreClientePdf = cab.nombreCliente;
+    cuentaPdf = cab.cuenta;
+    ventaPdf = cab.numeroVenta;
+    manzanaPdf = cab.manzana;
+    lotePdf = cab.lote;
+    const raw = construirFilasEstadoCuentaDesdeVenta(datos.ventaData);
+    filasTabla = mapearFilasParaPdfEstadoCuenta(raw);
+  } else {
+    const c = datos.cliente;
+    nombreClientePdf =
+      typeof c === "string"
+        ? c
+        : [c?.nombre, c?.apellido].filter(Boolean).join(" ").trim() || c?.nombre || "—";
+    cuentaPdf = datos.cuenta ?? datos.numeroVenta ?? "";
+    ventaPdf = datos.numeroVenta ?? datos.cuenta ?? "";
+    manzanaPdf = datos.manzana != null && datos.manzana !== undefined ? String(datos.manzana) : "";
+    lotePdf = datos.lote != null && datos.lote !== undefined ? String(datos.lote) : "";
+    filasTabla = mapearFilasParaPdfEstadoCuenta(datos.cuotas || []);
+  }
+
   // Información del cliente
   doc.setFontSize(10);
-  doc.text(`Cliente: ${datos.cliente.nombre}`, 20, yPos);
-  doc.text(`Cuenta: ${datos.numeroVenta}`, 120, yPos);
+  doc.text(`Cliente: ${nombreClientePdf}`, 20, yPos);
+  doc.text(`Cuenta: ${cuentaPdf || "—"}`, 120, yPos);
   yPos += 6;
-  doc.text(`Venta: ${datos.numeroVenta}`, 20, yPos);
-  doc.text(`Manzana: ${datos.manzana}  Lote: ${datos.lote}`, 120, yPos);
+  doc.text(`Venta: ${ventaPdf || "—"}`, 20, yPos);
+  doc.text(`Manzana: ${manzanaPdf || "—"}  Lote: ${lotePdf || "—"}`, 120, yPos);
   yPos += 10;
 
-  // Tabla de cuotas
+  // Tabla de cuotas (margen inferior para no invadir al pie del documento)
   autoTable(doc, {
     startY: yPos,
+    margin: { bottom: ESTADO_CUENTA_FOOTER_RESERVE_MM },
     head: [
       [
         "Cuota",
@@ -983,11 +723,11 @@ export async function generarEstadoCuenta(datos: any) {
         "Saldo",
       ],
     ],
-    body: datos.cuotas.map((c: any) => {
-      const estado = c.estado || (c.fechaPago ? 'Pagada' : 'Pendiente');
+    body: filasTabla.map((c) => {
+      const estado = c.estado || (c.fechaPago && c.fechaPago !== "-" ? "Pagada" : "Pendiente");
       return [
-        c.numero,
-        c.mes,
+        String(c.numero ?? ""),
+        c.mes ?? "—",
         formatCurrency(c.importe),
         formatCurrency(c.interes),
         formatCurrency(c.iva || 0),
@@ -1005,33 +745,54 @@ export async function generarEstadoCuenta(datos: any) {
     },
   });
 
-  // Agregar totales
+  // Agregar totales (nueva página si no cabe el bloque RESUMEN sobre el pie)
+  const pageH = doc.internal.pageSize.getHeight();
   const finalY = (doc as any).lastAutoTable?.finalY || yPos + 20;
-  let totalY = finalY + 10;
+  const resumenBlockMm = 48;
+  let totalY: number;
+  if (finalY + 10 + resumenBlockMm > pageH - ESTADO_CUENTA_FOOTER_RESERVE_MM) {
+    doc.addPage();
+    totalY = 20;
+  } else {
+    totalY = finalY + 10;
+  }
 
-  // Calcular totales usando el estado de cada cuota
-  const cuotasPagadas = datos.cuotas.filter((c: any) => {
-    const estado = c.estado || (c.fechaPago ? 'Pagada' : 'Pendiente');
-    return estado === 'Pagada';
+  const cuotasPagadas = filasTabla.filter((c) => {
+    const estado = c.estado || (c.fechaPago && c.fechaPago !== "-" ? "Pagada" : "Pendiente");
+    return estado === "Pagada";
   });
 
-  const cuotasPendientes = datos.cuotas.filter((c: any) => {
-    const estado = c.estado || (c.fechaPago ? 'Pagada' : 'Pendiente');
-    return estado !== 'Pagada';
+  const cuotasPendientes = filasTabla.filter((c) => {
+    const estado = c.estado || (c.fechaPago && c.fechaPago !== "-" ? "Pagada" : "Pendiente");
+    return estado !== "Pagada";
   });
 
-  // Usar totales del backend si están disponibles, sino calcular
+  const totalPagadoDesdeVenta =
+    datos.ventaData && datos.total_pagado === undefined
+      ? calcularTotalPagadoDesdeVenta(datos.ventaData)
+      : undefined;
+
+  /** Con plan completo (pagadas + pendientes), los importes del resumen son solo pendientes */
+  const completo = !!(datos.ventaData && datos.ventaData.estado_cuenta_completo);
+  const filasBaseResumen = completo ? cuotasPendientes : filasTabla;
+
   const totales = {
-    totalImporte: datos.cuotas.reduce((sum: number, c: any) => sum + (c.importe || 0), 0),
-    totalInteres: datos.cuotas.reduce((sum: number, c: any) => sum + (c.interes || 0), 0),
-    totalIva: datos.cuotas.reduce((sum: number, c: any) => sum + (c.iva || 0), 0),
-    totalCuotas: datos.cuotas.reduce((sum: number, c: any) => sum + (c.total || 0), 0),
-    totalPagado: datos.total_pagado !== undefined
-      ? datos.total_pagado
-      : cuotasPagadas.reduce((sum: number, c: any) => sum + (c.total || 0), 0),
-    totalAdeudado: datos.total_adeudado !== undefined
-      ? datos.total_adeudado
-      : cuotasPendientes.reduce((sum: number, c: any) => sum + (c.saldo || c.total || 0), 0)
+    totalImporte: filasBaseResumen.reduce((sum, c) => sum + (c.importe || 0), 0),
+    totalInteres: filasBaseResumen.reduce((sum, c) => sum + (c.interes || 0), 0),
+    totalIva: filasBaseResumen.reduce((sum, c) => sum + (c.iva || 0), 0),
+    totalCuotas: filasBaseResumen.reduce((sum, c) => sum + (c.total || 0), 0),
+    totalPagado:
+      datos.total_pagado !== undefined
+        ? datos.total_pagado
+        : completo
+          ? cuotasPagadas.reduce((sum, c) => sum + (c.total || 0), 0)
+          : totalPagadoDesdeVenta !== undefined
+            ? totalPagadoDesdeVenta
+            : cuotasPagadas.reduce((sum, c) => sum + (c.total || 0), 0),
+    totalAdeudado:
+      datos.total_adeudado !== undefined
+        ? datos.total_adeudado
+        : cuotasPendientes.reduce((sum, c) => sum + (c.saldo || c.total || 0), 0),
   };
 
   doc.setFontSize(9);
@@ -1057,9 +818,10 @@ export async function generarEstadoCuenta(datos: any) {
   doc.text(`Total Adeudado: ${formatCurrency(totales.totalAdeudado)}`, 25, totalY);
   doc.setTextColor(COLORS.text);
 
-  const usuario = datos.usuario || datos.usuarioGenerador || '';
+  const usuario = datos.usuario || datos.usuarioGenerador || "";
   addFooter(doc, usuario);
-  previewAndSavePDF(doc, `Estado_Cuenta_${datos.cliente.nombre.replace(/\s+/g, '_')}.pdf`);
+  const safeNombreArchivo = (nombreClientePdf || "cliente").replace(/\s+/g, "_");
+  previewAndSavePDF(doc, `Estado_Cuenta_${safeNombreArchivo}.pdf`);
 }
 
 // Generar Planilla de Caja
@@ -1073,7 +835,7 @@ export async function generarPlanillaCaja(cierre: CierreCaja, cobranzas: Pago[])
   doc.setFont("helvetica", "bold");
   doc.text(`Planilla N°: ${cierre.numeroPlanilla}`, 20, yPos);
   doc.text(
-    `Fecha de Cierre: ${format(new Date(cierre.fechaCierre), "dd/MM/yyyy")}`,
+    `Fecha de Cierre: ${format(parseLocalDate(cierre.fechaCierre) || new Date(cierre.fechaCierre), "dd/MM/yyyy")}`,
     120,
     yPos
   );
@@ -1088,7 +850,7 @@ export async function generarPlanillaCaja(cierre: CierreCaja, cobranzas: Pago[])
   // Tabla de cobranzas
   const tableData = cobranzas.map((pago, index) => [
     (index + 1).toString(),
-    format(new Date(pago.fecha), "dd/MM/yyyy"),
+    format(parseLocalDate(pago.fecha) || new Date(pago.fecha), "dd/MM/yyyy"),
     pago.clienteNombre || `Cliente ${pago.clienteId || ""}`,
     pago.numeroVenta || `Venta ${pago.ventaId || ""}`,
     pago.concepto || "",
@@ -1162,15 +924,10 @@ export async function generarPlanillaCaja(cierre: CierreCaja, cobranzas: Pago[])
   const usuario = cierre.usuarioNombre || '';
   addFooter(doc, usuario);
 
-  // Abrir PDF en nueva ventana en lugar de solo descargarlo
-  const pdfBlob = doc.output('blob');
-  const pdfUrl = URL.createObjectURL(pdfBlob);
-  window.open(pdfUrl, '_blank');
-
-  // También ofrecer descarga
-  previewAndSavePDF(doc,
+  await previewAndSavePDF(
+    doc,
     `Planilla_Caja_${cierre.numeroPlanilla}_${format(
-      new Date(cierre.fechaCierre),
+      parseLocalDate(cierre.fechaCierre) || new Date(cierre.fechaCierre),
       "ddMMyyyy"
     )}.pdf`
   );
@@ -1810,10 +1567,10 @@ export async function generarCobranzasRealizadas(datos: any) {
   if (datos.fechaDesde && datos.fechaHasta) {
     // Formatear fechas si vienen en formato ISO
     const fechaDesde = datos.fechaDesde.includes('T')
-      ? format(new Date(datos.fechaDesde), 'dd/MM/yyyy')
+      ? format(parseLocalDate(datos.fechaDesde) || new Date(datos.fechaDesde), 'dd/MM/yyyy')
       : datos.fechaDesde;
     const fechaHasta = datos.fechaHasta.includes('T')
-      ? format(new Date(datos.fechaHasta), 'dd/MM/yyyy')
+      ? format(parseLocalDate(datos.fechaHasta) || new Date(datos.fechaHasta), 'dd/MM/yyyy')
       : datos.fechaHasta;
     doc.text(`Período: ${fechaDesde} al ${fechaHasta}`, 20, yPos);
   }
@@ -1895,10 +1652,10 @@ export async function generarRendicionPropietario(datos: any) {
   doc.setFontSize(10);
   // Formatear fechas si vienen en formato ISO
   const fechaDesde = datos.fechaDesde?.includes('T')
-    ? format(new Date(datos.fechaDesde), 'dd/MM/yyyy')
+      ? format(parseLocalDate(datos.fechaDesde) || new Date(datos.fechaDesde), 'dd/MM/yyyy')
     : datos.fechaDesde || '';
   const fechaHasta = datos.fechaHasta?.includes('T')
-    ? format(new Date(datos.fechaHasta), 'dd/MM/yyyy')
+      ? format(parseLocalDate(datos.fechaHasta) || new Date(datos.fechaHasta), 'dd/MM/yyyy')
     : datos.fechaHasta || '';
   
   // Mostrar información de la fracción si está disponible
@@ -2089,7 +1846,7 @@ export async function generarClientesPorFraccion(datos: any) {
 // Generar reporte: Consulta de Fracciones
 export async function generarConsultaFracciones(datos: any) {
   const doc = new jsPDF("landscape");
-  let yPos = await addHeader(doc, "Consulta de Fracciones");
+  const yPos = await addHeader(doc, "Consulta de Fracciones");
 
   const tableData = (datos.fracciones || []).map((f: any) => [
     f.nombre || '',

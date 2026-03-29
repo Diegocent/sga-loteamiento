@@ -1,7 +1,7 @@
 // Generador de contratos personalizados usando HTML renderizado (preserva estilos CSS)
 import html2canvas from "html2canvas";
 import jsPDF from "jspdf";
-import { formatCurrency } from "./utils";
+import { formatCurrency, parseLocalDate } from "./utils";
 import { format } from "date-fns";
 import { apiService } from "@/services/api";
 import logoImage from "@/assets/logo.png";
@@ -21,7 +21,9 @@ function reemplazarVariables(texto: string, datosVenta: any, numeroContrato: str
   const articuloMin = cliente.sexo === "F" ? "la" : "el";
   
   // Fecha de venta
-  const fechaVenta = datosVenta.fecha ? new Date(datosVenta.fecha) : new Date();
+  const fechaVenta = datosVenta.fecha
+    ? (parseLocalDate(datosVenta.fecha) || new Date(datosVenta.fecha))
+    : new Date();
   const dia = fechaVenta.getDate();
   const meses = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
   const mes = meses[fechaVenta.getMonth()];
@@ -87,7 +89,7 @@ function reemplazarVariables(texto: string, datosVenta: any, numeroContrato: str
     .replace(/\{finca_madre\}/g, fraccion.numero_finca || fraccion.finca_madre || "[Número de Finca Madre]")
     .replace(/\{distrito\}/g, fraccion.distrito || "[Distrito]")
     .replace(/\{resolucion_municipal\}/g, fraccion.resolucion_municipal || "[Número de Resolución]")
-    .replace(/\{fecha_resolucion\}/g, fraccion.fecha_resolucion ? format(new Date(fraccion.fecha_resolucion), "dd/MM/yyyy") : "[Fecha de Resolución]")
+    .replace(/\{fecha_resolucion\}/g, fraccion.fecha_resolucion ? format(parseLocalDate(fraccion.fecha_resolucion) || new Date(fraccion.fecha_resolucion), "dd/MM/yyyy") : "[Fecha de Resolución]")
     .replace(/\{cuenta_catastral\}/g, cuentaCatastral)
     .replace(/\{superficie\}/g, superficieFormato)
     .replace(/\{limites_linderos\}/g, limitesTexto)
@@ -202,7 +204,7 @@ export async function generarContratoPersonalizado(
   }
 
   // Obtener número de contrato de la venta (ya asignado al crear la venta)
-  let numeroContrato = datosVenta.numeroContrato || datosVenta.numero_contrato || datosVenta.numeroVenta || "N/A";
+  const numeroContrato = datosVenta.numeroContrato || datosVenta.numero_contrato || datosVenta.numeroVenta || "N/A";
 
   // Crear un contenedor HTML temporal para renderizar el contrato
   const container = document.createElement('div');
@@ -291,35 +293,34 @@ export async function generarContratoPersonalizado(
     container.appendChild(parteFinalDiv);
   }
 
-  // Firmas
+  // Firmas: las 3 en la misma línea (una fila), sin línea extra encima
   const firmasDiv = document.createElement('div');
-  firmasDiv.style.marginTop = '50px';
-  firmasDiv.style.paddingTop = '20px';
-  firmasDiv.style.borderTop = '1px solid #000';
+  firmasDiv.style.marginTop = '30px';
   firmasDiv.style.display = 'grid';
   firmasDiv.style.gridTemplateColumns = '1fr 1fr 1fr';
   firmasDiv.style.gap = '20px';
-  
+  firmasDiv.style.alignItems = 'end';
+
   const firmas = ['VENDEDOR', 'ADMINISTRADORA', 'COMPRADOR'];
   firmas.forEach((firma) => {
     const firmaDiv = document.createElement('div');
     firmaDiv.style.textAlign = 'center';
-    
+
     const lineaDiv = document.createElement('div');
     lineaDiv.style.borderBottom = '1px solid #000';
-    lineaDiv.style.marginBottom = '5px';
-    lineaDiv.style.height = '40px';
-    
+    lineaDiv.style.height = '36px';
+    lineaDiv.style.marginBottom = '4px';
+
     const textoDiv = document.createElement('div');
     textoDiv.style.fontWeight = 'bold';
     textoDiv.style.fontSize = '8pt';
     textoDiv.textContent = firma;
-    
+
     firmaDiv.appendChild(lineaDiv);
     firmaDiv.appendChild(textoDiv);
     firmasDiv.appendChild(firmaDiv);
   });
-  
+
   container.appendChild(firmasDiv);
 
   // Agregar el contenedor al DOM temporalmente (necesario para html2canvas)
@@ -452,12 +453,10 @@ export async function generarContratoPersonalizado(
       }
     }
 
-    // Guardar PDF
-    // Solo previsualizar (sin descarga automática)
-    const pdfBlob = pdf.output('blob');
-    const pdfUrl = URL.createObjectURL(pdfBlob);
-    window.open(pdfUrl, '_blank');
-    // NO descargar automáticamente - el usuario puede descargar desde la previsualización
+    // Guardar PDF — vista previa en diálogo modal (misma ventana)
+    const pdfBlob = pdf.output("blob");
+    const { openPdfPreview } = await import("@/store/pdfPreviewStore");
+    openPdfPreview(pdfBlob, `Contrato_${numeroContrato}.pdf`);
     
     // Limpiar: remover el contenedor del DOM
     if (container.parentNode) {

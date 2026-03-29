@@ -13,6 +13,8 @@ export function RegistroVenta() {
   const [showForm, setShowForm] = useState(false)
   const [viewMode, setViewMode] = useState<"create" | "view" | "edit">("create")
   const [selectedVenta, setSelectedVenta] = useState<any>(null)
+  /** Fuerza remount del formulario para no arrastrar plan de pagos / cuotas_preview entre aperturas */
+  const [formMountKey, setFormMountKey] = useState(0)
 
   // Obtener todos los permisos de ventas
   const permisosVentas = obtenerPermisosPantalla("ventas")
@@ -33,6 +35,7 @@ export function RegistroVenta() {
     setShowForm(false)
     setSelectedVenta(null)
     setViewMode("create")
+    setFormMountKey((k) => k + 1)
   }
 
   // Mostrar loading mientras verificamos permisos
@@ -58,13 +61,19 @@ export function RegistroVenta() {
 
       {!showForm ? (
         <VentasTable 
-          onNewVenta={() => setShowForm(true)} 
+          onNewVenta={() => {
+            setSelectedVenta(null)
+            setViewMode("create")
+            setFormMountKey((k) => k + 1)
+            setShowForm(true)
+          }} 
           onViewVenta={handleViewVenta}
           onEditVenta={handleEditVenta}
           permisos={permisosVentas}
         />
       ) : (
         <VentaForm 
+          key={`${formMountKey}-${selectedVenta?.id ?? "nueva"}`}
           mode={viewMode} 
           ventaData={selectedVenta} 
           onClose={handleCloseForm} 
