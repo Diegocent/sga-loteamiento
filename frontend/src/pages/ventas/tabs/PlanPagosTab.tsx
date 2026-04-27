@@ -11,6 +11,19 @@ import { AppDataGrid } from "@/components/AppDataGrid"
 import type { GridColDef } from "@mui/x-data-grid"
 import { useAuthStore } from "@/store/authStore"
 import { generarCuotasPlan, desgloseIvaMontoLinea } from "./planPagosCuotas"
+import { ivaDesdeInteresMoratorio, ivaDesdeMontoLinea70_30 } from "@/lib/ivaCuotas"
+
+/**
+ * Cuotas guardadas antes de G/21 (o G/11) conservan IVA antiguo en BD.
+ * Reexpresa capital e IVA a partir del subtotal programado (capital + iva) de la fila.
+ */
+function normalizarCuotaIvaDesdeBackend(cuota: any, pctIva: number) {
+  const sub = Math.round((Number(cuota.capital) || 0) + (Number(cuota.iva) || 0))
+  if (sub <= 0) return { ...cuota }
+  const iva = Math.round(ivaDesdeMontoLinea70_30(sub, pctIva))
+  const capital = Math.round(sub - iva)
+  return { ...cuota, capital, iva }
+}
 
 interface PlanPagosTabProps {
   data: any
@@ -116,18 +129,23 @@ export function PlanPagosTab({ data, onChange, datosFinancieros, readOnly = fals
   // En modo crear, siempre usar las cuotas generadas localmente
   const cuotasBackend = readOnly ? (data.cuotas || []) : []
 
+  const pctIvaCuotas =
+    Number(datosFinancieros?.ivasCuotas) || Number(data?.iva_porcentaje) || 5
+
   // Calcular interés moratorio para cuotas vencidas del backend
   const cuotasBackendConInteres = cuotasBackend.map((cuota: any) => {
+    const cuotaBase = normalizarCuotaIvaDesdeBackend(cuota, pctIvaCuotas)
+
     // Verificar si la cuota está vencida (por estado o por fecha)
     let estaVencida = false
-    
+
     // Primero verificar por estado
-    if (cuota.estado === 'Vencida') {
+    if (cuotaBase.estado === "Vencida") {
       estaVencida = true
-    } else if (cuota.fecha_vencimiento) {
+    } else if (cuotaBase.fecha_vencimiento) {
       // Si no tiene estado Vencida, verificar por fecha
       try {
-        const fechaVencimiento = new Date(cuota.fecha_vencimiento)
+        const fechaVencimiento = new Date(cuotaBase.fecha_vencimiento)
         if (!isNaN(fechaVencimiento.getTime())) {
           fechaVencimiento.setHours(0, 0, 0, 0)
           const fechaActual = new Date()
@@ -136,37 +154,43 @@ export function PlanPagosTab({ data, onChange, datosFinancieros, readOnly = fals
         }
       } catch (e) {
         // Si hay error parseando la fecha, no calcular interés
-        console.warn('Error parseando fecha de vencimiento:', e)
+        console.warn("Error parseando fecha de vencimiento:", e)
       }
     }
-    
+
     // Si la cuota está vencida y tenemos datos financieros con interés configurado
     if (estaVencida) {
       // Verificar si hay interés configurado (puede venir de datosFinancieros o de la venta en data)
       const cobrarInteres = datosFinancieros?.cobrarInteres || data.cobrar_interes || false
       const porcentajeInteres = datosFinancieros?.porcentajeInteres || data.porcentaje_interes || 0
-      
+
       if (porcentajeInteres > 0) {
-        const capital = Number(cuota.capital) || 0
-        const iva = Number(cuota.iva) || 0
-        const baseInteres = capital + iva  // Calcular sobre capital con IVA
+        const capital = Number(cuotaBase.capital) || 0
+        const iva = Number(cuotaBase.iva) || 0
+        const baseInteres = capital + iva // Calcular sobre capital con IVA
         const interesMoratorio = baseInteres * (porcentajeInteres / 100)
-        const ivaInteres = (datosFinancieros?.ivasSobreIntereses || data.iva_interes) ? (interesMoratorio * 0.10) : 0
-        
+        const ivaInteres =
+          datosFinancieros?.ivasSobreIntereses || data.iva_interes
+            ? ivaDesdeInteresMoratorio(interesMoratorio)
+            : 0
+
         return {
-          ...cuota,
+          ...cuotaBase,
           interes: interesMoratorio,
           iva: iva + ivaInteres,
           total: capital + iva + interesMoratorio + ivaInteres,
-          estado: 'Vencida' // Asegurar que el estado sea Vencida
+          estado: "Vencida", // Asegurar que el estado sea Vencida
         }
       }
     }
-    
+
     // Si no está vencida o no hay interés configurado, mantener interés en 0
+    const cap = Number(cuotaBase.capital) || 0
+    const iv = Number(cuotaBase.iva) || 0
     return {
-      ...cuota,
-      interes: cuota.interes || 0
+      ...cuotaBase,
+      interes: cuotaBase.interes || 0,
+      total: Math.round(cap + iv + (Number(cuotaBase.interes) || 0)),
     }
   })
 
@@ -462,17 +486,13 @@ export function PlanPagosTab({ data, onChange, datosFinancieros, readOnly = fals
           </div>
 
           {!readOnly && !datosFinancieros?.precio && (
-            <p className="text-sm text-amber-600">
-              ⚠️ Complete primero los datos financieros en la pestaña &quot;Datos Generales&quot; (precio del lote) para ver la simulación de cuotas.
-            </p>
+            <p className="text-sm text-amber-600">Indique el precio en Datos generales.</p>
           )}
           {!readOnly &&
             datosFinancieros?.precio > 0 &&
             cuotasAMostrar.length === 0 &&
             (!data.cantidad_cuotas || !data.fecha_inicio) && (
-              <p className="text-sm text-amber-600">
-                Indique cantidad de cuotas, fecha de inicio y día de vencimiento para generar el calendario.
-              </p>
+              <p className="text-sm text-amber-600">Complete cuotas, fecha de inicio y día de vencimiento.</p>
             )}
         </CardContent>
       </Card>

@@ -168,7 +168,7 @@ export function VentaForm({ mode, ventaData, onClose, onSave, permisos }: VentaF
         cuotas_comision: ventaCompleta.cuotas_comision || "",
         cobrar_interes: true,
         porcentaje_interes: ventaCompleta.porcentaje_interes || 0,
-        iva_interes: ventaCompleta.iva_interes || false,
+        iva_interes: ventaCompleta.iva_interes ?? true,
         precio_neto: ventaCompleta.precio_neto || 0,
         anticipo: ventaCompleta.anticipo || 0,
         refuerzo: ventaCompleta.refuerzo || 0,
@@ -214,26 +214,31 @@ export function VentaForm({ mode, ventaData, onClose, onSave, permisos }: VentaF
   }
 
   const handleGuardarClick = () => {
-    // Validar campos requeridos
-    if (!datosGenerales.lote_id) {
-      showNotification("error", "Debe seleccionar un lote")
-      return
-    }
-    if (!datosCliente.id) {
-      showNotification("error", "Debe seleccionar un cliente")
-      return
-    }
-    if (!datosGenerales.vendedor_id) {
-      showNotification("error", "Debe seleccionar un vendedor")
-      return
-    }
-    if (!datosGenerales.plan_comision_id) {
-      showNotification("error", "Debe seleccionar un plan de comisión")
+    const formaPago = watch("formaPago")
+    const precio = Number(watch("precio")) || 0
+    if (precio <= 0) {
+      showNotification("error", "Debe ingresar el precio de venta (debe ser mayor a cero).")
       return
     }
 
-    const formaPago = watch("formaPago")
-    const precio = Number(watch("precio")) || 0
+    // Validar campos requeridos
+    if (!datosGenerales.lote_id) {
+      showNotification("error", "Debe seleccionar un lote en Datos generales.")
+      return
+    }
+    if (!datosCliente.id) {
+      showNotification("error", "Debe seleccionar un cliente en la pestaña Cliente.")
+      return
+    }
+    if (!datosGenerales.vendedor_id) {
+      showNotification("error", "Debe seleccionar un vendedor en Datos generales.")
+      return
+    }
+    if (!datosGenerales.plan_comision_id) {
+      showNotification("error", "Debe seleccionar un plan de comisión en Datos generales.")
+      return
+    }
+
     if (formaPago !== "Contado") {
       const montoEntrega = Number(datosGenerales.monto_entrega) || 0
       const refuerzo = Number(watch("refuerzo")) || 0
@@ -251,13 +256,23 @@ export function VentaForm({ mode, ventaData, onClose, onSave, permisos }: VentaF
         return
       }
       if (!datosPlanPagos.cantidad_cuotas || datosPlanPagos.cantidad_cuotas < 1) {
-        showNotification("error", "Debe configurar el plan de pagos (al menos una cuota)")
+        showNotification("error", "En Plan de pagos: indique la cantidad de cuotas (al menos 1).")
+        return
+      }
+      const fi = String(datosPlanPagos.fecha_inicio || "").trim()
+      if (!fi) {
+        showNotification("error", "En Plan de pagos: indique la fecha de inicio.")
+        return
+      }
+      const diaV = Number(datosPlanPagos.dia_vencimiento)
+      if (!Number.isFinite(diaV) || diaV < 1 || diaV > 31) {
+        showNotification("error", "En Plan de pagos: indique el día de vencimiento (entre 1 y 31).")
         return
       }
     }
     const porcentajeInteres = Number(watch("porcentajeInteres")) || 0
-    if (porcentajeInteres <= 0) {
-      showNotification("error", "Debe seleccionar un porcentaje de interés moratorio")
+    if (formaPago !== "Contado" && porcentajeInteres <= 0) {
+      showNotification("error", "En Datos generales: seleccione el porcentaje de interés moratorio.")
       return
     }
 
@@ -306,7 +321,7 @@ export function VentaForm({ mode, ventaData, onClose, onSave, permisos }: VentaF
         // Datos de intereses
         cobrar_interes: true,
         porcentaje_interes: Number(watch("porcentajeInteres")) || 0,
-        iva_interes: datosGenerales.iva_interes || false,
+        iva_interes: datosGenerales.iva_interes ?? true,
 
         // Plan de pagos: solo cuando es Crédito
         cantidad_cuotas: watch("formaPago") === "Contado" ? 0 : (datosPlanPagos.cantidad_cuotas || 1),
@@ -670,7 +685,7 @@ export function VentaForm({ mode, ventaData, onClose, onSave, permisos }: VentaF
                 aplicarIva: Number(watch("ivasCuotas")) > 0,
                 cobrarInteres: true,
                 porcentajeInteres: Number(watch("porcentajeInteres")) || 0,
-                ivasSobreIntereses: datosGenerales.iva_interes || false,
+                ivasSobreIntereses: datosGenerales.iva_interes ?? true,
               }}
               readOnly={isViewMode} 
             />

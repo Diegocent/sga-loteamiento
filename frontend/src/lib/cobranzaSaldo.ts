@@ -25,3 +25,35 @@ export function saldoTotalOperacion(venta: any): number {
   }
   return sum
 }
+
+/**
+ * Cuota objetivo del adelanto (misma lógica que registrar-multiple en backend):
+ * pendiente/vencida con saldo, no incluida en este cobro; la de menor numero_cuota primero.
+ * Si no hay ninguna fuera del lote (caso raro), fallback: pendientes con n.º > máximo seleccionado.
+ */
+export function getSiguienteCuotaParaAdelanto(
+  ventaCuotas: any[] | undefined,
+  cuotasMensualesEnCobro: { id: number | string; numero_cuota?: number | string }[],
+): { cuota: any; saldo: number } | null {
+  if (!Array.isArray(ventaCuotas) || ventaCuotas.length === 0) return null
+  const idsProcesados = new Set(cuotasMensualesEnCobro.map((c) => c.id))
+  const maxNum = Math.max(0, ...cuotasMensualesEnCobro.map((c) => Number(c.numero_cuota) || 0))
+
+  const pendiente = (c: any) =>
+    c &&
+    (c.estado === "Pendiente" || c.estado === "Vencida") &&
+    (c.saldo === null || c.saldo === undefined || Number(c.saldo) > 0.001)
+
+  let candidatas = ventaCuotas.filter((c) => pendiente(c) && !idsProcesados.has(c.id))
+  candidatas.sort((a, b) => (Number(a.numero_cuota) || 0) - (Number(b.numero_cuota) || 0))
+  if (candidatas.length === 0) {
+    candidatas = ventaCuotas
+      .filter((c) => pendiente(c) && (Number(c.numero_cuota) || 0) > maxNum)
+      .sort((a, b) => (Number(a.numero_cuota) || 0) - (Number(b.numero_cuota) || 0))
+  }
+  const cuota = candidatas[0]
+  if (!cuota) return null
+  const saldoRaw = cuota.saldo !== null && cuota.saldo !== undefined ? cuota.saldo : cuota.total
+  const saldo = Number(saldoRaw) || 0
+  return { cuota, saldo }
+}

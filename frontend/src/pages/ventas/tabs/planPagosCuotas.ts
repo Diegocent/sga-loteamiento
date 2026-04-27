@@ -3,6 +3,8 @@
  * Exportada para tests y para evitar divergencias.
  */
 
+import { ivaDesdeMontoLinea70_30, ivaDesdeInteresMoratorio } from "@/lib/ivaCuotas"
+
 export interface CuotaGeneradaPlan {
   numero_cuota: number
   fecha_vencimiento: string
@@ -43,7 +45,7 @@ function formatFechaISO(date: Date): string {
 
 /**
  * Entrega inicial y refuerzos anuales: mismo criterio que cada cuota del plan —
- * IVA = ivasCuotasPercent% sobre el 30% del monto (base gravada 30/70).
+ * IVA 5%: (30% del monto) / 21; otras alícuotas: 30% × (pct/100).
  * Capital = monto total − IVA (redondeado).
  */
 export function desgloseIvaMontoLinea(montoTotal: number, ivasCuotasPercent: number): {
@@ -54,7 +56,7 @@ export function desgloseIvaMontoLinea(montoTotal: number, ivasCuotasPercent: num
   const m = Math.max(0, Math.round(Number(montoTotal)))
   if (m <= 0) return { capital: 0, iva: 0, total: 0 }
   const pct = Number(ivasCuotasPercent) > 0 ? Number(ivasCuotasPercent) : 5
-  const iva = Math.round(m * 0.3 * (pct / 100))
+  const iva = Math.round(ivaDesdeMontoLinea70_30(m, pct))
   const capital = Math.round(m - iva)
   return { capital, iva, total: m }
 }
@@ -82,8 +84,7 @@ export function generarCuotasPlan(input: GenerarPlanCuotasInput): CuotaGeneradaP
   const base = Math.max(0, capitalParaCuotas)
   const totalBasePorCuota = base / n
 
-  const baseGravada = totalBasePorCuota * 0.3
-  const ivaPorCuota = baseGravada * (ivasCuotasPercent / 100)
+  const ivaPorCuota = ivaDesdeMontoLinea70_30(totalBasePorCuota, ivasCuotasPercent)
   const capitalPorCuota = totalBasePorCuota - ivaPorCuota
 
   const fechaBase = parseFechaLocal(fechaInicio)
@@ -133,7 +134,7 @@ export function generarCuotasPlan(input: GenerarPlanCuotasInput): CuotaGeneradaP
       interesPorCuota = baseInteres * (porcentajeInteresMoratorio / 100)
     }
     const ivaInteres =
-      estaVencida && ivasSobreIntereses && interesPorCuota > 0 ? interesPorCuota * 0.1 : 0
+      estaVencida && ivasSobreIntereses && interesPorCuota > 0 ? ivaDesdeInteresMoratorio(interesPorCuota) : 0
 
     cuotas.push({
       numero_cuota: i,

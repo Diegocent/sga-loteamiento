@@ -108,12 +108,12 @@ export function GestionCobranzas() {
   return (
     <div className="space-y-6">
       {notification.type && (
-        <div className="fixed top-4 right-4 z-50 w-full max-w-sm px-4">
+        <div className="fixed top-4 right-4 z-[200] w-full max-w-sm px-4 pointer-events-none">
           <Alert
             className={
               notification.type === "success"
-                ? "border border-green-600 bg-green-50"
-                : "border border-red-600 bg-red-50"
+                ? "pointer-events-auto border border-green-600 bg-green-50"
+                : "pointer-events-auto border border-red-600 bg-red-50"
             }
             variant="default"
           >

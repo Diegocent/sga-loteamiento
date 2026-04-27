@@ -11,6 +11,8 @@ import { Button } from "@/components/ui/button"
 import { Search } from "lucide-react"
 
 import { apiService } from "@/services/api"
+import { asLotesArrayFromApi, mapLotesFromApi } from "@/pages/catalogos/lotesCatalogMap"
+import { lotePermiteBusquedaCobranza } from "@/lib/loteDisponibilidad"
 
 interface BusquedaRapidaProps {
   onBusquedaExitosa: (cuotas: any[], cliente: any, venta: any) => void
@@ -44,10 +46,16 @@ export function BusquedaRapida({ onBusquedaExitosa, showNotification }: Busqueda
   useEffect(() => {
     async function cargarLotes() {
       if (fraccion) {
+        setLote("")
+        setLoteSeleccionado(null)
+        setManzana("")
         try {
           const lotesData = await apiService.getLotes()
-          const lotesFiltrados = (lotesData as any[]).filter(
-            (lote: any) => lote.fraccion_id === Number.parseInt(fraccion),
+          const raw = mapLotesFromApi(asLotesArrayFromApi(lotesData))
+          const lotesFiltrados = raw.filter(
+            (item: any) =>
+              item.fraccion_id === Number.parseInt(fraccion, 10) &&
+              lotePermiteBusquedaCobranza(item),
           )
           setLotes(lotesFiltrados)
         } catch (error) {
@@ -78,8 +86,16 @@ export function BusquedaRapida({ onBusquedaExitosa, showNotification }: Busqueda
   }, [lote, lotes])
 
   const buscarCuotas = async () => {
-    if (!fraccion || !lote) {
-      showNotification("error", "Debe seleccionar fracción y lote")
+    if (!fraccion && !lote) {
+      showNotification("error", "Seleccione la fracción y el lote para buscar la venta.")
+      return
+    }
+    if (!fraccion) {
+      showNotification("error", "Seleccione la fracción.")
+      return
+    }
+    if (!lote) {
+      showNotification("error", "Seleccione el lote.")
       return
     }
 
@@ -131,7 +147,13 @@ export function BusquedaRapida({ onBusquedaExitosa, showNotification }: Busqueda
 
       // Si no hay venta activa, informar al usuario
       if (!ventaData) {
-        showNotification("error", "No hay venta activa para este lote")
+        const motivo = (respuesta as any)?.motivo
+        showNotification(
+          "error",
+          motivo === "operacion_saldada"
+            ? "Este lote ya tiene la venta totalmente cobrada (finalizada). No hay cuotas pendientes."
+            : "No hay venta activa para este lote",
+        )
         return
       }
 
@@ -247,9 +269,7 @@ export function BusquedaRapida({ onBusquedaExitosa, showNotification }: Busqueda
                 </Button>
           </div>
         </div>
-        <p className="text-sm text-muted-foreground">
-          {loading ? "Buscando..." : "Seleccione fracción y lote para cargar los datos"}
-        </p>
+        {loading ? <p className="text-sm text-muted-foreground">Buscando…</p> : null}
       </CardContent>
     </Card>
   )

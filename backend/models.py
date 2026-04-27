@@ -137,7 +137,7 @@ class Lote(db.Model):
     __table_args__ = (db.UniqueConstraint('manzana_id', 'numero', name='_manzana_lote_uc'),)
     cuenta_catastral = db.Column(db.String(100))
     precio = db.Column(db.Float, nullable=False)
-    estado = db.Column(db.String(50), default='Libre')  # Libre, Vendido, Recuperado, Cancelado, Reservado, Escandaloso
+    estado = db.Column(db.String(50), default='Libre')  # Libre, Vendido, Finalizado (listado), Recuperado, Cancelado, Reservado, Escandaloso
     frente = db.Column(db.Float)
     fondo = db.Column(db.Float)
     lado_a = db.Column(db.Float)
@@ -202,6 +202,9 @@ class Lote(db.Model):
             'fraccion': fraccion_num,
             'fraccion_nombre': fraccion_nombre,
             'fraccion_id': fraccion_id,
+            # Siempre presentes en JSON; listado catalogos rellena con nombre (string vacío si no hay venta).
+            'ultimo_propietario': '',
+            'propietario_cliente_id': None,
         }
 
 class Cliente(db.Model):
@@ -222,7 +225,7 @@ class Cliente(db.Model):
     telefono_particular = db.Column(db.String(20))
     direccion_laboral = db.Column(db.String(255))
     telefono_laboral = db.Column(db.String(20))
-    telefono_movil = db.Column(db.String(20), nullable=False)
+    telefono_movil = db.Column(db.String(20))
     notas = db.Column(db.Text)
     activo = db.Column(db.Boolean, default=True)
     fecha_creacion = db.Column(db.DateTime, default=datetime.utcnow)
@@ -392,7 +395,7 @@ class Venta(db.Model):
     tipo_libreta = db.Column(db.String(50), default='Individual')
     cobrar_interes = db.Column(db.Boolean, default=True)
     porcentaje_interes = db.Column(db.Float, default=0)
-    iva_interes = db.Column(db.Boolean, default=False)
+    iva_interes = db.Column(db.Boolean, default=True)
     cantidad_cuotas = db.Column(db.Integer, default=1)
     fecha_inicio = db.Column(db.Date)
     fecha_primer_refuerzo = db.Column(db.Date)
@@ -499,6 +502,7 @@ class Cuota(db.Model):
     total = db.Column(db.Float, nullable=False)
     estado = db.Column(db.String(50), default='Pendiente')  # Pendiente, Pagada, Vencida
     saldo = db.Column(db.Float)
+    concepto = db.Column(db.String(255), nullable=True)  # Notas / pago adelantado aplicado, etc.
     fecha_creacion = db.Column(db.DateTime, default=datetime.utcnow)
     
     cobranzas = db.relationship('Cobranza', backref='cuota', lazy=True)
@@ -514,7 +518,8 @@ class Cuota(db.Model):
             'iva': self.iva or 0,
             'total': self.total or 0,
             'estado': self.estado,
-            'saldo': self.saldo
+            'saldo': self.saldo,
+            'concepto': self.concepto,
         }
 
 class Cobranza(db.Model):

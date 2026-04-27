@@ -237,7 +237,7 @@ export function FraccionesTab({ catalogos, permisos }: FraccionesTabProps) {
 
       // Mostrar mensaje con los campos faltantes
       const nombresCampos = camposFaltantes.map(c => c.campo).join(", ");
-      showNotification("error", `Los siguientes campos son obligatorios: ${nombresCampos}`, "Campos Obligatorios");
+      showNotification("error", `Falta completar: ${nombresCampos}.`, "Datos incompletos");
       return;
     }
 

@@ -581,6 +581,16 @@ if __name__ == '__main__':
     
     # Importar y ejecutar la aplicación
     from app import create_app, app
+
+    # Diagnóstico: qué archivo de rutas catalogos está usando este proceso (evita backend duplicado/antiguo).
+    try:
+        import importlib.util
+        _spec = importlib.util.find_spec('routes.catalogos')
+        if _spec and getattr(_spec, 'origin', None):
+            logger.info(f"[SGA] routes.catalogos cargado desde: {_spec.origin}")
+            print(f"[SGA] routes.catalogos cargado desde: {_spec.origin}")
+    except Exception:
+        pass
     
     # Crear la aplicación
     flask_app = create_app()

@@ -23,12 +23,10 @@ import {
   FileText,
   Printer,
   Lock,
-  CheckCircle2,
   Plus,
-  AlertCircle,
+  Loader2,
   Check,
   X,
-  Loader2,
 } from "lucide-react";
 import { format } from "date-fns";
 import { es } from "date-fns/locale";
@@ -47,7 +45,6 @@ export function CierreCaja() {
   const { cierres, ultimoCierre, agregarCierre, marcarComoImpreso } =
     useCierreCajaStore();
   const [observaciones, setObservaciones] = useState("");
-  const [mostrarExito, setMostrarExito] = useState(false);
   const [showForm, setShowForm] = useState(false);
   const [cierresData, setCierresData] = useState<any[]>([]);
   const [pendientesResumen, setPendientesResumen] = useState({
@@ -58,8 +55,8 @@ export function CierreCaja() {
   });
   const [loading, setLoading] = useState(false);
   const [confirmCierreOpen, setConfirmCierreOpen] = useState(false);
-  
-  // Notification state for toast
+
+  /** Misma UI y comportamiento que Gestión de Cobranzas (alerta fija arriba a la derecha). */
   const [notification, setNotification] = useState<{
     type: "success" | "error" | null;
     title?: string;
@@ -84,7 +81,6 @@ export function CierreCaja() {
         message: message ?? "",
       });
     }
-    // Auto-hide after 5 seconds
     setTimeout(() => {
       setNotification({ type: null, message: "" });
     }, 5000);
@@ -201,7 +197,7 @@ export function CierreCaja() {
     };
 
     cargarDatos();
-  }, [mostrarExito, permisosCierreCaja.listar, permisosLoading]);
+  }, [permisosCierreCaja.listar, permisosLoading]);
 
   const ejecutarCierre = async () => {
     if (!esAdministrador && !permisosCierreCaja.agregar) {
@@ -236,9 +232,14 @@ export function CierreCaja() {
         impreso: false,
       });
 
-      setMostrarExito(true);
       setObservaciones("");
       setShowForm(false);
+
+      showNotification(
+        "success",
+        `Planilla N° ${nuevoCierre.numero_planilla} generada.`,
+        "Cierre de caja realizado"
+      );
 
       // Recargar datos después de un pequeño delay para asegurar que el backend haya procesado
       setTimeout(async () => {
@@ -256,8 +257,6 @@ export function CierreCaja() {
           // Error al recargar datos
         }
       }, 500);
-
-      setTimeout(() => setMostrarExito(false), 5000);
     } catch (error: unknown) {
       const errorMessage = getApiErrorMessage(error, "Error al ejecutar el cierre de caja");
       showNotification("error", errorMessage);
@@ -328,7 +327,40 @@ export function CierreCaja() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="relative space-y-6">
+      {notification.type && (
+        <div className="fixed top-4 right-4 z-[200] w-full max-w-sm px-4 pointer-events-none">
+          <Alert
+            className={
+              notification.type === "success"
+                ? "pointer-events-auto border border-green-600 bg-green-50"
+                : "pointer-events-auto border border-red-600 bg-red-50"
+            }
+            variant="default"
+          >
+            {notification.type === "success" ? (
+              <Check className="size-4 text-green-700" />
+            ) : (
+              <X className="size-4 text-red-700" />
+            )}
+            <AlertTitle
+              className={
+                notification.type === "success" ? "text-green-700" : "text-red-700"
+              }
+            >
+              {notification.title ??
+                (notification.type === "success" ? "Proceso Completado" : "Error")}
+            </AlertTitle>
+            <AlertDescription
+              className={
+                notification.type === "success" ? "text-green-700" : "text-red-700"
+              }
+            >
+              {notification.message}
+            </AlertDescription>
+          </Alert>
+        </div>
+      )}
       <ConfirmActionDialog
         open={confirmCierreOpen}
         onOpenChange={(open) => {
@@ -341,29 +373,6 @@ export function CierreCaja() {
         loading={loading}
         onConfirm={ejecutarCierre}
       />
-      {notification.type && (
-        <div className="fixed top-4 right-4 z-50 w-full max-w-sm px-4">
-          <Alert
-            className={
-              notification.type === "success"
-                ? "border border-green-600 bg-green-50"
-                : undefined
-            }
-            variant={notification.type === "error" ? "destructive" : "default"}
-          >
-            {notification.type === "success" ? (
-              <Check className="size-4 text-green-700" />
-            ) : (
-              <X className="size-4 text-destructive" />
-            )}
-            <AlertTitle>
-              {notification.title ??
-                (notification.type === "success" ? "Proceso Completado" : "Error")}
-            </AlertTitle>
-            <AlertDescription>{notification.message}</AlertDescription>
-          </Alert>
-        </div>
-      )}
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-3xl font-bold">Cierre de Caja</h1>
@@ -378,16 +387,6 @@ export function CierreCaja() {
           <Lock className="h-4 w-4" />
           <AlertDescription>
             No tiene permiso para realizar cierres de caja. Contacte al administrador para solicitar acceso.
-          </AlertDescription>
-        </Alert>
-      )}
-
-      {mostrarExito && (
-        <Alert className="border-green-500 bg-green-50">
-          <CheckCircle2 className="h-4 w-4 text-green-600" />
-          <AlertDescription className="text-green-600">
-            Cierre de caja realizado exitosamente. Planilla N°{" "}
-            {cierres[cierres.length - 1]?.numeroPlanilla} generada.
           </AlertDescription>
         </Alert>
       )}

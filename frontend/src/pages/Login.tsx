@@ -29,10 +29,19 @@ export function Login() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
+    const u = usuario.trim();
+    if (!u) {
+      setError("Ingrese su usuario.");
+      return;
+    }
+    if (!password) {
+      setError("Ingrese su contraseña.");
+      return;
+    }
     setLoading(true);
 
     try {
-      const success = await login(usuario, password);
+      const success = await login(u, password);
       if (success) {
         navigate("/");
       } else {

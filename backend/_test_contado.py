@@ -54,8 +54,8 @@ with app.app_context():
                 iva_pct = getattr(v, 'iva_porcentaje', 5) or 5
                 print(f"  precio_neto={precio_neto}, iva_pct={iva_pct}")
                 
-                # from routes.cobranzas import _desglose_iva_monto_linea
-                iva_total = precio_neto * 0.30 * (iva_pct / 100.0)
+                from utils.iva_cuotas import iva_linea_70_30
+                iva_total = iva_linea_70_30(precio_neto, iva_pct)
                 capital = precio_neto - iva_total
                 total = precio_neto  # total = capital + iva
                 print(f"  Item contado: capital={capital:.2f}, iva={iva_total:.2f}, total={total:.2f}")

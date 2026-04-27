@@ -16,6 +16,7 @@ import { BackupTab } from "./tabs/BackupTab";
 import { PermisosTab } from "./tabs/PermisosTab";
 import { ContratosTab } from "./tabs/ContratosTab";
 import { PaisesTab } from "./tabs/PaisesTab";
+import { FacturaTab } from "./tabs/FacturaTab";
 
 export function Configuracion() {
   const { user } = useAuthStore();
@@ -99,6 +100,9 @@ export function Configuracion() {
 
     // Permisos - Estructura: pantalla -> nivel -> accion -> boolean
     permisos_pantallas: {} as Record<string, Record<string, Record<string, boolean>>>,
+
+    // Diseño factura preimpresa (bloques desde FacturaTab)
+    layout_factura: [] as unknown[],
   });
 
   // Pantallas disponibles para permisos
@@ -412,17 +416,31 @@ export function Configuracion() {
       )}
 
       <Tabs value={activeTab} onValueChange={setActiveTab}>
-        <TabsList className="grid w-full grid-cols-7">
+        <TabsList className="grid w-full grid-cols-8">
           <TabsTrigger value="deducciones">Deducciones</TabsTrigger>
           <TabsTrigger value="intereses">Intereses</TabsTrigger>
           <TabsTrigger value="numeradores">Numeradores</TabsTrigger>
           <TabsTrigger value="backup">Backup</TabsTrigger>
+          <TabsTrigger value="factura">Factura</TabsTrigger>
           <TabsTrigger value="permisos" disabled={!isAdmin}>
             Permisos
           </TabsTrigger>
           <TabsTrigger value="contratos">Contratos</TabsTrigger>
           <TabsTrigger value="paises">Países</TabsTrigger>
         </TabsList>
+        {/* Factura */}
+        <TabsContent value="factura">
+          <FacturaTab
+            layout={config.layout_factura as any[]}
+            loading={saving || loading}
+            onLayoutChange={(layout) => setConfig((prev) => ({ ...prev, layout_factura: layout }))}
+            onGuardarLayout={async (layout) => {
+              setConfig((prev) => ({ ...prev, layout_factura: layout }));
+              await apiService.updateConfiguracionSistema({ layout_factura: layout });
+              showNotification("success", "Diseño de factura guardado correctamente");
+            }}
+          />
+        </TabsContent>
 
         {/* Deducciones */}
         <TabsContent value="deducciones">

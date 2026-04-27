@@ -12,12 +12,14 @@ import { Separator } from "@/components/ui/separator"
 import { formatCurrency, formatNumber } from "@/lib/utils"
 import { apiService } from "@/services/api"
 import { showNotification } from "@/lib/notification"
+import { asLotesArrayFromApi, mapLotesFromApi } from "@/pages/catalogos/lotesCatalogMap"
+import { loteDisponibleParaNuevaVenta } from "@/lib/loteDisponibilidad"
 
 interface DatosGeneralesTabProps {
   data: any
   /** setDatosGenerales: permite actualización funcional para no perder campos al fusionar */
   onChange: Dispatch<SetStateAction<any>>
-  register: any
+  register?: any
   watch: any
   setValue: any
   readOnly?: boolean
@@ -26,7 +28,6 @@ interface DatosGeneralesTabProps {
 export function DatosGeneralesTab({
   data,
   onChange,
-  register,
   watch,
   setValue,
   readOnly = false,
@@ -99,9 +100,12 @@ export function DatosGeneralesTab({
       if (data.fraccion_id) {
         try {
           const lotesData = await apiService.getLotes()
-          const lotesFiltrados = (lotesData as any[]).filter(
-            (lote: any) => lote.fraccion_id === Number.parseInt(data.fraccion_id),
-          )
+          const raw = mapLotesFromApi(asLotesArrayFromApi(lotesData))
+          const lotesFiltrados = raw.filter((lote: any) => {
+            if (lote.fraccion_id !== Number.parseInt(data.fraccion_id, 10)) return false
+            if (readOnly) return true
+            return loteDisponibleParaNuevaVenta(lote)
+          })
           setLotes(lotesFiltrados)
         } catch (error) {
           // Error handling
@@ -112,7 +116,7 @@ export function DatosGeneralesTab({
       }
     }
     cargarLotes()
-  }, [data.fraccion_id])
+  }, [data.fraccion_id, readOnly])
 
   // Cargar datos del lote (en modo crear o ver)
   useEffect(() => {
@@ -174,25 +178,16 @@ export function DatosGeneralesTab({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data.lote_id, lotes, setValue, readOnly])
 
-  // Autocompletar comisión cuando se selecciona plan
+  // Sincronizar % y cuotas del plan (sin importe: en crédito la comisión depende de qué cuotas cobran; ver reportes)
   useEffect(() => {
     if (data.plan_comision_id && !readOnly) {
       const plan = planesComision.find((p: any) => p.id.toString() === data.plan_comision_id)
       if (plan) {
         setValue("porcentajeComision", plan.porcentaje || 0)
-        setValue("importeComision", precioNeto * ((plan.porcentaje || 0) / 100))
         setValue("cuotasComision", plan.cuotas || "")
       }
     }
-  }, [data.plan_comision_id, planesComision, precioNeto, setValue, readOnly])
-
-  // Actualizar importe comisión cuando cambia precio neto
-  useEffect(() => {
-    if (data.plan_comision_id) {
-      const porcentaje = watch("porcentajeComision") || 0
-      setValue("importeComision", precioNeto * (porcentaje / 100))
-    }
-  }, [precioNeto, data.plan_comision_id, watch, setValue])
+  }, [data.plan_comision_id, planesComision, setValue, readOnly])
 
   useEffect(() => {
     const actual = Number(watch("porcentajeInteres")) || 0
@@ -248,11 +243,12 @@ export function DatosGeneralesTab({
                   if (readOnly) return // No permitir cambios en modo readOnly
                   
                   const loteSeleccionado = lotes.find((l: any) => l.id.toString() === value)
-                  
-                  // Validar que el lote no esté vendido
-                  if (loteSeleccionado && loteSeleccionado.estado && 
-                      loteSeleccionado.estado.toLowerCase() === "vendido") {
-                    showNotification("error", "Este lote no se encuentra disponible. Ya fue vendido.", "Lote No Disponible")
+                  if (loteSeleccionado && !loteDisponibleParaNuevaVenta(loteSeleccionado)) {
+                    showNotification(
+                      "error",
+                      "Este lote no está disponible (vendido o venta ya saldada / finalizada).",
+                      "Lote no disponible",
+                    )
                     return
                   }
                   
@@ -270,13 +266,8 @@ export function DatosGeneralesTab({
                 </SelectTrigger>
                 <SelectContent>
                   {lotes.map((l: any) => (
-                    <SelectItem 
-                      key={l.id} 
-                      value={l.id.toString()}
-                      disabled={l.estado?.toLowerCase() === "vendido"}
-                      className={l.estado?.toLowerCase() === "vendido" ? "text-muted-foreground line-through" : ""}
-                    >
-                      Mz. {l.manzana} - Lote {l.numero} {l.estado?.toLowerCase() === "vendido" ? "(Vendido)" : ""}
+                    <SelectItem key={l.id} value={l.id.toString()}>
+                      Mz. {l.manzana} - Lote {l.numero}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -363,9 +354,6 @@ export function DatosGeneralesTab({
                   onChange={(value) => setValue("precio", value)}
                 />
               )}
-              <p className="text-xs text-muted-foreground">
-                Precio total acordado del lote (IVA incluido en este monto). No se suma IVA adicional aquí.
-              </p>
             </div>
 
             <div className="space-y-2">
@@ -434,17 +422,11 @@ export function DatosGeneralesTab({
                     </SelectContent>
                   </Select>
                 </div>
-                <p className="text-xs text-muted-foreground">
-                  Para el plan de pagos, reportes y facturación: IVA = {watch("ivasCuotas") || 5}% sobre el 30% del monto de cada cuota (regla 70/30).
-                </p>
               </div>
 
               <div className="space-y-2">
                 <Label htmlFor="precioNeto">Total operación</Label>
                 <Input id="precioNeto" value={formatCurrency(precioNeto)} readOnly className="font-semibold" />
-                <p className="text-xs text-muted-foreground">
-                  Precio menos descuento. Coincide con el monto total de venta; no incluye sumas extra de IVA ni intereses.
-                </p>
               </div>
             </div>
           )}
@@ -469,7 +451,6 @@ export function DatosGeneralesTab({
                       }
                     />
                   )}
-                  <p className="text-xs text-muted-foreground">N.º de pagos de refuerzo (ej. 2 = dos años). Las cuotas se calculan sobre: total − entrega − (refuerzo anual × esta cantidad).</p>
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="refuerzo">Refuerzo anual (a fin de año)</Label>
@@ -483,7 +464,6 @@ export function DatosGeneralesTab({
                       onChange={(value) => setValue("refuerzo", value)}
                     />
                   )}
-                  <p className="text-xs text-muted-foreground">Monto que se paga a fin de año (Refuerzo 1, 2, 3…). Se genera factura por cada uno.</p>
                 </div>
               </div>
 
@@ -500,7 +480,6 @@ export function DatosGeneralesTab({
                       onChange={(value) => onChange((prev: any) => ({ ...prev, monto_entrega: value }))}
                     />
                   )}
-                  <p className="text-xs text-muted-foreground">Se descuenta del total a cobrar y figura antes de la cuota 1. Se genera factura al cobrarlo.</p>
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="fechaEntrega">Fecha de entrega</Label>
@@ -598,21 +577,6 @@ export function DatosGeneralesTab({
               </Select>
             </div>
           </div>
-
-          <div className="grid grid-cols-3 gap-4">
-            <div className="space-y-2">
-              <Label htmlFor="porcentajeComision">% Comisión</Label>
-              <Input id="porcentajeComision" value={formatNumber(watch("porcentajeComision") || 0)} readOnly />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="importeComision">Importe Comisión</Label>
-              <Input id="importeComision" value={formatCurrency(watch("importeComision") || 0)} readOnly />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="cuotasComision">Cuotas Comisión</Label>
-              <Input id="cuotasComision" placeholder="1-2-3 (cuotas individuales)" {...register("cuotasComision")} readOnly={readOnly} />
-            </div>
-          </div>
         </CardContent>
       </Card>
 
@@ -675,7 +639,7 @@ export function DatosGeneralesTab({
             <div className="flex items-center space-x-2 ml-1">
               <Checkbox
                 id="ivasSobreIntereses"
-                checked={!!data.iva_interes}
+                checked={data.iva_interes ?? true}
                 onCheckedChange={(checked) => {
                   onChange((prev: any) => ({
                     ...prev,
@@ -685,7 +649,7 @@ export function DatosGeneralesTab({
                 }}
                 disabled={readOnly}
               />
-              <Label htmlFor="ivasSobreIntereses">IVA sobre intereses (10% adicional)</Label>
+              <Label htmlFor="ivasSobreIntereses">IVA sobre intereses</Label>
             </div>
           </div>
         </CardContent>

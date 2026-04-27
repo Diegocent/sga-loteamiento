@@ -17,6 +17,7 @@ import {
 import { Search } from "lucide-react"
 import { apiService } from "@/services/api"
 import { getApiErrorMessage } from "@/lib/apiError"
+import { showNotification } from "@/lib/notification"
 import {
   Dialog,
   DialogContent,
@@ -48,6 +49,7 @@ export function DatosClienteTab({ data, onChange, readOnly = false }: DatosClien
     estado_civil: "",
     sexo: "",
     titulo: "",
+    ciudad: "",
     direccion_particular: "",
     telefono_particular: "",
     direccion_laboral: "",
@@ -127,26 +129,41 @@ export function DatosClienteTab({ data, onChange, readOnly = false }: DatosClien
 
   const guardarNuevoCliente = async () => {
     try {
-      if (!nuevoCliente.nombre || !nuevoCliente.cedula) {
-        alert("Debe completar los campos obligatorios: Nombre y C.I. Nº.")
+      const nombreOk = String(nuevoCliente.nombre || "").trim()
+      const cedulaOk = String(nuevoCliente.cedula || "").trim()
+      if (!nombreOk && !cedulaOk) {
+        showNotification("error", "Indique el nombre y el número de cédula del cliente.")
+        return
+      }
+      if (!nombreOk) {
+        showNotification("error", "Indique el nombre del cliente.")
+        return
+      }
+      if (!cedulaOk) {
+        showNotification("error", "Indique el número de cédula (C.I.) del cliente.")
         return
       }
 
+      const o = (v: unknown) => {
+        const t = String(v ?? "").trim()
+        return t || null
+      }
       const payload = {
-        nombre: nuevoCliente.nombre,
-        apellido: nuevoCliente.apellido || "",
-        cedula: nuevoCliente.cedula,
+        nombre: nombreOk,
+        apellido: String(nuevoCliente.apellido || "").trim(),
+        cedula: cedulaOk,
         fecha_nacimiento: nuevoCliente.fecha_nacimiento || null,
         pais: nuevoCliente.pais || null,
         estado_civil: nuevoCliente.estado_civil || null,
         sexo: nuevoCliente.sexo || null,
-        titulo: nuevoCliente.titulo || null,
-        direccion_particular: nuevoCliente.direccion_particular || null,
-        telefono_particular: nuevoCliente.telefono_particular || null,
-        direccion_laboral: nuevoCliente.direccion_laboral || null,
-        telefono_laboral: nuevoCliente.telefono_laboral || null,
-        telefono_movil: nuevoCliente.telefono_movil || null,
-        notas: nuevoCliente.notas || null,
+        titulo: o(nuevoCliente.titulo),
+        ciudad: o(nuevoCliente.ciudad),
+        direccion_particular: o(nuevoCliente.direccion_particular),
+        telefono_particular: o(nuevoCliente.telefono_particular),
+        direccion_laboral: o(nuevoCliente.direccion_laboral),
+        telefono_laboral: o(nuevoCliente.telefono_laboral),
+        telefono_movil: o(nuevoCliente.telefono_movil),
+        notas: o(nuevoCliente.notas),
       }
 
       const clienteCreado = await apiService.createCliente(payload)
@@ -167,6 +184,7 @@ export function DatosClienteTab({ data, onChange, readOnly = false }: DatosClien
         estado_civil: "",
         sexo: "",
         titulo: "",
+        ciudad: "",
         direccion_particular: "",
         telefono_particular: "",
         direccion_laboral: "",
@@ -177,7 +195,7 @@ export function DatosClienteTab({ data, onChange, readOnly = false }: DatosClien
       setBusqueda("")
     } catch (error: unknown) {
       const backendMessage = getApiErrorMessage(error, "No se pudo guardar el cliente.")
-      alert(`Error al guardar el cliente: ${backendMessage}`)
+      showNotification("error", `No se pudo guardar el cliente: ${backendMessage}`)
     }
   }
 
@@ -223,9 +241,6 @@ export function DatosClienteTab({ data, onChange, readOnly = false }: DatosClien
                   <Search className="h-4 w-4" />
                 </Button>
               </div>
-              <p className="text-xs text-muted-foreground">
-                Presione Enter o haga clic en buscar. Si el cliente no existe, se abrirá un formulario para crearlo.
-              </p>
             </>
           ) : null}
 
@@ -284,7 +299,7 @@ export function DatosClienteTab({ data, onChange, readOnly = false }: DatosClien
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-3 gap-4">
                 <div className="space-y-2">
                   <Label>Sexo</Label>
                   <RadioGroup
@@ -304,6 +319,10 @@ export function DatosClienteTab({ data, onChange, readOnly = false }: DatosClien
                       <Label htmlFor="femenino">Femenino</Label>
                     </div>
                   </RadioGroup>
+                </div>
+                <div className="space-y-2">
+                  <Label>Ciudad</Label>
+                  <Input value={data.ciudad || ""} readOnly />
                 </div>
                 <div className="space-y-2">
                   <Label>Título</Label>
@@ -462,7 +481,18 @@ export function DatosClienteTab({ data, onChange, readOnly = false }: DatosClien
                       </SelectContent>
                     </Select>
                   </div>
-                  <div className="space-y-2 col-span-2">
+                  <div className="space-y-2">
+                    <Label htmlFor="modalCiudadCliente">
+                      Ciudad <span className="text-muted-foreground font-normal">(opcional)</span>
+                    </Label>
+                    <Input
+                      id="modalCiudadCliente"
+                      placeholder="Ciudad o localidad"
+                      value={nuevoCliente.ciudad || ""}
+                      onChange={(e) => setNuevoCliente({ ...nuevoCliente, ciudad: e.target.value })}
+                    />
+                  </div>
+                  <div className="space-y-2">
                     <Label htmlFor="modalTituloCliente">Título</Label>
                     <Input
                       id="modalTituloCliente"
@@ -483,7 +513,9 @@ export function DatosClienteTab({ data, onChange, readOnly = false }: DatosClien
               <CardContent className="space-y-4">
                 <div className="grid grid-cols-2 gap-4">
                   <div className="space-y-2">
-                    <Label htmlFor="modalDireccionParticular">Dirección particular</Label>
+                    <Label htmlFor="modalDireccionParticular">
+                      Dirección particular <span className="text-muted-foreground font-normal">(opcional)</span>
+                    </Label>
                     <Input
                       id="modalDireccionParticular"
                       placeholder="Calle y número"
@@ -492,7 +524,9 @@ export function DatosClienteTab({ data, onChange, readOnly = false }: DatosClien
                     />
                   </div>
                   <div className="space-y-2">
-                    <Label htmlFor="modalTelefonoParticular">Teléfono particular</Label>
+                    <Label htmlFor="modalTelefonoParticular">
+                      Teléfono particular <span className="text-muted-foreground font-normal">(opcional)</span>
+                    </Label>
                     <Input
                       id="modalTelefonoParticular"
                       placeholder="(021) 123-456"
@@ -504,7 +538,9 @@ export function DatosClienteTab({ data, onChange, readOnly = false }: DatosClien
 
                 <div className="grid grid-cols-2 gap-4">
                   <div className="space-y-2">
-                    <Label htmlFor="modalDireccionLaboral">Dirección laboral</Label>
+                    <Label htmlFor="modalDireccionLaboral">
+                      Dirección laboral <span className="text-muted-foreground font-normal">(opcional)</span>
+                    </Label>
                     <Input
                       id="modalDireccionLaboral"
                       placeholder="Dirección de trabajo"
@@ -513,7 +549,9 @@ export function DatosClienteTab({ data, onChange, readOnly = false }: DatosClien
                     />
                   </div>
                   <div className="space-y-2">
-                    <Label htmlFor="modalTelefonoLaboral">Teléfono laboral</Label>
+                    <Label htmlFor="modalTelefonoLaboral">
+                      Teléfono laboral <span className="text-muted-foreground font-normal">(opcional)</span>
+                    </Label>
                     <Input
                       id="modalTelefonoLaboral"
                       placeholder="(021) 654-321"
@@ -524,7 +562,9 @@ export function DatosClienteTab({ data, onChange, readOnly = false }: DatosClien
                 </div>
 
                 <div className="space-y-2">
-                  <Label htmlFor="modalTelefonoMovil">Teléfono móvil</Label>
+                  <Label htmlFor="modalTelefonoMovil">
+                    Teléfono móvil <span className="text-muted-foreground font-normal">(opcional)</span>
+                  </Label>
                   <Input
                     id="modalTelefonoMovil"
                     placeholder="0981-123456"

@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest"
 import { generarCuotasPlan, desgloseIvaMontoLinea } from "./planPagosCuotas"
+import { ivaDesdeMontoLinea70_30, ivaDesdeInteresMoratorio } from "@/lib/ivaCuotas"
 
 describe("generarCuotasPlan", () => {
   it("genera N cuotas con capital e IVA (regla 70/30 sobre total por cuota)", () => {
@@ -16,8 +17,7 @@ describe("generarCuotasPlan", () => {
     })
     expect(cuotas).toHaveLength(n)
     const totalPorCuota = capitalParaCuotas / n
-    const baseGravada = totalPorCuota * 0.3
-    const ivaEsperado = baseGravada * 0.05
+    const ivaEsperado = ivaDesdeMontoLinea70_30(totalPorCuota, 5)
     const capitalEsperado = totalPorCuota - ivaEsperado
     expect(cuotas[0].numero_cuota).toBe(1)
     expect(cuotas[0].capital).toBe(Math.round(capitalEsperado))
@@ -98,12 +98,28 @@ describe("generarCuotasPlan", () => {
 })
 
 describe("desgloseIvaMontoLinea (entrega / refuerzo)", () => {
-  it("IVA = 5% del 30% del monto; capital = resto", () => {
+  it("IVA 5% = (30% del monto) / 21; capital = resto", () => {
     const monto = 1_000_000
     const { capital, iva, total } = desgloseIvaMontoLinea(monto, 5)
-    const ivaEsp = Math.round(monto * 0.3 * 0.05)
+    const ivaEsp = Math.round(ivaDesdeMontoLinea70_30(monto, 5))
     expect(iva).toBe(ivaEsp)
     expect(capital + iva).toBe(monto)
     expect(total).toBe(monto)
+  })
+
+  it("IVA 10% = (30% del monto) / 11; capital = resto", () => {
+    const monto = 1_100_000
+    const { capital, iva, total } = desgloseIvaMontoLinea(monto, 10)
+    const ivaEsp = Math.round(ivaDesdeMontoLinea70_30(monto, 10))
+    expect(iva).toBe(ivaEsp)
+    expect(capital + iva).toBe(monto)
+    expect(total).toBe(monto)
+  })
+})
+
+describe("ivaDesdeInteresMoratorio", () => {
+  it("IVA sobre interés = interés / 10", () => {
+    expect(ivaDesdeInteresMoratorio(1000)).toBe(100)
+    expect(ivaDesdeInteresMoratorio(0)).toBe(0)
   })
 })

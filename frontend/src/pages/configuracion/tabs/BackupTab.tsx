@@ -160,9 +160,6 @@ export function BackupTab({ config, onConfigChange, onEjecutarBackup, onRestaura
             onChange={(e) => onConfigChange({ ubicacion_backup: e.target.value })}
             placeholder="Dejar vacío para usar carpeta de instalación"
           />
-          <p className="text-xs text-muted-foreground">
-            Si se deja vacío, se usará la carpeta de instalación de la aplicación
-          </p>
         </div>
         <div className="flex items-center space-x-2">
           <Checkbox
@@ -290,16 +287,6 @@ export function BackupTab({ config, onConfigChange, onEjecutarBackup, onRestaura
             )}
           </div>
           
-          {config.backup_automatico === 'manual' && estadoTarea?.existe && (
-            <p className="text-xs text-muted-foreground mt-2">
-              Cambie la frecuencia a "Diario", "Semanal" o "Mensual" para poder actualizar el horario
-            </p>
-          )}
-          {estadoTarea?.existe && (
-            <p className="text-xs text-muted-foreground mt-2">
-              Si al actualizar horario aparece un error de permisos, cierre la aplicación y ejecútela como administrador (clic derecho en el icono → Ejecutar como administrador). Solo aplica a la versión instalada.
-            </p>
-          )}
         </div>
 
         {/* Nota informativa */}

@@ -146,11 +146,9 @@ export function ClientesTab({ catalogos, permisos }: ClientesTabProps) {
       { campo: "Nombre", valor: formFields.nombre, id: "nombreCliente", tab: "general" },
       { campo: "Apellido", valor: formFields.apellido, id: "apellidoCliente", tab: "general" },
       { campo: "C.I.", valor: formFields.cedula, id: "ciCliente", tab: "general" },
-      { campo: "Fecha de Nacimiento", valor: formFields.fechaNacimiento, id: "fechaNacimiento", tab: "general" },
       { campo: "País", valor: clientePais, id: "paisCliente", tab: "general" },
       { campo: "Estado Civil", valor: clienteEstadoCivil, id: "estadoCivil", tab: "general" },
       { campo: "Sexo", valor: clienteSexo, id: "sexoCliente", tab: "general" },
-      { campo: "Ciudad", valor: formFields.ciudad, id: "ciudadCliente", tab: "general" },
     ];
 
     const errores = camposObligatorios.filter(c => !c.valor || c.valor.toString().trim() === "");
@@ -164,11 +162,15 @@ export function ClientesTab({ catalogos, permisos }: ClientesTabProps) {
         setActiveFormTab(primerError.tab);
       }
 
-      showNotification("error", `Campos obligatorios vacíos: ${errores.map(e => e.campo).join(", ")}`);
+      showNotification("error", `Falta completar: ${errores.map((e) => e.campo).join(", ")}.`);
       return;
     }
     setFieldErrors(new Set());
 
+    const optStr = (s: string) => {
+      const t = (s || "").trim();
+      return t === "" ? null : t;
+    };
     const payload = {
       nombre: formFields.nombre.trim(),
       apellido: formFields.apellido.trim(),
@@ -177,12 +179,12 @@ export function ClientesTab({ catalogos, permisos }: ClientesTabProps) {
       pais: clientePais,
       estado_civil: clienteEstadoCivil,
       sexo: clienteSexo,
-      ciudad: formFields.ciudad.trim(),
-      direccion_particular: formFields.direccionParticular.trim(),
-      telefono_particular: formFields.telefonoParticular.trim(),
-      direccion_laboral: formFields.direccionLaboral.trim(),
-      telefono_laboral: formFields.telefonoLaboral.trim(),
-      telefono_movil: formFields.telefonoMovil.trim(),
+      ciudad: optStr(formFields.ciudad),
+      direccion_particular: optStr(formFields.direccionParticular),
+      telefono_particular: optStr(formFields.telefonoParticular),
+      direccion_laboral: optStr(formFields.direccionLaboral),
+      telefono_laboral: optStr(formFields.telefonoLaboral),
+      telefono_movil: optStr(formFields.telefonoMovil),
       titulo: formFields.titulo.trim(),
       notas: formFields.notas.trim(),
     };
@@ -313,7 +315,7 @@ export function ClientesTab({ catalogos, permisos }: ClientesTabProps) {
                       />
                     </div>
                     <div className="space-y-2">
-                      <Label htmlFor="fechaNacimiento">Fecha de Nacimiento <span className="text-red-500">*</span></Label>
+                      <Label htmlFor="fechaNacimiento">Fecha de Nacimiento <span className="text-muted-foreground font-normal">(opcional)</span></Label>
                       <Input
                         id="fechaNacimiento"
                         type="date"
@@ -382,7 +384,9 @@ export function ClientesTab({ catalogos, permisos }: ClientesTabProps) {
                   </div>
 
                   <div className="space-y-2">
-                    <Label htmlFor="ciudadCliente">Ciudad <span className="text-red-500">*</span></Label>
+                    <Label htmlFor="ciudadCliente">
+                      Ciudad <span className="text-muted-foreground font-normal">(opcional)</span>
+                    </Label>
                     <Input
                       id="ciudadCliente"
                       placeholder="Asunción"
@@ -415,7 +419,7 @@ export function ClientesTab({ catalogos, permisos }: ClientesTabProps) {
                 </CardHeader>
                 <CardContent className="grid grid-cols-2 gap-4">
                   <div className="space-y-2">
-                    <Label htmlFor="direccionParticular">Dirección Particular</Label>
+                    <Label htmlFor="direccionParticular">Dirección particular <span className="text-muted-foreground font-normal">(opcional)</span></Label>
                     <Input
                       id="direccionParticular"
                       placeholder="Calle y Número"
@@ -425,7 +429,7 @@ export function ClientesTab({ catalogos, permisos }: ClientesTabProps) {
                     />
                   </div>
                   <div className="space-y-2">
-                    <Label htmlFor="telefonoParticular">Teléfono Particular</Label>
+                    <Label htmlFor="telefonoParticular">Teléfono particular <span className="text-muted-foreground font-normal">(opcional)</span></Label>
                     <Input
                       id="telefonoParticular"
                       placeholder="021-123456"
@@ -435,7 +439,7 @@ export function ClientesTab({ catalogos, permisos }: ClientesTabProps) {
                     />
                   </div>
                   <div className="space-y-2">
-                    <Label htmlFor="direccionLaboral">Dirección Laboral</Label>
+                    <Label htmlFor="direccionLaboral">Dirección laboral <span className="text-muted-foreground font-normal">(opcional)</span></Label>
                     <Input
                       id="direccionLaboral"
                       placeholder="Calle y Número"
@@ -445,7 +449,7 @@ export function ClientesTab({ catalogos, permisos }: ClientesTabProps) {
                     />
                   </div>
                   <div className="space-y-2">
-                    <Label htmlFor="telefonoLaboral">Teléfono Laboral</Label>
+                    <Label htmlFor="telefonoLaboral">Teléfono laboral <span className="text-muted-foreground font-normal">(opcional)</span></Label>
                     <Input
                       id="telefonoLaboral"
                       placeholder="021-123456"
@@ -455,7 +459,7 @@ export function ClientesTab({ catalogos, permisos }: ClientesTabProps) {
                     />
                   </div>
                   <div className="space-y-2">
-                    <Label htmlFor="telefonoMovil">Teléfono Móvil</Label>
+                    <Label htmlFor="telefonoMovil">Teléfono móvil <span className="text-muted-foreground font-normal">(opcional)</span></Label>
                     <Input
                       id="telefonoMovil"
                       placeholder="0981-123456"

@@ -2,6 +2,11 @@ from flask import Blueprint, request, jsonify
 from models import db, Cobranza, Venta, Cliente, CierreCaja, Cuota, Vendedor, Lote, Fraccion, Manzana, HistorialVenta
 from auth import token_required
 from utils.permisos import permiso_required
+from utils.iva_cuotas import (
+    iva_interes_moratorio,
+    iva_linea_70_30_int_guaranies,
+    normalizar_capital_iva_subtotal,
+)
 from datetime import datetime, date, timedelta
 from sqlalchemy import func, and_, or_
 import re
@@ -14,6 +19,72 @@ logging.basicConfig(
     datefmt='%Y-%m-%d %H:%M:%S'
 )
 logger = logging.getLogger(__name__)
+
+
+def _totales_cuotas_atrasadas_venta(venta, cuotas_atrasadas, fecha_corte_mora):
+    """Capital e IVA base normalizados (mismo criterio que plan de pagos) + mora hasta fecha_corte_mora."""
+    iva_pct = int(round(float(getattr(venta, 'iva_porcentaje', None) or 5)))
+    importe_cuotas = 0.0
+    iva_cuotas = 0.0
+    intereses = 0.0
+    if venta.cobrar_interes and venta.porcentaje_interes is not None:
+        porcentaje_interes = float(venta.porcentaje_interes or 0)
+    else:
+        porcentaje_interes = 0.0
+    for c in cuotas_atrasadas:
+        cap, iva_b = normalizar_capital_iva_subtotal(c.capital, c.iva, iva_pct)
+        importe_cuotas += cap
+        iva_cuotas += iva_b
+        if (
+            porcentaje_interes > 0
+            and c.fecha_vencimiento
+            and fecha_corte_mora
+            and c.fecha_vencimiento < fecha_corte_mora
+        ):
+            intereses += (cap + iva_b) * (porcentaje_interes / 100)
+    iva_intereses = (
+        iva_interes_moratorio(intereses)
+        if getattr(venta, 'iva_interes', True) and intereses > 0
+        else 0.0
+    )
+    total_deuda = importe_cuotas + iva_cuotas + intereses + iva_intereses
+    return importe_cuotas, iva_cuotas, intereses, iva_intereses, total_deuda
+
+
+def _importe_cuota_vencimiento_cuadro(cuota, venta, fecha_corte_mora):
+    """Fila cuota para consulta-vencimientos / presupuesto; mora si vencimiento < fecha_corte_mora."""
+    if cuota.estado == 'Pagada':
+        return (
+            float(cuota.capital or 0),
+            float(cuota.iva or 0),
+            float(cuota.interes or 0),
+            float(cuota.total or 0),
+        )
+    iva_pct = int(round(float(getattr(venta, 'iva_porcentaje', None) or 5)))
+    cap, iva_b = normalizar_capital_iva_subtotal(cuota.capital, cuota.iva, iva_pct)
+    cap = float(cap)
+    iva_b = float(iva_b)
+    interes = 0.0
+    iva = iva_b
+    if (
+        getattr(venta, 'cobrar_interes', True)
+        and cuota.estado in ('Pendiente', 'Vencida')
+        and cuota.fecha_vencimiento
+        and fecha_corte_mora
+        and cuota.fecha_vencimiento < fecha_corte_mora
+        and venta.porcentaje_interes is not None
+    ):
+        pct = float(venta.porcentaje_interes or 0)
+        if pct > 0:
+            base = cap + iva_b
+            interes = base * (pct / 100)
+            if getattr(venta, 'iva_interes', True):
+                iva = iva_b + iva_interes_moratorio(interes)
+            else:
+                iva = iva_b
+    total = cap + iva + interes
+    return cap, iva, interes, total
+
 
 reportes_bp = Blueprint('reportes', __name__, url_prefix='/api/reportes')
 
@@ -182,8 +253,9 @@ def clientes_atrasados(current_user):
         venta = cuota.venta
         cliente = venta.cliente
         lote = venta.lote
-        
-        if cliente.id not in clientes_dict:
+        clave = (cliente.id, venta.id)
+
+        if clave not in clientes_dict:
             # Obtener última cuota pagada
             ult_cuota_pagada = Cuota.query.join(Cobranza, Cuota.id == Cobranza.cuota_id).filter(
                 Cuota.venta_id == venta.id,
@@ -210,17 +282,12 @@ def clientes_atrasados(current_user):
                 Cuota.fecha_vencimiento < fecha_corte_obj,
                 Cuota.estado.in_(['Pendiente', 'Vencida'])
             ).all()
-            
-            importe_cuotas = sum(c.capital or 0 for c in cuotas_atrasadas)
-            iva_cuotas = sum(c.iva or 0 for c in cuotas_atrasadas)
-            intereses = sum(c.interes or 0 for c in cuotas_atrasadas)
-            # Calcular IVA sobre intereses si aplica
-            iva_intereses = 0
-            if venta.iva_interes and intereses > 0:
-                iva_intereses = intereses * 0.10  # Siempre 10%
-            total_deuda = importe_cuotas + iva_cuotas + intereses + iva_intereses
-            
-            clientes_dict[cliente.id] = {
+
+            importe_cuotas, iva_cuotas, intereses, iva_intereses, total_deuda = _totales_cuotas_atrasadas_venta(
+                venta, cuotas_atrasadas, fecha_corte_obj
+            )
+
+            clientes_dict[clave] = {
                 'manzana': str(lote.manzana.numero) if lote and lote.manzana else '',
                 'lote': str(lote.numero) if lote else '',
                 'cliente': f"{cliente.nombre} {cliente.apellido}",
@@ -236,12 +303,12 @@ def clientes_atrasados(current_user):
                 'totalDeuda': total_deuda,
                 'observacion': ''
             }
-        
+
         # Actualizar días de atraso máximo
         dias_atraso = (fecha_corte_obj - cuota.fecha_vencimiento).days
-        if dias_atraso > clientes_dict[cliente.id]['atraso']:
-            clientes_dict[cliente.id]['atraso'] = dias_atraso
-    
+        if dias_atraso > clientes_dict[clave]['atraso']:
+            clientes_dict[clave]['atraso'] = dias_atraso
+
     return jsonify(list(clientes_dict.values())), 200
 
 @reportes_bp.route('/comision-vendedores', methods=['GET'])
@@ -857,26 +924,9 @@ def clientes_reclamo(current_user):
             ).all()
             total_pagado = sum(float(c.total_cobrado or 0) for c in cobranzas_cuotas) + sum(float(c.total_cobrado or 0) for c in cobranzas_extra)
             
-            importe_cuotas = sum(float(c.capital or 0) for c in cuotas_atrasadas)
-            iva_cuotas = sum(float(c.iva or 0) for c in cuotas_atrasadas)
-            
-            # Calcular intereses moratorios para cuotas vencidas
-            # El interés se calcula sobre (capital + iva) según el porcentaje de la venta
-            intereses = 0
-            if venta.cobrar_interes and venta.porcentaje_interes is not None:
-                porcentaje_interes = float(venta.porcentaje_interes or 0)
-                if porcentaje_interes > 0:
-                    for cuota_atrasada in cuotas_atrasadas:
-                        capital = float(cuota_atrasada.capital or 0)
-                        iva_cuota = float(cuota_atrasada.iva or 0)
-                        base_interes = capital + iva_cuota
-                        interes_moratorio = base_interes * (porcentaje_interes / 100)
-                        intereses += interes_moratorio
-            
-            iva_intereses = 0
-            if venta.iva_interes and intereses > 0:
-                iva_intereses = intereses * 0.10  # Siempre 10%
-            total_deuda = importe_cuotas + iva_cuotas + intereses + iva_intereses
+            importe_cuotas, iva_cuotas, intereses, iva_intereses, total_deuda = _totales_cuotas_atrasadas_venta(
+                venta, cuotas_atrasadas, fecha_corte_obj
+            )
             
             # Solo incluir clientes que realmente tengan deuda pendiente
             # Verificar que haya cuotas atrasadas con monto > 0
@@ -1032,6 +1082,10 @@ def ventas_periodo(current_user):
         cliente_nombre = f"{venta.cliente.nombre} {venta.cliente.apellido}" if venta.cliente else ''
         vendedor_nombre = venta.vendedor.nombre if venta.vendedor else ''
         
+        base_precio = int(round(float(venta.precio or 0)))
+        iva_pct_v = int(round(float(getattr(venta, 'iva_porcentaje', None) or 5)))
+        iva_venta = float(iva_linea_70_30_int_guaranies(base_precio, iva_pct_v))
+
         ventas_data.append({
             'fecha': venta.fecha.strftime('%d/%m/%Y'),
             'numeroVenta': venta.numero_venta,
@@ -1042,7 +1096,7 @@ def ventas_periodo(current_user):
             'vendedor': vendedor_nombre,
             'precio': venta.precio or 0,
             'descuento': (venta.precio or 0) * ((venta.descuento_porcentaje or 0) / 100),
-            'iva': (venta.precio_neto or venta.precio or 0) * ((venta.iva_porcentaje or 0) / 100),
+            'iva': iva_venta,
             'precioNeto': venta.precio_neto or venta.precio or 0,
             'cantidadCuotas': venta.cantidad_cuotas or 0,
             'formaPago': venta.forma_pago or ''
@@ -1419,11 +1473,8 @@ def consulta_vencimientos(current_user):
         # Calcular mora (días de atraso)
         mora = max(0, (fecha_corte - cuota.fecha_vencimiento).days) if cuota.fecha_vencimiento else 0
         
-        importe = cuota.capital or 0
-        iva = cuota.iva or 0
-        interes = cuota.interes or 0
-        total = cuota.total or 0
-        
+        importe, iva, interes, total = _importe_cuota_vencimiento_cuadro(cuota, venta, fecha_corte)
+
         vencimientos_data.append({
             'vencimiento': cuota.fecha_vencimiento.strftime('%d/%m/%Y') if cuota.fecha_vencimiento else '',
             'cuota': cuota.numero_cuota,
@@ -1640,7 +1691,7 @@ def rendicion_propietario(current_user):
         # Calcular IVA sobre interés - SIEMPRE 10% del monto de intereses
         iva_interes = 0
         if venta.iva_interes and interes > 0:
-            iva_interes = interes * 0.10  # Siempre 10%
+            iva_interes = iva_interes_moratorio(interes)
         
         # Neto = Total - IVA Interés - Comisión
         neto = total_cobrado - iva_interes - comision
@@ -1714,7 +1765,9 @@ def presupuesto_cobranza(current_user):
         mes_num = int(mes_num)
     except:
         return jsonify({'error': 'Formato de mes inválido (debe ser YYYY-MM)'}), 400
-    
+
+    hoy = date.today()
+
     # Obtener todas las ventas activas
     query = Venta.query.filter_by(estado='Vendido')
     
@@ -1733,7 +1786,9 @@ def presupuesto_cobranza(current_user):
                     fraccion_nombre = ''
                     if lote and lote.manzana and lote.manzana.fraccion:
                         fraccion_nombre = lote.manzana.fraccion.nombre or str(lote.manzana.fraccion.numero)
-                    
+
+                    imp, iv, inter, tot = _importe_cuota_vencimiento_cuadro(cuota, venta, hoy)
+
                     cuotas_presupuesto.append({
                         'fraccion': fraccion_nombre,
                         'manzana': str(lote.manzana.numero) if lote and lote.manzana else '',
@@ -1741,10 +1796,10 @@ def presupuesto_cobranza(current_user):
                         'cliente': f"{venta.cliente.nombre} {venta.cliente.apellido}" if venta.cliente else '',
                         'cuota': cuota.numero_cuota,
                         'fechaVencimiento': cuota.fecha_vencimiento.strftime('%d/%m/%Y') if cuota.fecha_vencimiento else '',
-                        'importe': cuota.capital or 0,
-                        'iva': cuota.iva or 0,
-                        'interes': cuota.interes or 0,
-                        'total': cuota.total or 0
+                        'importe': imp,
+                        'iva': iv,
+                        'interes': inter,
+                        'total': tot
                     })
     
     # Calcular totales

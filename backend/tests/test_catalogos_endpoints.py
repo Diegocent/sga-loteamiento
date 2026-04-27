@@ -1,4 +1,6 @@
-from models import Fraccion, Lote, Manzana
+from datetime import date
+
+from models import Cliente, Fraccion, Lote, Manzana, Venta, db
 
 
 def test_fracciones_crud_flow(client, auth_headers):
@@ -144,3 +146,243 @@ def test_lotes_duplicate_in_same_manzana(client, auth_headers):
         headers=auth_headers,
     )
     assert resp.status_code == 400
+
+
+def test_lotes_ultimo_propietario_desde_numero_venta_si_lote_id_incorrecto(client, auth_headers):
+    """Cruza fracción-manzana-lote del número de venta cuando ventas.lote_id no coincide con el lote físico."""
+    fr = Fraccion(numero="777", nombre="F777")
+    db.session.add(fr)
+    db.session.commit()
+    manzana = Manzana(fraccion_id=fr.id, numero=1)
+    db.session.add(manzana)
+    db.session.commit()
+    lote_ok = Lote(
+        manzana_id=manzana.id,
+        numero=10,
+        precio=1,
+        frente=1,
+        fondo=1,
+        lindero_norte="n",
+        lindero_sur="s",
+        lindero_este="e",
+        lindero_oeste="o",
+        estado="Vendido",
+    )
+    lote_wrong = Lote(
+        manzana_id=manzana.id,
+        numero=99,
+        precio=1,
+        frente=1,
+        fondo=1,
+        lindero_norte="n",
+        lindero_sur="s",
+        lindero_este="e",
+        lindero_oeste="o",
+        estado="Libre",
+    )
+    cliente = Cliente(
+        nombre="Ana",
+        apellido="Gomez",
+        cedula="ci-777-prop",
+        telefono_movil="0991000777",
+    )
+    db.session.add_all([lote_ok, lote_wrong, cliente])
+    db.session.commit()
+    venta = Venta(
+        numero_venta="777-1-10-0",
+        fecha=date(2026, 1, 1),
+        lote_id=lote_wrong.id,
+        cliente_id=cliente.id,
+        precio=1000,
+        precio_neto=1000,
+        forma_pago="Contado",
+        estado="Vendido",
+    )
+    db.session.add(venta)
+    db.session.commit()
+
+    r = client.get("/api/catalogos/lotes", headers=auth_headers)
+    assert r.status_code == 200
+    rows = r.get_json()
+    row_ok = next(x for x in rows if x["id"] == lote_ok.id)
+    assert "Ana" in (row_ok.get("ultimo_propietario") or "")
+
+
+def test_lotes_ultimo_propietario_numero_venta_solo_tres_tramos(client, auth_headers):
+    """Importes antiguos con 'fracción-manzana-lote' sin sufijo (sin cuarto tramo)."""
+    fr = Fraccion(numero="333", nombre="F333")
+    db.session.add(fr)
+    db.session.commit()
+    manzana = Manzana(fraccion_id=fr.id, numero=2)
+    db.session.add(manzana)
+    db.session.commit()
+    lote_ok = Lote(
+        manzana_id=manzana.id,
+        numero=7,
+        precio=1,
+        frente=1,
+        fondo=1,
+        lindero_norte="n",
+        lindero_sur="s",
+        lindero_este="e",
+        lindero_oeste="o",
+        estado="Vendido",
+    )
+    lote_wrong = Lote(
+        manzana_id=manzana.id,
+        numero=99,
+        precio=1,
+        frente=1,
+        fondo=1,
+        lindero_norte="n",
+        lindero_sur="s",
+        lindero_este="e",
+        lindero_oeste="o",
+        estado="Libre",
+    )
+    cliente = Cliente(
+        nombre="Luis",
+        apellido="TresTramos",
+        cedula="ci-333-3t",
+        telefono_movil="0991000333",
+    )
+    db.session.add_all([lote_ok, lote_wrong, cliente])
+    db.session.commit()
+    venta = Venta(
+        numero_venta="333-2-7",
+        fecha=date(2026, 3, 1),
+        lote_id=lote_wrong.id,
+        cliente_id=cliente.id,
+        precio=1000,
+        precio_neto=1000,
+        forma_pago="Contado",
+        estado="Vendido",
+    )
+    db.session.add(venta)
+    db.session.commit()
+
+    r = client.get("/api/catalogos/lotes", headers=auth_headers)
+    assert r.status_code == 200
+    rows = r.get_json()
+    row_ok = next(x for x in rows if x["id"] == lote_ok.id)
+    assert "Luis" in (row_ok.get("ultimo_propietario") or "")
+
+
+def test_lotes_propietario_cuando_manzana_es_entero_y_numero_venta_tiene_letra(client, auth_headers):
+    """Ej. manzana 5 en catálogo y '999-5F-56-0' en venta (misma parte numérica)."""
+    fr = Fraccion(numero="999", nombre="F999")
+    db.session.add(fr)
+    db.session.commit()
+    manzana = Manzana(fraccion_id=fr.id, numero=5)
+    db.session.add(manzana)
+    db.session.commit()
+    lote_ok = Lote(
+        manzana_id=manzana.id,
+        numero=56,
+        precio=1,
+        frente=1,
+        fondo=1,
+        lindero_norte="n",
+        lindero_sur="s",
+        lindero_este="e",
+        lindero_oeste="o",
+        estado="Vendido",
+    )
+    lote_wrong = Lote(
+        manzana_id=manzana.id,
+        numero=99,
+        precio=1,
+        frente=1,
+        fondo=1,
+        lindero_norte="n",
+        lindero_sur="s",
+        lindero_este="e",
+        lindero_oeste="o",
+        estado="Libre",
+    )
+    cliente = Cliente(
+        nombre="Carla",
+        apellido="Mesa",
+        cedula="ci-999-mz",
+        telefono_movil="0991000999",
+    )
+    db.session.add_all([lote_ok, lote_wrong, cliente])
+    db.session.commit()
+    venta = Venta(
+        numero_venta="999-5F-56-0",
+        fecha=date(2026, 2, 1),
+        lote_id=lote_wrong.id,
+        cliente_id=cliente.id,
+        precio=1000,
+        precio_neto=1000,
+        forma_pago="Contado",
+        estado="Vendido",
+    )
+    db.session.add(venta)
+    db.session.commit()
+
+    r = client.get("/api/catalogos/lotes", headers=auth_headers)
+    assert r.status_code == 200
+    rows = r.get_json()
+    row_ok = next(x for x in rows if x["id"] == lote_ok.id)
+    assert "Carla" in (row_ok.get("ultimo_propietario") or "")
+
+
+def test_lote_listado_muestra_finalizado_sin_saldo_operacion(client, auth_headers):
+    """Con venta al contado cobrada, el listado muestra Finalizado aunque en BD el lote siga en Vendido."""
+    fr = Fraccion(numero="888", nombre="F888")
+    db.session.add(fr)
+    db.session.commit()
+    manzana = Manzana(fraccion_id=fr.id, numero=1)
+    db.session.add(manzana)
+    db.session.commit()
+    lote = Lote(
+        manzana_id=manzana.id,
+        numero=1,
+        precio=120000,
+        frente=10,
+        fondo=10,
+        lindero_norte="n",
+        lindero_sur="s",
+        lindero_este="e",
+        lindero_oeste="o",
+        estado="Vendido",
+    )
+    cliente = Cliente(
+        nombre="Bob",
+        apellido="Lee",
+        cedula="ci-888-fin",
+        telefono_movil="0991000888",
+    )
+    db.session.add_all([lote, cliente])
+    db.session.commit()
+    venta = Venta(
+        numero_venta="888-1-1-0",
+        fecha=date(2026, 1, 1),
+        lote_id=lote.id,
+        cliente_id=cliente.id,
+        precio=120000,
+        precio_neto=120000,
+        forma_pago="Contado",
+        estado="Vendido",
+    )
+    db.session.add(venta)
+    db.session.commit()
+
+    cob = client.post(
+        "/api/cobranzas",
+        json={
+            "tipo_cobranza": "contado",
+            "venta_id": venta.id,
+            "fecha_cobro": "2026-01-15",
+            "importe_cuota": 1,
+        },
+        headers=auth_headers,
+    )
+    assert cob.status_code == 201, cob.get_json()
+
+    r = client.get("/api/catalogos/lotes", headers=auth_headers)
+    assert r.status_code == 200
+    rows = r.get_json()
+    row = next(x for x in rows if x["id"] == lote.id)
+    assert row.get("estado") == "finalizado"

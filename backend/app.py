@@ -1,8 +1,14 @@
+import logging
 import os
+from dotenv import load_dotenv
+
+# Antes de leer Config: así DATABASE_URL del .env aplica al arrancar sin Tauri.
+# Si ya viene en el entorno (p. ej. tauri:dev), load_dotenv no la sobrescribe por defecto.
+load_dotenv()
+
 from flask import Flask, jsonify
 from flask_cors import CORS
 from flask_jwt_extended import JWTManager
-from dotenv import load_dotenv
 from config import get_config
 from models import db, bcrypt, Usuario
 from datetime import datetime
@@ -42,9 +48,6 @@ def _set_sqlite_pragma(dbapi_connection, connection_record):
         finally:
             cursor.close()
 
-# Cargar variables de entorno
-load_dotenv()
-
 # Crear aplicación
 app = Flask(__name__)
 
@@ -81,7 +84,10 @@ app.register_blueprint(configuracion_bp)
 def health():
     return jsonify({
         'status': 'ok',
-        'timestamp': datetime.utcnow().isoformat()
+        'timestamp': datetime.utcnow().isoformat(),
+        # Comprobar en el navegador / Postman: si falta catalogos_lotes_revision, no es este backend.
+        'catalogos_lotes_revision': 3,
+        'catalogos_lotes_incluye_propietario': True,
     })
 
 @app.errorhandler(404)
@@ -147,6 +153,22 @@ def create_app():
     """Factory function para crear la aplicación"""
     with app.app_context():
         db.create_all()
+
+        try:
+            db_uri = app.config.get("SQLALCHEMY_DATABASE_URI", "")
+            from utils.sqlite_migrations import (
+                run_pending_sqlite_migrations_from_uri,
+                sqlite_db_path_from_uri,
+            )
+
+            if sqlite_db_path_from_uri(db_uri):
+                n = run_pending_sqlite_migrations_from_uri(
+                    db_uri, logger=logging.getLogger("sqlite_migrations")
+                )
+                if n:
+                    print(f"[OK] Migraciones SQLite aplicadas: {n} nueva(s)")
+        except Exception as e:
+            print(f"[WARNING] Migraciones SQLite no aplicadas: {e}")
         
         # Crear usuarios por defecto si no existen
         admin_existente = Usuario.query.filter_by(usuario='admin').first()

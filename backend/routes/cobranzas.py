@@ -2,7 +2,14 @@ from flask import Blueprint, request, jsonify
 from models import db, Cobranza, Cuota, Venta, Cliente, CierreCaja, ConfiguracionSistema, Lote, Manzana
 from auth import token_required
 from utils.permisos import permiso_required
+from utils.iva_cuotas import (
+    iva_linea_70_30,
+    iva_linea_70_30_int_guaranies,
+    iva_interes_moratorio,
+    normalizar_capital_iva_subtotal,
+)
 from datetime import datetime, date
+from sqlalchemy import func
 from sqlalchemy.orm import joinedload
 import logging
 import json
@@ -16,12 +23,68 @@ def _desglose_iva_monto_linea(monto_total, iva_porcentaje):
     if m <= 0:
         return 0, 0, 0
     try:
-        pct = float(iva_porcentaje) if iva_porcentaje is not None else 5.0
+        pct = int(round(float(iva_porcentaje) if iva_porcentaje is not None else 5.0))
     except Exception:
-        pct = 5.0
-    iva = int(round(m * 0.3 * (pct / 100.0)))
+        pct = 5
+    iva = iva_linea_70_30_int_guaranies(m, pct)
     capital = m - iva
     return capital, iva, m
+
+
+def _montos_cuota_vigentes_calendario(cuota, venta_activa, fecha_corte):
+    """
+    Pendiente/Vencida: capital, IVA (columna, incluye IVA sobre interés si aplica), interés, total.
+    Misma regla que plan de pagos / estado de cuenta PDF (normalización + mora si vencimiento < fecha_corte).
+    """
+    iva_pct = int(round(float(getattr(venta_activa, 'iva_porcentaje', None) or 5)))
+    cap_n, iva_n = normalizar_capital_iva_subtotal(cuota.capital, cuota.iva, iva_pct)
+    cap_n, iva_n = float(cap_n), float(iva_n)
+    interes = 0.0
+    iva_col = iva_n
+    if (
+        cuota.fecha_vencimiento
+        and venta_activa.porcentaje_interes is not None
+        and cuota.fecha_vencimiento < fecha_corte
+    ):
+        pct = float(venta_activa.porcentaje_interes or 0)
+        if pct > 0:
+            base = cap_n + iva_n
+            interes = base * (pct / 100)
+            if getattr(venta_activa, 'iva_interes', True):
+                iva_col = iva_n + iva_interes_moratorio(interes)
+            else:
+                iva_col = iva_n
+    iva_extra = max(0.0, iva_col - iva_n)
+    total_line = cap_n + iva_n + interes + iva_extra
+    return cap_n, iva_col, interes, total_line
+
+
+def _cobrado_por_cuota_venta(venta_id):
+    """Suma total_cobrado por cuota (no anulado) para distinguir saldo real de desvíos por redondeo."""
+    rows = (
+        db.session.query(Cobranza.cuota_id, func.coalesce(func.sum(Cobranza.total_cobrado), 0))
+        .filter(
+            Cobranza.venta_id == venta_id,
+            Cobranza.anulado == False,
+            Cobranza.cuota_id.isnot(None),
+        )
+        .group_by(Cobranza.cuota_id)
+        .all()
+    )
+    return {int(r[0]): float(r[1] or 0) for r in rows}
+
+
+def _saldo_cuota_tras_recalculo(cuota, total_line, cobrado_en_cuota):
+    """
+    Si nunca hubo cobros aplicados a la cuota, el saldo mostrado = total recalculado (evita total≠saldo).
+    Si hubo cobros parciales, ajusta el saldo guardado por el delta del total programado.
+    """
+    new_t = float(total_line)
+    if (cobrado_en_cuota or 0) <= 0.01:
+        return max(0.0, new_t)
+    old_t = float(cuota.total or 0)
+    old_s = float(cuota.saldo) if cuota.saldo is not None else old_t
+    return max(0.0, old_s + (new_t - old_t))
 
 
 def _saldo_pendiente_operacion_venta(venta_id):
@@ -49,11 +112,13 @@ def _saldo_pendiente_operacion_venta(venta_id):
             total += float(tot)
         return round(total, 2)
 
+    cob_map = _cobrado_por_cuota_venta(venta_id)
+    fecha_corte = date.today()
     for c in Cuota.query.filter_by(venta_id=venta_id).all():
         if c.estado not in ('Pendiente', 'Vencida'):
             continue
-        saldo = c.saldo if c.saldo is not None else (c.total or 0)
-        total += float(saldo or 0)
+        _, _, _, new_t = _montos_cuota_vigentes_calendario(c, venta, fecha_corte)
+        total += _saldo_cuota_tras_recalculo(c, new_t, cob_map.get(c.id, 0))
     monto_entrega = getattr(venta, 'monto_entrega', 0) or 0
     ya_entrega = (
         Cobranza.query.filter_by(venta_id=venta_id, tipo_cobranza='entrega', anulado=False).first()
@@ -450,9 +515,8 @@ def create_cobranza(current_user):
             if Cobranza.query.filter_by(venta_id=venta_id, tipo_cobranza='entrega', anulado=False).first():
                 return jsonify({'error': 'Ya se registró el cobro de entrega para esta venta'}), 400
             monto_total = float(monto_entrega)
-            # IVA sobre entrega: 70% exenta, 30% gravada con IVA de la venta
-            iva_pct = float(getattr(venta, 'iva_porcentaje', 5) or 5) / 100.0
-            iva_cobrado = round(monto_total * 0.30 * iva_pct, 2)
+            # IVA sobre entrega: 70% exenta, 30% gravada (5% => IVA = G/21)
+            iva_cobrado = round(iva_linea_70_30(monto_total, getattr(venta, 'iva_porcentaje', 5) or 5), 2)
             importe_cuota = round(monto_total - iva_cobrado, 2)  # base (exenta + gravada sin IVA)
             concepto = data.get('concepto') or 'Entrega'
         elif tipo_cobranza == 'refuerzo':
@@ -470,9 +534,8 @@ def create_cobranza(current_user):
             numero_refuerzo = n_refuerzos + 1
             concepto = data.get('concepto') or f'Refuerzo {numero_refuerzo}'
             monto_total = float(data.get('importe_cuota') or monto_refuerzo)
-            # IVA sobre refuerzo: 70% exenta, 30% gravada con IVA de la venta
-            iva_pct = float(getattr(venta, 'iva_porcentaje', 5) or 5) / 100.0
-            iva_cobrado = round(monto_total * 0.30 * iva_pct, 2)
+            # IVA sobre refuerzo: misma regla que entrega/cuotas
+            iva_cobrado = round(iva_linea_70_30(monto_total, getattr(venta, 'iva_porcentaje', 5) or 5), 2)
             # Fecha de vencimiento de refuerzo (anual): fecha_primer_refuerzo + (n-1) años
             try:
                 base_ref = getattr(venta, 'fecha_primer_refuerzo', None) or getattr(venta, 'fecha_inicio', None) or getattr(venta, 'fecha', None)
@@ -481,8 +544,8 @@ def create_cobranza(current_user):
                     if fecha_cobro > fecha_venc_refuerzo:
                         pct_interes = float(getattr(venta, 'porcentaje_interes', 0) or 0)
                         interes_cobrado = round(monto_total * (pct_interes / 100), 2) if pct_interes > 0 else 0
-                        if getattr(venta, 'iva_interes', False) and interes_cobrado > 0:
-                            iva_cobrado += round(interes_cobrado * 0.10, 2)
+                        if getattr(venta, 'iva_interes', True) and interes_cobrado > 0:
+                            iva_cobrado += round(iva_interes_moratorio(interes_cobrado), 2)
             except Exception:
                 pass
             importe_cuota = round(monto_total - iva_cobrado, 2)  # base (exenta + gravada sin IVA)
@@ -504,9 +567,8 @@ def create_cobranza(current_user):
             if precio_neto <= 0:
                 return jsonify({'error': 'La venta no tiene precio definido'}), 400
             monto_total = precio_neto
-            # IVA sobre contado: 70% exenta, 30% gravada con IVA de la venta (regla 70/30)
-            iva_pct = float(getattr(venta, 'iva_porcentaje', 5) or 5) / 100.0
-            iva_cobrado = round(monto_total * 0.30 * iva_pct, 2)
+            # IVA sobre contado: 70% exenta, 30% gravada (5% => IVA = G/21)
+            iva_cobrado = round(iva_linea_70_30(monto_total, getattr(venta, 'iva_porcentaje', 5) or 5), 2)
             importe_cuota = round(monto_total - iva_cobrado, 2)  # base (exenta + gravada sin IVA)
             concepto = data.get('concepto') or 'Pago al contado'
         else:
@@ -517,7 +579,23 @@ def create_cobranza(current_user):
                 venta_id = _safe_int_venta_id(getattr(cuota_tmp, 'venta_id', None)) if cuota_tmp else None
             except Exception:
                 venta_id = None
+            # Ajuste: Si el concepto incluye "pago adelantado", actualizar el concepto de la cobranza y de la cuota
             concepto = data.get('concepto') or 'Cuota'
+            concepto_lower = concepto.lower()
+            es_adelantado = 'pago adelantado' in concepto_lower or data.get('pago_adelantado', False)
+            if es_adelantado and cuota_tmp:
+                concepto = f"Pago adelantado - Cuota {cuota_tmp.numero_cuota}"
+                # Actualizar el concepto de la cuota en la BD para reflejar el pago adelantado
+                cuota_tmp.concepto = concepto
+                # Si el pago cubre toda la cuota, marcar como pagada
+                saldo_anterior = cuota_tmp.saldo if cuota_tmp.saldo is not None else cuota_tmp.total
+                nuevo_saldo = max(0, (saldo_anterior or 0) - importe_cuota)
+                cuota_tmp.saldo = nuevo_saldo
+                if nuevo_saldo <= 0.01:
+                    cuota_tmp.estado = 'Pagada'
+                    cuota_tmp.saldo = 0
+                db.session.add(cuota_tmp)
+            # Si no es pago adelantado, dejar el concepto normal
         
         cobranza = Cobranza(
             numero_recibo=numero_recibo,
@@ -690,6 +768,19 @@ def get_cuotas_vencidas(current_user):
             'venta': None,
             'cliente': None
         }), 200
+
+    # Operación totalmente cobrada: no hay nada que registrar en cobranzas
+    try:
+        saldo_op = _saldo_pendiente_operacion_venta(int(venta_activa.id))
+    except Exception:
+        saldo_op = None
+    if saldo_op is not None and float(saldo_op) <= 0.01:
+        return jsonify({
+            'cuotas': [],
+            'venta': None,
+            'cliente': None,
+            'motivo': 'operacion_saldada',
+        }), 200
     
     # --- Venta al contado: retornar ítem virtual "Pago al contado" si aún no se cobró ---
     forma_pago_venta = (getattr(venta_activa, 'forma_pago', '') or '').strip().lower()
@@ -751,10 +842,10 @@ def get_cuotas_vencidas(current_user):
             cuotas_unicas[cuota.id] = cuota
     cuotas = list(cuotas_unicas.values())
     
-    # Calcular interés moratorio para cuotas vencidas
     fecha_actual = date.today()
     cuotas_con_interes = []
-    
+    cob_map = _cobrado_por_cuota_venta(venta_activa.id)
+
     # Verificar que venta_activa existe antes de usarla
     if not venta_activa:
         return jsonify({
@@ -762,37 +853,22 @@ def get_cuotas_vencidas(current_user):
             'venta': None,
             'cliente': None
         }), 200
-    
+
     try:
         for cuota in cuotas:
             try:
                 cuota_dict = cuota.to_dict()
-                
-                # Si la cuota está vencida y tiene porcentaje de interés configurado, calcular interés moratorio
-                if (cuota and cuota.fecha_vencimiento and venta_activa.porcentaje_interes is not None):
-                    
-                    # Verificar si está vencida
-                    if cuota.fecha_vencimiento < fecha_actual:
-                        # Calcular interés moratorio sobre (capital + iva) según el porcentaje de la venta
-                        capital = float(cuota.capital or 0)
-                        iva = float(cuota.iva or 0)
-                        base_interes = capital + iva  # Calcular sobre capital con IVA
-                        porcentaje = float(venta_activa.porcentaje_interes or 0)
-                        interes_moratorio = base_interes * (porcentaje / 100)
-                        
-                        iva_interes_extra = interes_moratorio * 0.10 if getattr(venta_activa, 'iva_interes', False) else 0
-                        # Actualizar el interés en el diccionario
-                        cuota_dict['interes'] = interes_moratorio
-                        cuota_dict['iva'] = iva + iva_interes_extra
-                        # Recalcular el total con el interés moratorio (+ IVA interés opcional)
-                        cuota_dict['total'] = capital + iva + interes_moratorio + iva_interes_extra
-                    else:
-                        # Si no está vencida, el interés es 0
-                        cuota_dict['interes'] = cuota_dict.get('interes', 0) or 0
-                else:
-                    # Si no tiene interés configurado, el interés es 0
-                    cuota_dict['interes'] = cuota_dict.get('interes', 0) or 0
-                
+                cap_n, iva_c, interes, total_line = _montos_cuota_vigentes_calendario(
+                    cuota, venta_activa, fecha_actual
+                )
+                cuota_dict['capital'] = cap_n
+                cuota_dict['iva'] = iva_c
+                cuota_dict['interes'] = interes
+                cuota_dict['total'] = total_line
+                cuota_dict['saldo'] = _saldo_cuota_tras_recalculo(
+                    cuota, total_line, cob_map.get(cuota.id, 0)
+                )
+
                 cuotas_con_interes.append(cuota_dict)
             except Exception as e:
                 # Si hay error con una cuota específica, usar su valor original
@@ -879,31 +955,30 @@ def _build_lista_estado_cuenta_completo(venta_activa):
     """
     fecha_actual = date.today()
     cuotas_con_interes = []
+    cob_map = _cobrado_por_cuota_venta(venta_activa.id)
 
     cuotas_db = Cuota.query.filter_by(venta_id=venta_activa.id).order_by(Cuota.numero_cuota.asc()).all()
     for cuota in cuotas_db:
         try:
             cuota_dict = cuota.to_dict()
-            if cuota.estado in ('Pendiente', 'Vencida'):
-                if cuota.fecha_vencimiento and venta_activa.porcentaje_interes is not None:
-                    if cuota.fecha_vencimiento < fecha_actual:
-                        capital = float(cuota.capital or 0)
-                        iva = float(cuota.iva or 0)
-                        base_interes = capital + iva
-                        porcentaje = float(venta_activa.porcentaje_interes or 0)
-                        interes_moratorio = base_interes * (porcentaje / 100)
-                        iva_interes_extra = interes_moratorio * 0.10 if getattr(venta_activa, 'iva_interes', False) else 0
-                        cuota_dict['interes'] = interes_moratorio
-                        cuota_dict['iva'] = iva + iva_interes_extra
-                        cuota_dict['total'] = capital + iva + interes_moratorio + iva_interes_extra
-                    else:
-                        cuota_dict['interes'] = cuota_dict.get('interes', 0) or 0
-                else:
-                    cuota_dict['interes'] = cuota_dict.get('interes', 0) or 0
             if cuota.estado == 'Pagada':
                 fp = _fecha_pago_cuota(cuota.id)
                 if fp:
                     cuota_dict['fecha_pago'] = fp
+                cuotas_con_interes.append(cuota_dict)
+                continue
+
+            cap_n, iva_c, interes, total_line = _montos_cuota_vigentes_calendario(
+                cuota, venta_activa, fecha_actual
+            )
+            cuota_dict['capital'] = cap_n
+            cuota_dict['iva'] = iva_c
+            cuota_dict['interes'] = interes
+            cuota_dict['total'] = total_line
+            cuota_dict['saldo'] = _saldo_cuota_tras_recalculo(
+                cuota, total_line, cob_map.get(cuota.id, 0)
+            )
+
             cuotas_con_interes.append(cuota_dict)
         except Exception as e:
             logging.warning(f"estado-cuenta-detalle cuota {getattr(cuota, 'id', '?')}: {e}")
@@ -1121,6 +1196,9 @@ def registrar_cobranzas_multiples(current_user):
         cliente_id = data.get('cliente_id')
         venta_id = data.get('venta_id')
 
+        if monto_adelantado > 0.01 and not venta_id:
+            return jsonify({'error': 'venta_id es obligatorio para registrar el pago adelantado'}), 400
+
         total_cobrado = 0
         total_iva = 0
         total_interes = 0
@@ -1156,8 +1234,8 @@ def registrar_cobranzas_multiples(current_user):
                                 base_interes = capital + iva  # Calcular sobre capital con IVA
                                 porcentaje_interes = float(venta.porcentaje_interes or 0)
                                 interes = base_interes * (porcentaje_interes / 100)
-                                if getattr(venta, 'iva_interes', False):
-                                    iva += interes * 0.10
+                                if getattr(venta, 'iva_interes', True):
+                                    iva += iva_interes_moratorio(interes)
                             except (ValueError, TypeError, AttributeError) as e:
                                 logging.warning(f"Error calculando interés moratorio para cuota {cuota.id}: {e}")
                                 interes = 0
@@ -1342,15 +1420,15 @@ def registrar_cobranzas_multiples(current_user):
                                 # Si estaba pagada pero ahora tiene saldo, cambiar a Pendiente
                                 proxima_cuota_adelantado.estado = 'Pendiente'
                         
+                        # ACTUALIZAR CONCEPTO DE LA CUOTA PARA REFLEJAR EL ADELANTADO
+                        proxima_cuota_adelantado.concepto = f"Pago adelantado aplicado - Cuota {proxima_cuota_adelantado.numero_cuota}"
                         # Marcar la cuota como modificada para que SQLAlchemy la actualice
-                        # Esto es importante para asegurar que los cambios se persistan
                         from sqlalchemy.orm.attributes import flag_modified
                         flag_modified(proxima_cuota_adelantado, 'capital')
                         flag_modified(proxima_cuota_adelantado, 'total')
                         flag_modified(proxima_cuota_adelantado, 'saldo')
                         flag_modified(proxima_cuota_adelantado, 'estado')
-                        
-                        # Agregar la cuota a la sesión (si no está ya)
+                        flag_modified(proxima_cuota_adelantado, 'concepto')
                         db.session.add(proxima_cuota_adelantado)
                         
                         # Hacer flush para asegurar que los cambios se guarden antes del commit
@@ -1359,6 +1437,7 @@ def registrar_cobranzas_multiples(current_user):
                         # Refrescar la cuota desde la base de datos para verificar que se guardó
                         db.session.refresh(proxima_cuota_adelantado)
                     else:
+                        db.session.rollback()
                         return jsonify({
                             'error': 'No hay una siguiente cuota pendiente disponible para aplicar el pago adelantado'
                         }), 400
@@ -1390,13 +1469,17 @@ def registrar_cobranzas_multiples(current_user):
                 numero_recibo = _generar_numero_recibo()
                 numero_factura = numero_factura_base
                 
-                # Calcular el total a cobrar (incluye monto adelantado si existe)
+                # Total cobrado: siempre desde líneas + adelanto (el front a veces enviaba total_cobrar sin adelanto).
+                total_cobrado_calculado = total_subtotal_acumulado + total_iva_acumulado + monto_adelantado
                 if total_cobrar > 0:
-                    # Usar el total_cobrar del frontend (ya incluye el monto adelantado)
-                    total_cobrado_final = total_cobrar
+                    tc = float(total_cobrar)
+                    # Compatibilidad: si el cliente envía total sin adelanto, no quedar corto en caja
+                    if monto_adelantado > 0.01 and tc + 0.02 < total_cobrado_calculado:
+                        total_cobrado_final = total_cobrado_calculado
+                    else:
+                        total_cobrado_final = tc
                 else:
-                    # Usar el total calculado (subtotal + IVA) + monto adelantado
-                    total_cobrado_final = total_subtotal_acumulado + total_iva_acumulado + monto_adelantado
+                    total_cobrado_final = total_cobrado_calculado
                 
                 # Actualizar concepto si hay monto adelantado
                 concepto_final = concepto_base
@@ -1752,10 +1835,7 @@ def _restaurar_saldo_cuota_tras_anulacion(cuota, monto_a_reintegrar):
     saldo_final = min(nuevo_saldo_restaurado, cuota.total or 0)
     cuota.saldo = saldo_final
     if saldo_final > 0.01:
-        if cuota.fecha_vencimiento and cuota.fecha_vencimiento < date.today():
-            cuota.estado = 'Vencida'
-        else:
-            cuota.estado = 'Pendiente'
+        cuota.estado = 'Pendiente'
 
 
 def _revertir_adelantado_en_cuota(cuota_id, monto):
@@ -1773,10 +1853,7 @@ def _revertir_adelantado_en_cuota(cuota_id, monto):
     nuevo_saldo = min(nuevo_saldo, cuota.total or 0)
     cuota.saldo = nuevo_saldo
     if nuevo_saldo > 0.01:
-        if cuota.fecha_vencimiento and cuota.fecha_vencimiento < date.today():
-            cuota.estado = 'Vencida'
-        else:
-            cuota.estado = 'Pendiente'
+        cuota.estado = 'Pendiente'
     else:
         cuota.estado = 'Pagada'
         cuota.saldo = 0

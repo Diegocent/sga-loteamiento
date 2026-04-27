@@ -5,6 +5,9 @@ import { Eye, Edit, Trash2 } from "lucide-react";
 import { apiService } from "@/services/api";
 import { DISTRITOS_POR_DEPARTAMENTO, DEPARTAMENTOS_LIST } from "./constants";
 import type { TabName, FormMode, CatalogosContextValue } from "./types";
+import { asLotesArrayFromApi, mapLotesFromApi } from "./lotesCatalogMap";
+
+export { asLotesArrayFromApi, mapLotesFromApi } from "./lotesCatalogMap";
 
 export function useCatalogos(): CatalogosContextValue {
   const [activeTab, setActiveTab] = useState<TabName>("fracciones");
@@ -242,6 +245,7 @@ export function useCatalogos(): CatalogosContextValue {
         const estadoLower = estadoNormalizado.toLowerCase();
         if (estadoLower === "libre") estadoNormalizado = "libre";
         else if (estadoLower === "vendido") estadoNormalizado = "vendido";
+        else if (estadoLower === "finalizado") estadoNormalizado = "finalizado";
         else if (estadoLower === "recuperado") estadoNormalizado = "recuperado";
         else if (estadoLower === "cancelado") estadoNormalizado = "cancelado";
         else if (estadoLower === "reservado") estadoNormalizado = "reservado";
@@ -377,7 +381,7 @@ export function useCatalogos(): CatalogosContextValue {
         }
         case "lotes": {
           const resp = await apiService.getLotes();
-          setLotes(normalizeResp(resp));
+          setLotes(mapLotesFromApi(asLotesArrayFromApi(resp)));
           break;
         }
         case "clientes": {
@@ -584,7 +588,7 @@ export function useCatalogos(): CatalogosContextValue {
           }
           case "lotes": {
             const resp = await apiService.getLotes();
-            setLotes(normalizeResp(resp));
+            setLotes(mapLotesFromApi(asLotesArrayFromApi(resp)));
             break;
           }
           case "clientes": {
@@ -738,7 +742,7 @@ export function useCatalogos(): CatalogosContextValue {
       try {
         const resp = await apiService.getLotes();
         if (!mounted) return;
-        setLotes(normalize(resp));
+        setLotes(mapLotesFromApi(asLotesArrayFromApi(resp)));
         setError((s) => ({ ...s, lotes: null }));
       } catch (err: any) {
         setError((s) => ({ ...s, lotes: String(err) }));
@@ -901,7 +905,7 @@ export function useCatalogos(): CatalogosContextValue {
           }
           case "lotes": {
             const resp = await apiService.getLotes();
-            setLotes(normalize(resp));
+            setLotes(mapLotesFromApi(asLotesArrayFromApi(resp)));
             break;
           }
           case "clientes": {

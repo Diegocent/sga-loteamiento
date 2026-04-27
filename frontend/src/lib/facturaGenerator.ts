@@ -5,6 +5,18 @@ import { formatCurrency, parseLocalDate } from "./utils";
 import { format } from "date-fns";
 import logoImage from "@/assets/logo.png";
 import { logger } from "./logger";
+import { apiService } from "@/services/api";
+import type { BloqueLayoutFactura } from "./facturaLayoutConstants";
+import { bloqueImprimeEnPdf, normalizarBloqueFactura } from "./facturaLayoutConstants";
+
+export type { BloqueLayoutFactura } from "./facturaLayoutConstants";
+export {
+  FACTURA_LAYOUT_BLOQUES_INICIALES,
+  FACTURA_LAYOUT_CAMPOS,
+  FACTURA_LAYOUT_DATOS_PRUEBA,
+  bloqueImprimeEnPdf,
+  normalizarBloqueFactura,
+} from "./facturaLayoutConstants";
 
 // Medidas estándar de factura (80mm x 297mm - tamaño ticket)
 const FACTURA_WIDTH = 80; // mm
@@ -348,6 +360,175 @@ function numeroALetras(numero: number): string {
   return resultado.trim();
 }
 
+/** Ítem de factura preimpresa (misma forma que generarFacturaPreimpresa). */
+export type ItemFacturaPreimpresa = {
+  descripcion: string;
+  cantidad: number;
+  precioUnitario: number;
+  exentas?: number;
+  iva5?: number;
+  iva10?: number;
+  baseGravada5?: number;
+  baseGravada10?: number;
+};
+
+function itemColumnasPreimpresa(item: ItemFacturaPreimpresa) {
+  const cantidad = item.cantidad || 1;
+  const precioUnitario = item.precioUnitario || 0;
+  const iva5 = item.iva5 || 0;
+  const iva10 = item.iva10 || 0;
+  const exentas = item.exentas !== undefined ? item.exentas : precioUnitario * 0.7;
+  // Con IVA 5% tipo G/21: base neta gravada = IVA × 20 (equivale a iva5/0.05 si iva = 5% sobre base)
+  const baseGravada5 =
+    item.baseGravada5 !== undefined ? item.baseGravada5 : iva5 > 0 ? iva5 * 20 : 0;
+  // IVA 10% tipo G/11: base neta gravada = IVA × 10
+  const baseGravada10 =
+    item.baseGravada10 !== undefined ? item.baseGravada10 : iva10 > 0 ? iva10 * 10 : 0;
+  const importeLinea = precioUnitario * cantidad;
+  return { cantidad, precioUnitario, exentas, baseGravada5, baseGravada10, importeLinea };
+}
+
+function totalesItemsPreimpresa(items: ItemFacturaPreimpresa[]) {
+  let cantidadTotal = 0;
+  let importeTotal = 0;
+  let subtotalExentas = 0;
+  let subtotal5 = 0;
+  let subtotal10 = 0;
+  for (const item of items) {
+    const c = itemColumnasPreimpresa(item);
+    cantidadTotal += c.cantidad;
+    importeTotal += c.importeLinea;
+    subtotalExentas += c.exentas;
+    subtotal5 += c.baseGravada5;
+    subtotal10 += c.baseGravada10;
+  }
+  return { cantidadTotal, importeTotal, subtotalExentas, subtotal5, subtotal10 };
+}
+
+/** Canvas del personalizador (FacturaTab), en px */
+const LAYOUT_CANVAS_W = 800;
+const LAYOUT_CANVAS_H = 600;
+
+function normalizarRespuestaConfig(resp: unknown): Record<string, unknown> {
+  if (resp && typeof resp === "object") {
+    const r = resp as Record<string, unknown>;
+    if (r.data && typeof r.data === "object") return r.data as Record<string, unknown>;
+    return r;
+  }
+  return {};
+}
+
+async function obtenerLayoutFactura(): Promise<BloqueLayoutFactura[]> {
+  try {
+    const raw = await apiService.getConfiguracionSistema();
+    const cfg = normalizarRespuestaConfig(raw);
+    const layout = cfg.layout_factura;
+    if (!Array.isArray(layout) || layout.length === 0) return [];
+    return layout.filter((b): b is BloqueLayoutFactura => {
+      if (!b || typeof b !== "object") return false;
+      const o = b as Record<string, unknown>;
+      return typeof o.id === "string" && typeof o.x === "number" && typeof o.y === "number";
+    }) as BloqueLayoutFactura[];
+  } catch (e) {
+    logger.warn("No se pudo cargar layout_factura", { error: String(e) });
+    return [];
+  }
+}
+
+function buildLayoutFieldValuesPreimpresa(datos: {
+  numeroFactura: string;
+  fechaEmision: string;
+  cliente: {
+    nombre: string;
+    apellido?: string;
+    razonSocial?: string;
+    cedula?: string;
+    ruc?: string;
+    direccion?: string;
+    telefono?: string;
+  };
+  items: ItemFacturaPreimpresa[];
+  subtotal: number;
+  iva5: number;
+  iva10: number;
+  totalIva: number;
+  total: number;
+}): Record<string, string> {
+  const nombreCompleto =
+    datos.cliente.razonSocial ||
+    `${datos.cliente.nombre || ""} ${datos.cliente.apellido || ""}`.trim();
+  const concepto = datos.items.map((i) => i.descripcion).filter(Boolean).join("; ");
+  const t = totalesItemsPreimpresa(datos.items);
+  const totalLetras = `${numeroALetras(Math.floor(datos.total))} guaraníes`;
+
+  return {
+    razon_social: EMPRESA.nombre,
+    ruc: EMPRESA.ruc,
+    direccion: [EMPRESA.direccion, EMPRESA.ciudad].filter(Boolean).join(" — "),
+    timbrado: `${EMPRESA.timbrado} Vig. ${EMPRESA.fechaInicioVigencia} - ${EMPRESA.fechaFinVigencia}`,
+    fecha: format(parseLocalDate(datos.fechaEmision) || new Date(datos.fechaEmision), "dd/MM/yyyy"),
+    numero: datos.numeroFactura,
+    cliente: nombreCompleto,
+    cliente_direccion: (datos.cliente.direccion || "").trim(),
+    cliente_documento: (datos.cliente.ruc || datos.cliente.cedula || "").trim(),
+    cliente_telefono: (datos.cliente.telefono || "").trim(),
+    marca_condicion: "X",
+    cantidad: String(t.cantidadTotal || 0),
+    concepto,
+    importe: formatCurrency(t.importeTotal),
+    exenta: formatCurrency(t.subtotalExentas),
+    gravada_5: formatCurrency(t.subtotal5),
+    gravada_10: formatCurrency(t.subtotal10),
+    subtotal_exenta: formatCurrency(t.subtotalExentas),
+    subtotal_gravada_5: formatCurrency(t.subtotal5),
+    subtotal_gravada_10: formatCurrency(t.subtotal10),
+    total_letras: totalLetras,
+    total: formatCurrency(datos.total),
+    monto: formatCurrency(datos.subtotal),
+    iva_5: formatCurrency(datos.iva5),
+    iva_10: formatCurrency(datos.iva10),
+    total_iva: formatCurrency(datos.totalIva),
+  };
+}
+
+/** Dibuja bloques del personalizador; devuelve el borde inferior más bajo (mm). */
+function dibujarBloquesLayoutPreimpresa(
+  doc: jsPDF,
+  layout: BloqueLayoutFactura[],
+  valores: Record<string, string>,
+  pageW: number,
+  pageH: number
+): number {
+  let maxBottom = 0;
+  for (const b of layout) {
+    const x = (b.x / LAYOUT_CANVAS_W) * pageW;
+    const y = (b.y / LAYOUT_CANVAS_H) * pageH;
+    const w = (b.width / LAYOUT_CANVAS_W) * pageW;
+    const h = (b.height / LAYOUT_CANVAS_H) * pageH;
+    maxBottom = Math.max(maxBottom, y + h);
+    if (!bloqueImprimeEnPdf(b)) continue;
+    const raw = (valores[b.id] ?? "").trim();
+    const text =
+      raw ||
+      (b.id === "detalle" ? (valores.concepto ?? "").trim() : "");
+    if (!text) continue;
+    const fontPt = Math.max(6, Math.min(24, Math.round((b.fontSize || 14) * 0.62)));
+    doc.setFont("helvetica", b.fontWeight === "bold" ? "bold" : "normal");
+    doc.setFontSize(fontPt);
+    doc.setTextColor(COLORS.text);
+    const innerW = Math.max(4, w - 2);
+    const lines = doc.splitTextToSize(text, innerW);
+    const lineHeightMm = (fontPt * 1.2 * 25.4) / 72;
+    let yy = y + lineHeightMm * 0.85;
+    for (const line of lines) {
+      if (yy > y + h - 0.5) break;
+      doc.text(line, x + 1, yy);
+      yy += lineHeightMm;
+    }
+  }
+  return maxBottom;
+}
+
 function convertirGrupo(numero: number): string {
   if (numero === 0) return '';
   
@@ -408,6 +589,8 @@ export async function generarFacturaPreimpresa(datos: {
     exentas?: number;
     iva5?: number;
     iva10?: number;
+    baseGravada5?: number;
+    baseGravada10?: number;
   }>;
   subtotal: number;
   iva5: number;
@@ -436,6 +619,22 @@ export async function generarFacturaPreimpresa(datos: {
     expectedHeight: PAGE_HEIGHT
   });
 
+  const layoutFactura = await obtenerLayoutFactura();
+  const usarLayoutPersonal = layoutFactura.length > 0;
+  if (usarLayoutPersonal) {
+    const valoresLayout = buildLayoutFieldValuesPreimpresa(datos);
+    dibujarBloquesLayoutPreimpresa(
+      doc,
+      layoutFactura,
+      valoresLayout,
+      PAGE_WIDTH,
+      PAGE_HEIGHT
+    );
+    await previewAndSavePDF(doc, `Factura_${datos.numeroFactura}.pdf`);
+    return doc;
+  }
+
+  // Sin layout guardado: solo entonces se usa la plantilla fija (tabla de ítems, subtotales, IVA, total en letras).
   // Posiciones exactas según especificaciones (en mm)
   // Datos del cliente
   const fechaY = 42; // 4.2cm desde arriba
@@ -456,8 +655,7 @@ export async function generarFacturaPreimpresa(datos: {
   const rucX = PAGE_WIDTH - 52; // 158mm
   const telX = PAGE_WIDTH - 52; // 158mm (misma posición que RUC, pero en línea diferente)
   
-  // Tabla - inicio a 6.6cm desde arriba
-  const tablaInicioY = 66; // 6.6cm desde arriba
+  const tablaInicioY = 66;
   
   // Columnas de la tabla (desde izquierda)
   const colCantX = 20; // 2cm desde izquierda
@@ -499,71 +697,45 @@ export async function generarFacturaPreimpresa(datos: {
   const liquidacionTotalX = 116; // 11.6cm desde izquierda
   const liquidacionTotalWidth = 55; // 5.5cm ancho máximo
 
-  // Datos del cliente según medidas exactas
+  // Cabecera fija (preimpreso sin personalizador): fecha, cliente, RUC, etc.
   doc.setFontSize(8);
   doc.setFont("helvetica", "normal");
-  
-  // Fecha de emisión: 4.2cm desde arriba, 4.2cm desde izquierda (solo el valor, sin título)
+  doc.setTextColor(COLORS.text);
+
   doc.text(format(parseLocalDate(datos.fechaEmision) || new Date(datos.fechaEmision), "dd/MM/yyyy"), fechaX, fechaY);
-  
-  // Nombre: 4.8cm desde arriba, 4.8cm desde izquierda
-  const nombreCompleto = datos.cliente.razonSocial || 
+
+  const nombreCompleto = datos.cliente.razonSocial ||
     `${datos.cliente.nombre || ''} ${datos.cliente.apellido || ''}`.trim();
   doc.text(nombreCompleto, nombreX, nombreY);
-  
-  // Dirección: 5.3cm desde arriba, 3.2cm desde izquierda
+
   doc.text(datos.cliente.direccion || '', direccionX, direccionY);
-  
-  // Contado X: 4cm desde derecha (17cm desde izquierda), misma altura que dirección
+
   doc.text("X", contadoX, direccionY);
-  
-  // RUC: 5.2cm desde derecha (15.8cm desde izquierda), misma altura que dirección (solo el valor, sin título)
+
   doc.text(datos.cliente.ruc || datos.cliente.cedula || '', rucX, direccionY);
-  
-  // Tel: 5.2cm desde derecha (15.8cm desde izquierda), misma altura que dirección (solo el valor, sin título)
+
   doc.text(datos.cliente.telefono || '', telX, direccionY);
 
-  // Tabla - inicio a 6.6cm desde arriba
+  // Tabla de ítems
   let yPos = tablaInicioY;
   doc.setFontSize(7);
   
-  datos.items.forEach((item, index) => {
-    const cantidad = item.cantidad || 1;
-    const precioUnitario = item.precioUnitario || 0;
-    const iva5 = item.iva5 || 0;
-    const iva10 = item.iva10 || 0;
-    
-    // Exenta = 70% del precio
-    const exentas = item.exentas !== undefined ? item.exentas : (precioUnitario * 0.70);
-    
-    // Bases gravadas: usar las que vienen en el item o calcularlas
-    // Si vienen en el item, usarlas; sino calcular desde el IVA
-    const baseGravada5 = item.baseGravada5 !== undefined ? item.baseGravada5 : (iva5 > 0 ? (iva5 / 0.05) : 0);
-    const baseGravada10 = item.baseGravada10 !== undefined ? item.baseGravada10 : (iva10 > 0 ? (iva10 / 0.10) : 0);
+  datos.items.forEach((item) => {
+    const c = itemColumnasPreimpresa(item);
 
-    // Cant.: 2cm desde izquierda, ancho máximo 1cm
-    doc.text(cantidad.toString(), colCantX, yPos);
-    
-    // Descripción: 3cm desde izquierda, ancho máximo 10cm
-    const descripcion = item.descripcion || '';
+    doc.text(String(c.cantidad), colCantX, yPos);
+
+    const descripcion = item.descripcion || "";
     const descripcionLines = doc.splitTextToSize(descripcion, colDescWidth);
     doc.text(descripcionLines[0], colDescX, yPos);
-    
-    // Precio unitario: 12.5cm desde izquierda, ancho máximo 2cm
-    doc.text(formatCurrency(precioUnitario), colPrecioX, yPos);
-    
-    // Exenta: 14.2cm desde izquierda, ancho máximo 1.9cm (70% del precio)
-    doc.text(formatCurrency(exentas), colExentaX, yPos);
-    
-    // 5%: 16cm desde izquierda, ancho máximo 1.9cm (base gravada si es 5%)
-    doc.text(formatCurrency(baseGravada5), col5X, yPos);
-    
-    // 10%: 17.5cm desde izquierda, ancho máximo 2.5cm (base gravada si es 10%)
-    doc.text(formatCurrency(baseGravada10), col10X, yPos);
-    
-    yPos += 4; // Espacio entre items
 
-    // Si la descripción tiene más líneas, continuarlas (solo en la columna de descripción)
+    doc.text(formatCurrency(c.precioUnitario), colPrecioX, yPos);
+    doc.text(formatCurrency(c.exentas), colExentaX, yPos);
+    doc.text(formatCurrency(c.baseGravada5), col5X, yPos);
+    doc.text(formatCurrency(c.baseGravada10), col10X, yPos);
+
+    yPos += 4;
+
     for (let i = 1; i < descripcionLines.length; i++) {
       doc.text(descripcionLines[i], colDescX, yPos);
       yPos += 4;
@@ -573,24 +745,9 @@ export async function generarFacturaPreimpresa(datos: {
   // Totales
   doc.setFontSize(8);
   doc.setFont("helvetica", "bold");
-  
-  // SUB TOTAL: misma columna de exenta, 5% y 10%, a 10.9cm desde arriba
-  // El usuario dijo "Sub total en la misma columna de exenta, 5% y 10% con 10,9 cm de arriba a abajo"
-  // Sin título, solo los valores
-  // Calcular subtotales: suma de exentas (70%), bases gravadas 5% y 10% (30%)
-  const subtotalExentas = datos.items.reduce((sum, item) => {
-    // Usar exenta del item si existe, sino calcular 70% del precio
-    return sum + (item.exentas !== undefined ? item.exentas : ((item.precioUnitario || 0) * 0.70));
-  }, 0);
-  const subtotal5 = datos.items.reduce((sum, item) => {
-    // Usar baseGravada5 del item si existe, sino calcular desde IVA
-    return sum + (item.baseGravada5 !== undefined ? item.baseGravada5 : ((item.iva5 || 0) / 0.05));
-  }, 0);
-  const subtotal10 = datos.items.reduce((sum, item) => {
-    // Usar baseGravada10 del item si existe, sino calcular desde IVA
-    return sum + (item.baseGravada10 !== undefined ? item.baseGravada10 : ((item.iva10 || 0) / 0.10));
-  }, 0);
-  
+
+  const { subtotalExentas, subtotal5, subtotal10 } = totalesItemsPreimpresa(datos.items);
+
   doc.text(formatCurrency(subtotalExentas), colExentaX, subtotalY);
   doc.text(formatCurrency(subtotal5), col5X, subtotalY);
   doc.text(formatCurrency(subtotal10), col10X, subtotalY);

@@ -76,13 +76,36 @@ export const getLotesColumns = (fracciones: any[]): GridColDef[] => [
     headerName: "Último Propietario",
     width: 200,
     flex: 1.2,
+    valueGetter: (_value: unknown, row: any) => {
+      const v = row?.ultimoPropietario ?? row?.ultimo_propietario;
+      return v != null && String(v).trim() !== "" ? String(v).trim() : "";
+    },
     renderCell: (params: any) => {
       if (!params) return <span />;
-      const row = params.row ?? params;
-      return <span>{row?.ultimoPropietario ?? "-"}</span>;
+      const row = params.row ?? {};
+      const v =
+        params.value ??
+        row.ultimoPropietario ??
+        row.ultimo_propietario;
+      const text =
+        v != null && String(v).trim() !== "" ? String(v).trim() : "-";
+      return <span>{text}</span>;
     },
   },
-  { field: "estado", headerName: "Estado", width: 120, flex: 0.8 },
+  {
+    field: "estado",
+    headerName: "Estado",
+    width: 120,
+    flex: 0.8,
+    valueGetter: (_v: unknown, row: any) => row?.estado ?? "",
+    renderCell: (params: any) => {
+      const raw = params?.value != null ? String(params.value).trim() : "";
+      if (!raw) return <span>-</span>;
+      const pretty =
+        raw.length > 0 ? raw.charAt(0).toUpperCase() + raw.slice(1) : raw;
+      return <span>{pretty}</span>;
+    },
+  },
   {
     field: "actions",
     headerName: "Acciones",

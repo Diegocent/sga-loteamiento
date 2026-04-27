@@ -776,11 +776,17 @@ export async function generarEstadoCuenta(datos: any) {
   const completo = !!(datos.ventaData && datos.ventaData.estado_cuenta_completo);
   const filasBaseResumen = completo ? cuotasPendientes : filasTabla;
 
+  const rGs = (n: number) => Math.round(Number(n) || 0);
+  const totalImporte = filasBaseResumen.reduce((sum, c) => sum + rGs(c.importe || 0), 0);
+  const totalInteres = filasBaseResumen.reduce((sum, c) => sum + rGs(c.interes || 0), 0);
+  const totalIva = filasBaseResumen.reduce((sum, c) => sum + rGs(c.iva || 0), 0);
+  /** Coherente con fila a fila (capital + interés + IVA); evita desvíos por redondeos vs sumar solo `c.total`. */
+  const totalCuotas = totalImporte + totalInteres + totalIva;
   const totales = {
-    totalImporte: filasBaseResumen.reduce((sum, c) => sum + (c.importe || 0), 0),
-    totalInteres: filasBaseResumen.reduce((sum, c) => sum + (c.interes || 0), 0),
-    totalIva: filasBaseResumen.reduce((sum, c) => sum + (c.iva || 0), 0),
-    totalCuotas: filasBaseResumen.reduce((sum, c) => sum + (c.total || 0), 0),
+    totalImporte,
+    totalInteres,
+    totalIva,
+    totalCuotas,
     totalPagado:
       datos.total_pagado !== undefined
         ? datos.total_pagado

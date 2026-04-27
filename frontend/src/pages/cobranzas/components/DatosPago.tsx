@@ -21,6 +21,10 @@ interface DatosPagoProps {
   onSeleccionCuotas: (cuotas: CuotaSeleccionada[]) => void
   totales: any
   nuevoSaldo?: number
+  /** Cuota objetivo del adelanto (misma lógica que el servidor). */
+  adelantoCuotaDestino?: number | null
+  /** Tope del monto adelantado (saldo de esa cuota y saldo de la operación). */
+  adelantoMontoMaximo?: number
 }
 
 export function DatosPago({
@@ -32,6 +36,8 @@ export function DatosPago({
   onSeleccionCuotas,
   totales,
   nuevoSaldo = 0,
+  adelantoCuotaDestino = null,
+  adelantoMontoMaximo = 0,
 }: DatosPagoProps) {
   const [cobradores, setCobradores] = useState<any[]>([])
   const [loadingCobradores, setLoadingCobradores] = useState(false)
@@ -119,9 +125,6 @@ export function DatosPago({
               <Label htmlFor="chk-adelanto" className="cursor-pointer font-medium">
                 Pago adelantado
               </Label>
-              <p className="text-sm text-muted-foreground">
-                Si está marcado, podrá ingresar un monto adicional sobre la próxima cuota pendiente (además de lo seleccionado en el calendario).
-              </p>
             </div>
           </div>
         )}
@@ -146,7 +149,7 @@ export function DatosPago({
                 .filter(esCuotaMensual)
                 .sort((a: any, b: any) => (Number(a?.numero_cuota) || 0) - (Number(b?.numero_cuota) || 0))
               const proximaCuota = cuotasMensualesSeleccionadas[0]
-              
+
               if (!proximaCuota) {
                 return (
                   <p className="text-sm text-amber-600 font-medium">
@@ -154,16 +157,11 @@ export function DatosPago({
                   </p>
                 )
               }
-              
-              const saldoCuota = proximaCuota.saldo !== null && proximaCuota.saldo !== undefined 
-                ? proximaCuota.saldo 
-                : proximaCuota.total
+
               const montoAdelantado = Number(datosPago.monto_adelantado) || 0
-              
-              // El monto máximo es el menor entre: saldo de la cuota, total de la cuota, y el nuevo saldo base
-              // nuevoSaldo aquí es el nuevo saldo base (sin incluir adelanto) que viene de FormularioCobranza
-              const montoMaximoCuota = Math.min(saldoCuota || 0, proximaCuota.total || 0)
-              const montoMaximo = Math.min(montoMaximoCuota, nuevoSaldo)
+
+              const montoMaximo =
+                adelantoMontoMaximo > 0 ? adelantoMontoMaximo : Math.min(nuevoSaldo, Number(proximaCuota.total) || 0)
               
               // El nuevo saldo después del adelanto es: nuevo saldo base - monto adelantado
               const nuevoSaldoAdelantado = Math.max(0, nuevoSaldo - montoAdelantado)
@@ -177,9 +175,9 @@ export function DatosPago({
                       El monto no puede ser mayor a {formatCurrency(montoMaximo)} (nuevo saldo disponible)
                     </p>
                   )}
-            <p className="text-sm text-muted-foreground">
-                    Máximo permitido: {formatCurrency(montoMaximo)} (no puede exceder el nuevo saldo)
-                  </p>
+                  {!errorMonto && (
+                    <p className="text-sm text-muted-foreground">Máximo: {formatCurrency(montoMaximo)}</p>
+                  )}
                   {montoAdelantado > 0 && (
                     <div className="mt-2 p-2 bg-background border rounded">
                       <div className="flex justify-between text-sm">

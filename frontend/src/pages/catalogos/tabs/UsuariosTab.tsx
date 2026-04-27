@@ -141,7 +141,7 @@ export function UsuariosTab({ catalogos, permisos }: UsuariosTabProps) {
 
     if (errores.length > 0) {
       setFieldErrors(new Set(errores.map(e => e.id)));
-      showNotification("error", `Campos obligatorios vacíos: ${errores.map(e => e.campo).join(", ")}`);
+      showNotification("error", `Falta completar: ${errores.map((e) => e.campo).join(", ")}.`);
       return;
     }
     setFieldErrors(new Set());

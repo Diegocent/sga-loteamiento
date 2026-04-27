@@ -4,7 +4,6 @@ import { useState } from "react"
 import { Loader2 } from "lucide-react"
 import { VentasTable } from "./VentasTable"
 import { VentaForm } from "./VentaForm"
-import { NotificationBanner } from "@/lib/notification"
 import { usePermisos } from "@/hooks/usePermisos"
 import { AccesoDenegado } from "@/components/AccesoDenegado"
 
@@ -57,8 +56,6 @@ export function RegistroVenta() {
 
   return (
     <div className="container mx-auto py-6 space-y-6">
-      <NotificationBanner />
-
       {!showForm ? (
         <VentasTable 
           onNewVenta={() => {

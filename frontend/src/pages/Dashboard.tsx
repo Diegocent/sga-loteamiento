@@ -151,8 +151,8 @@ export function Dashboard() {
 
         <Card>
           <CardHeader>
-            <CardTitle>Cuotas Vencidas</CardTitle>
-            <CardDescription>Requieren atención inmediata</CardDescription>
+            <CardTitle>Cuotas vencidas</CardTitle>
+            <CardDescription>Cuotas pendientes con vencimiento anterior a hoy</CardDescription>
           </CardHeader>
           <CardContent>
             <div className="space-y-4">
@@ -166,6 +166,9 @@ export function Dashboard() {
                       <p className="font-medium">{cuota.cliente_nombre || 'Sin cliente'}</p>
                       <p className="text-sm text-muted-foreground">
                         Cuota #{cuota.numero_cuota}
+                        {cuota.fecha_vencimiento
+                          ? ` · venc. ${cuota.fecha_vencimiento.slice(0, 10).split('-').reverse().join('/')}`
+                          : ''}
                       </p>
                     </div>
                     <div className="text-right">
@@ -179,7 +182,7 @@ export function Dashboard() {
                   </div>
                 ))
               ) : (
-                <p className="text-sm text-muted-foreground">No hay cuotas vencidas</p>
+                <p className="text-sm text-muted-foreground">No hay cuotas pendientes vencidas</p>
               )}
             </div>
           </CardContent>

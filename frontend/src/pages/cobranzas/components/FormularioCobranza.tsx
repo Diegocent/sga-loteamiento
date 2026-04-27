@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useEffect, useMemo } from "react"
 import { BusquedaRapida } from "./BusquedaRapida"
 import { DatosPago } from "./DatosPago"
 import { DesgloseImportes } from "./DesgloseImportes"
@@ -13,7 +13,8 @@ import { generarFacturaPreimpresa } from "@/lib/facturaGenerator"
 import { formatCurrency } from "@/lib/utils"
 import { getApiErrorMessage } from "@/lib/apiError"
 import { ConfirmActionDialog } from "@/components/ConfirmActionDialog"
-import { saldoTotalOperacion } from "@/lib/cobranzaSaldo"
+import { getSiguienteCuotaParaAdelanto, saldoTotalOperacion } from "@/lib/cobranzaSaldo"
+import { ivaDesdeMontoLinea70_30 } from "@/lib/ivaCuotas"
 import type { CuotaSeleccionada, DatosPagoForm } from "@/types/cobranza"
 
 interface FormularioCobranzaProps {
@@ -45,6 +46,68 @@ export function FormularioCobranza({ onCancel, onSuccess, showNotification }: Fo
   const [saving, setSaving] = useState(false)
   const [confirmGuardarOpen, setConfirmGuardarOpen] = useState(false)
 
+  // Actualiza el concepto automáticamente si cambia el monto adelantado o las cuotas seleccionadas
+  useEffect(() => {
+    const monthNames = [
+      "enero",
+      "febrero",
+      "marzo",
+      "abril",
+      "mayo",
+      "junio",
+      "julio",
+      "agosto",
+      "septiembre",
+      "octubre",
+      "noviembre",
+      "diciembre",
+    ];
+    const conceptoParts = cuotasSeleccionadas.map((c: any) => {
+      if (c.id === "entrega" || c.es_entrega) return "Entrega";
+      if (c.id === "contado" || c.es_contado) return "Pago al contado";
+      if (c.es_refuerzo) return String(c.numero_cuota || "Refuerzo");
+      let monthName = "";
+      let year = "";
+      if (c.fecha_vencimiento) {
+        const date = new Date(c.fecha_vencimiento);
+        const monthIndex = date.getMonth();
+        const raw = monthNames[monthIndex] || "";
+        monthName = raw ? raw.charAt(0).toUpperCase() + raw.slice(1) : "";
+        year = date.getFullYear().toString();
+      }
+      return `nro ${c.numero_cuota} - mes ${monthName} ${year}`;
+    });
+    let conceptoFinal = "";
+    if (conceptoParts.length > 0) {
+      if (conceptoParts[0] === "Pago al contado") {
+        conceptoFinal = "Pago al contado";
+      } else {
+        conceptoFinal = `Pago de cuota/s: ${conceptoParts.join("; ")}`;
+        if (datosPago.monto_adelantado && Number(datosPago.monto_adelantado) > 0 && cuotasSeleccionadas.length > 0) {
+          const itemsMensuales = cuotasSeleccionadas.filter(
+            (c: any) =>
+              c &&
+              c.id !== "entrega" &&
+              !c.es_entrega &&
+              !c.es_refuerzo &&
+              !(typeof c.id === "string" && String(c.id).startsWith("refuerzo-pendiente-")) &&
+              !c.es_contado &&
+              c.id !== "contado",
+          )
+          const infoAd = getSiguienteCuotaParaAdelanto(ventaData?.cuotas, itemsMensuales)
+          const nroObjetivo = infoAd?.cuota?.numero_cuota
+          if (nroObjetivo != null) {
+            conceptoFinal += ` - adelanto cuota ${nroObjetivo}`
+          }
+        }
+      }
+    }
+    setDatosPago((prev) => ({
+      ...prev,
+      concepto: conceptoFinal,
+    }));
+  }, [datosPago.monto_adelantado, cuotasSeleccionadas, ventaData?.cuotas]);
+
   const handleBusquedaExitosa = (cuotas: any[], cliente: any, venta: any) => {
     setClienteCargado(true)
     setClienteData(cliente)
@@ -66,8 +129,7 @@ export function FormularioCobranza({ onCancel, onSuccess, showNotification }: Fo
       const itemContadoApi = (cuotas || []).find((c: any) => c?.id === "contado" || c?.es_contado)
       const ivaPct = Number(venta?.iva_porcentaje) || 5
       const totalContado = Number(venta?.precio_neto) || Number(venta?.precio) || 0
-      const baseGravada = totalContado * 0.3
-      const iva = baseGravada * (ivaPct / 100)
+      const iva = Math.round(ivaDesdeMontoLinea70_30(totalContado, ivaPct))
       const itemContado =
         itemContadoApi ||
         ({
@@ -75,7 +137,7 @@ export function FormularioCobranza({ onCancel, onSuccess, showNotification }: Fo
           es_contado: true,
           numero_cuota: "Contado",
           fecha_vencimiento: venta?.fecha || null,
-          capital: totalContado - iva,
+          capital: Math.round(totalContado - iva),
           interes: 0,
           iva,
           total: totalContado,
@@ -139,9 +201,35 @@ export function FormularioCobranza({ onCancel, onSuccess, showNotification }: Fo
       return `nro ${c.numero_cuota} - mes ${monthName} ${year}`
     })
 
+    // Ajuste: Si hay monto adelantado y al menos una cuota seleccionada, agregar el adelanto al concepto
+    let conceptoFinal = ""
+    if (conceptoParts.length > 0) {
+      if (conceptoParts[0] === "Pago al contado") {
+        conceptoFinal = "Pago al contado"
+      } else {
+        conceptoFinal = `Pago de cuota/s: ${conceptoParts.join("; ")}`
+        if (datosPago.monto_adelantado && Number(datosPago.monto_adelantado) > 0 && cuotasUnicas.length > 0) {
+          const itemsMensuales = cuotasUnicas.filter(
+            (c: any) =>
+              c &&
+              c.id !== "entrega" &&
+              !c.es_entrega &&
+              !c.es_refuerzo &&
+              !(typeof c.id === "string" && String(c.id).startsWith("refuerzo-pendiente-")) &&
+              !c.es_contado &&
+              c.id !== "contado",
+          )
+          const infoAd = getSiguienteCuotaParaAdelanto(ventaData?.cuotas, itemsMensuales)
+          const nroObjetivo = infoAd?.cuota?.numero_cuota
+          if (nroObjetivo != null) {
+            conceptoFinal += ` - adelanto cuota ${nroObjetivo}`
+          }
+        }
+      }
+    }
     setDatosPago((prev) => ({
       ...prev,
-      concepto: conceptoParts.length > 0 ? (conceptoParts[0] === "Pago al contado" ? "Pago al contado" : `Pago de cuota/s: ${conceptoParts.join("; ")}`) : "",
+      concepto: conceptoFinal,
     }))
   }
 
@@ -211,6 +299,38 @@ export function FormularioCobranza({ onCancel, onSuccess, showNotification }: Fo
     return m ? parseInt(m[1], 10) : 0
   }
 
+  /** Alineado al backend: adelanto aplica a la siguiente cuota pendiente no incluida en este cobro. */
+  const validarAdelantoSiAplica = (): string | null => {
+    if (datosPago.tipo_pago !== "adelantado") return null
+    const esVentaContado = (ventaData?.forma_pago || "").toLowerCase() === "contado"
+    const itemsCuotasMensuales = esVentaContado
+      ? []
+      : cuotasSeleccionadas.filter((c: any) => !esEntrega(c) && !esRefuerzo(c) && !esContado(c))
+    if (itemsCuotasMensuales.length === 0) {
+      return "Para usar adelanto, seleccione al menos una cuota mensual en el calendario."
+    }
+    const monto = Number(datosPago.monto_adelantado) || 0
+    if (monto <= 0) return "Debe ingresar un monto adelantado válido."
+    const info = getSiguienteCuotaParaAdelanto(ventaData?.cuotas, itemsCuotasMensuales)
+    if (!info || info.saldo <= 0) {
+      return "No hay una cuota siguiente pendiente para aplicar el adelanto."
+    }
+    const t = calcularTotales()
+    const subSinAd =
+      t.capital +
+      t.interes +
+      descuentos.otros_cargos -
+      descuentos.descuento_capital -
+      descuentos.descuento_interes
+    const totalSinAdelanto = subSinAd + t.iva
+    const nuevoSaldoB = Math.max(0, saldoTotalOperacion(ventaData) - totalSinAdelanto)
+    const maxMonto = Math.min(info.saldo, nuevoSaldoB)
+    if (monto > maxMonto + 0.01) {
+      return `El monto adelantado no puede ser mayor a ${formatCurrency(maxMonto)} (saldo de la cuota objetivo y tope del saldo de la operación).`
+    }
+    return null
+  }
+
   const validarRefuerzosSeleccion = (refuerzoItems: any[], venta: any): string | null => {
     if (refuerzoItems.length === 0) return null
     const pagados = Number(venta?.cantidad_refuerzos_pagados) || 0
@@ -230,17 +350,17 @@ export function FormularioCobranza({ onCancel, onSuccess, showNotification }: Fo
   const buildFacturaItemDesdeCobranza = (totalCobrado: number, descripcion: string, ivaPorcentaje: number) => {
     const exentas = totalCobrado * 0.70
     const baseGravada = totalCobrado * 0.30
-    const iva = baseGravada * (ivaPorcentaje / 100)
+    const iva = ivaDesdeMontoLinea70_30(totalCobrado, ivaPorcentaje)
     let iva5 = 0,
       iva10 = 0,
       baseGravada5 = 0,
       baseGravada10 = 0
     if (ivaPorcentaje === 5) {
       iva5 = iva
-      baseGravada5 = baseGravada
+      baseGravada5 = baseGravada - iva
     } else {
       iva10 = iva
-      baseGravada10 = baseGravada
+      baseGravada10 = baseGravada - iva
     }
     return {
       descripcion,
@@ -256,13 +376,26 @@ export function FormularioCobranza({ onCancel, onSuccess, showNotification }: Fo
 
   const handleGuardar = async () => {
     const esVentaContado = (ventaData?.forma_pago || "").toLowerCase() === "contado"
+    const fechaCobroStr = String(datosPago.fecha_cobro || "").trim()
+    if (!fechaCobroStr) {
+      showNotification("error", "Indique la fecha de cobro.")
+      return
+    }
     if (cuotasSeleccionadas.length === 0 && !esVentaContado) {
       showNotification("error", "Debe seleccionar al menos un ítem (Pago al contado, entrega, refuerzo o cuotas)")
       return
     }
 
+    if (esVentaContado) {
+      const precioOp = Number(ventaData?.precio_neto) || Number(ventaData?.precio) || 0
+      if (precioOp <= 0) {
+        showNotification("error", "La venta al contado no tiene precio definido; no se puede registrar el cobro.")
+        return
+      }
+    }
+
     if (!datosPago.cobrador_id) {
-      showNotification("error", "Debe seleccionar un cobrador")
+      showNotification("error", "Seleccione el cobrador (o la opción Oficina).")
       return
     }
 
@@ -292,27 +425,10 @@ export function FormularioCobranza({ onCancel, onSuccess, showNotification }: Fo
       return
     }
 
-    if (datosPago.tipo_pago === "adelantado" && itemsCuotasMensuales.length > 0) {
-      if (!datosPago.monto_adelantado || datosPago.monto_adelantado <= 0) {
-        showNotification("error", "Debe ingresar un monto adelantado válido")
-        return
-      }
-      const proximaCuota = itemsCuotasMensuales[0]
-      if (!proximaCuota) {
-        showNotification("error", "No hay cuotas pendientes para aplicar el pago adelantado")
-        return
-      }
-      const saldoCuota =
-        proximaCuota.saldo !== null && proximaCuota.saldo !== undefined ? proximaCuota.saldo : proximaCuota.total
-      const montoMaximoCuota = Math.min(saldoCuota || 0, proximaCuota.total || 0)
-      const montoMaximo = Math.min(montoMaximoCuota, nuevoSaldoBase)
-      if (datosPago.monto_adelantado > montoMaximo) {
-        showNotification(
-          "error",
-          `El monto adelantado no puede ser mayor a ${formatCurrency(montoMaximo)} (nuevo saldo disponible)`
-        )
-        return
-      }
+    const errAdelanto = validarAdelantoSiAplica()
+    if (errAdelanto) {
+      showNotification("error", errAdelanto)
+      return
     }
 
     setConfirmGuardarOpen(true)
@@ -320,15 +436,30 @@ export function FormularioCobranza({ onCancel, onSuccess, showNotification }: Fo
 
   const ejecutarGuardar = async () => {
     const esVentaContado = (ventaData?.forma_pago || "").toLowerCase() === "contado"
+    const fechaCobroStr = String(datosPago.fecha_cobro || "").trim()
+    if (!fechaCobroStr) {
+      setConfirmGuardarOpen(false)
+      showNotification("error", "Indique la fecha de cobro.")
+      return
+    }
     if (cuotasSeleccionadas.length === 0 && !esVentaContado) {
       setConfirmGuardarOpen(false)
       showNotification("error", "Debe seleccionar al menos un ítem (Entrega o cuotas)")
       return
     }
 
+    if (esVentaContado) {
+      const precioOp = Number(ventaData?.precio_neto) || Number(ventaData?.precio) || 0
+      if (precioOp <= 0) {
+        setConfirmGuardarOpen(false)
+        showNotification("error", "La venta al contado no tiene precio definido; no se puede registrar el cobro.")
+        return
+      }
+    }
+
     if (!datosPago.cobrador_id) {
       setConfirmGuardarOpen(false)
-      showNotification("error", "Debe seleccionar un cobrador")
+      showNotification("error", "Seleccione el cobrador (o la opción Oficina).")
       return
     }
 
@@ -360,30 +491,11 @@ export function FormularioCobranza({ onCancel, onSuccess, showNotification }: Fo
       return
     }
 
-    if (datosPago.tipo_pago === "adelantado" && itemsCuotasMensuales.length > 0) {
-      if (!datosPago.monto_adelantado || datosPago.monto_adelantado <= 0) {
-        setConfirmGuardarOpen(false)
-        showNotification("error", "Debe ingresar un monto adelantado válido")
-        return
-      }
-      const proximaCuota = itemsCuotasMensuales[0]
-      if (!proximaCuota) {
-        setConfirmGuardarOpen(false)
-        showNotification("error", "No hay cuotas pendientes para aplicar el pago adelantado")
-        return
-      }
-      const saldoCuota =
-        proximaCuota.saldo !== null && proximaCuota.saldo !== undefined ? proximaCuota.saldo : proximaCuota.total
-      const montoMaximoCuota = Math.min(saldoCuota || 0, proximaCuota.total || 0)
-      const montoMaximo = Math.min(montoMaximoCuota, nuevoSaldoBase)
-      if (datosPago.monto_adelantado > montoMaximo) {
-        setConfirmGuardarOpen(false)
-        showNotification(
-          "error",
-          `El monto adelantado no puede ser mayor a ${formatCurrency(montoMaximo)} (nuevo saldo disponible)`,
-        )
-        return
-      }
+    const errAdelantoEj = validarAdelantoSiAplica()
+    if (errAdelantoEj) {
+      setConfirmGuardarOpen(false)
+      showNotification("error", errAdelantoEj)
+      return
     }
 
     const ivaPorcentajeVenta = ventaData?.iva_porcentaje || 5
@@ -442,6 +554,8 @@ export function FormularioCobranza({ onCancel, onSuccess, showNotification }: Fo
           descuento_capital: distribucionCapital[index] || 0,
           descuento_interes: distribucionInteres[index] || 0,
         }))
+        const montoAdelantoNum =
+          datosPago.tipo_pago === "adelantado" ? Number(datosPago.monto_adelantado) || 0 : 0
         const totalCobrarCuotas =
           itemsCuotasMensuales.reduce((s, c) => s + (Number(c.total) || 0), 0) -
           descuentos.descuento_capital -
@@ -454,10 +568,11 @@ export function FormularioCobranza({ onCancel, onSuccess, showNotification }: Fo
           concepto: datosPago.concepto,
           cliente_id: clienteData.id,
           venta_id: ventaData?.id,
-          total_cobrar: totalCobrarCuotas,
+          total_cobrar: totalCobrarCuotas + montoAdelantoNum,
+          tipo_pago: datosPago.tipo_pago,
         }
-        if (datosPago.tipo_pago === "adelantado" && datosPago.monto_adelantado > 0) {
-          payload.monto_adelantado = datosPago.monto_adelantado
+        if (montoAdelantoNum > 0) {
+          payload.monto_adelantado = montoAdelantoNum
         }
         responseMulti = await apiService.registrarCobranzasMultiples(payload)
       }
@@ -481,99 +596,32 @@ export function FormularioCobranza({ onCancel, onSuccess, showNotification }: Fo
         }
       }
 
-      // Construir facturaData: si hubo entrega, pago contado y/o cuotas
-      const itemsFactura: any[] = []
-      let subtotalFactura = 0
-      let totalFactura = 0
 
-      if (cobranzaContado) {
-        const totalCobrado = cobranzaContado.total_cobrado || cobranzaContado.subtotal || 0
-        itemsFactura.push(
-          buildFacturaItemDesdeCobranza(totalCobrado, "Pago al contado", ivaPorcentajeVenta)
-        )
-        subtotalFactura += cobranzaContado.subtotal || 0
-        totalFactura += totalCobrado
-      }
+      // NUEVO: Un solo item en la factura, con el mismo concepto que la pantalla
+      const totalFactura =
+        (cobranzaContado?.total_cobrado || cobranzaContado?.subtotal || 0) +
+        (cobranzaEntrega?.total_cobrado || cobranzaEntrega?.subtotal || 0) +
+        (responseMulti?.recibos?.[0]?.total_cobrado || responseMulti?.recibos?.[0]?.subtotal || 0) +
+        cobranzasRefuerzo.reduce((sum, cob) => sum + (cob.total_cobrado || cob.subtotal || 0), 0)
 
-      if (cobranzaEntrega) {
-        const totalCobrado = cobranzaEntrega.total_cobrado || cobranzaEntrega.subtotal || 0
-        itemsFactura.push(
-          buildFacturaItemDesdeCobranza(totalCobrado, "Entrega", ivaPorcentajeVenta)
-        )
-        subtotalFactura += cobranzaEntrega.subtotal || 0
-        totalFactura += totalCobrado
-      }
-
-      if (responseMulti?.recibos && responseMulti.recibos.length > 0) {
-        const cobranza = responseMulti.recibos[0]
-        const itemsCuotas = itemsCuotasMensuales.map((cuota) => {
-          const capital = Number(cuota.capital) || 0
-          const interes = Number(cuota.interes) || 0
-          const iva = Number(cuota.iva) || 0
-          const precioUnitario = capital + interes + iva
-          const exentas = precioUnitario * 0.70
-          const baseGravada = precioUnitario * 0.30
-          const baseGravadaCapital = baseGravada - interes
-          let iva5 = 0,
-            iva10 = 0,
-            baseGravada5 = 0,
-            baseGravada10 = 0
-          if (ivaPorcentajeVenta === 5) {
-            iva5 = baseGravadaCapital * 0.05
-            baseGravada5 = baseGravadaCapital
-            if (interes > 0) {
-              iva10 = interes * 0.10
-              baseGravada10 = interes
-            }
-          } else {
-            iva10 = baseGravadaCapital * 0.10 + interes * 0.10
-            baseGravada10 = baseGravada
-          }
-          return {
-            descripcion: `Cuota ${cuota.numero_cuota} - ${datosPago.concepto || ""}`,
-            cantidad: 1,
-            precioUnitario,
-            exentas,
-            iva5,
-            iva10,
-            baseGravada5,
-            baseGravada10,
-          }
-        })
-        itemsFactura.push(...itemsCuotas)
-        if (datosPago.tipo_pago === "adelantado" && datosPago.monto_adelantado > 0) {
-          const precioAdelantado = Number(datosPago.monto_adelantado)
-          const exentasAdelantado = precioAdelantado * 0.70
-          const baseGravadaAdelantado = precioAdelantado * 0.30
-          const ivaAdelantado = baseGravadaAdelantado * (ivaPorcentajeVenta / 100)
-          itemsFactura.push({
-            descripcion: "Pago adelantado",
-            cantidad: 1,
-            precioUnitario: precioAdelantado,
-            exentas: exentasAdelantado,
-            iva5: ivaPorcentajeVenta === 5 ? ivaAdelantado : 0,
-            iva10: ivaPorcentajeVenta === 10 ? ivaAdelantado : 0,
-            baseGravada5: ivaPorcentajeVenta === 5 ? baseGravadaAdelantado : 0,
-            baseGravada10: ivaPorcentajeVenta === 10 ? baseGravadaAdelantado : 0,
-          })
-        }
-        subtotalFactura += cobranza.subtotal || 0
-        totalFactura += cobranza.total_cobrado || 0
-      }
-
-      for (const cob of cobranzasRefuerzo) {
-        const totalCobrado = cob.total_cobrado || cob.subtotal || 0
-        const conceptoR = cob.concepto || "Refuerzo"
-        itemsFactura.push(buildFacturaItemDesdeCobranza(totalCobrado, conceptoR, ivaPorcentajeVenta))
-        subtotalFactura += cob.subtotal || 0
-        totalFactura += totalCobrado
-      }
-
-      const cobranzaRef =
-        cobranzaContado || cobranzaEntrega || responseMulti?.recibos?.[0] || cobranzasRefuerzo[0]
+      // Calcular IVA y bases igual que antes, pero para el total
+      const exentas = totalFactura * 0.70
+      const baseGravada = totalFactura * 0.30
+      const iva = ivaDesdeMontoLinea70_30(totalFactura, Number(ivaPorcentajeVenta) || 5)
+      const itemsFactura = [
+        {
+          descripcion: datosPago.concepto || "Pago de cuota/s",
+          cantidad: 1,
+          precioUnitario: totalFactura,
+          exentas,
+          iva5: ivaPorcentajeVenta === 5 ? iva : 0,
+          iva10: ivaPorcentajeVenta === 10 ? iva : 0,
+          baseGravada5: ivaPorcentajeVenta === 5 ? baseGravada - iva : 0,
+          baseGravada10: ivaPorcentajeVenta === 10 ? baseGravada - iva : 0,
+        },
+      ]
+      const cobranzaRef = cobranzaContado || cobranzaEntrega || responseMulti?.recibos?.[0] || cobranzasRefuerzo[0]
       if (itemsFactura.length > 0 && cobranzaRef) {
-        const iva5Total = itemsFactura.reduce((sum, item) => sum + (item.iva5 || 0), 0)
-        const iva10Total = itemsFactura.reduce((sum, item) => sum + (item.iva10 || 0), 0)
         setFacturaData({
           numeroFactura: cobranzaRef.numero_factura || cobranzaRef.numero_recibo || "",
           fechaEmision: datosPago.fecha_cobro,
@@ -585,10 +633,10 @@ export function FormularioCobranza({ onCancel, onSuccess, showNotification }: Fo
             telefono: clienteData?.telefono || "",
           },
           items: itemsFactura,
-          subtotal: subtotalFactura,
-          iva5: iva5Total,
-          iva10: iva10Total,
-          totalIva: iva5Total + iva10Total,
+          subtotal: totalFactura,
+          iva5: ivaPorcentajeVenta === 5 ? iva : 0,
+          iva10: ivaPorcentajeVenta === 10 ? iva : 0,
+          totalIva: iva,
           total: totalFactura,
         })
         setCobranzaGuardada(true)
@@ -703,6 +751,29 @@ export function FormularioCobranza({ onCancel, onSuccess, showNotification }: Fo
   // Nuevo saldo final (con adelanto incluido en totalCobrar)
   const nuevoSaldo = Math.max(0, saldoTotalActual - totales.totalCobrar)
 
+  const adelantoMeta = useMemo(() => {
+    const esVentaContado = (ventaData?.forma_pago || "").toLowerCase() === "contado"
+    if (esVentaContado || datosPago.tipo_pago !== "adelantado") {
+      return { nro: null as number | null, max: 0 }
+    }
+    const items = cuotasSeleccionadas.filter((c: any) => !esEntrega(c) && !esRefuerzo(c) && !esContado(c))
+    const info = getSiguienteCuotaParaAdelanto(ventaData?.cuotas, items)
+    if (!info) return { nro: null, max: 0 }
+    const t = calcularTotales()
+    const subSinAd =
+      t.capital +
+      t.interes +
+      descuentos.otros_cargos -
+      descuentos.descuento_capital -
+      descuentos.descuento_interes
+    const totalSinAdelanto = subSinAd + t.iva
+    const nuevoSaldoB = Math.max(0, saldoTotalOperacion(ventaData) - totalSinAdelanto)
+    return {
+      nro: info.cuota?.numero_cuota != null ? Number(info.cuota.numero_cuota) : null,
+      max: Math.min(info.saldo, nuevoSaldoB),
+    }
+  }, [ventaData, cuotasSeleccionadas, datosPago.tipo_pago, datosPago.monto_adelantado, descuentos])
+
   return (
     <div className="space-y-6">
       <ConfirmActionDialog
@@ -733,6 +804,8 @@ export function FormularioCobranza({ onCancel, onSuccess, showNotification }: Fo
             onSeleccionCuotas={handleSeleccionCuotas}
             totales={totales}
             nuevoSaldo={nuevoSaldoBase}
+            adelantoCuotaDestino={adelantoMeta.nro}
+            adelantoMontoMaximo={adelantoMeta.max}
           />
 
           <DesgloseImportes 

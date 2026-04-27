@@ -2,6 +2,7 @@ from flask import Blueprint, request, jsonify
 from models import db, Venta, Cuota, Cliente, Lote, Manzana, Fraccion, Vendedor, TipoComision, Usuario, HistorialVenta, ConfiguracionSistema
 from auth import token_required
 from utils.permisos import permiso_required
+from utils.iva_cuotas import iva_linea_70_30
 from datetime import datetime, timedelta, date
 import json
 
@@ -91,10 +92,46 @@ def create_venta(current_user):
     if errors:
         return jsonify({'errors': errors}), 400
 
+    # Lote con operación totalmente saldada (como "finalizado" en catálogos) no admite nueva venta
+    lote_obj = Lote.query.get(lote_id)
+    if lote_obj:
+        le = (lote_obj.estado or "").strip().lower()
+        if le == "finalizado":
+            return jsonify(
+                {
+                    "errors": {
+                        "lote_id": "El lote está finalizado (venta saldada). No se puede registrar una nueva venta.",
+                    }
+                }
+            ), 400
+        from routes.cobranzas import _saldo_pendiente_operacion_venta
+
+        for v in (
+            Venta.query.filter_by(lote_id=lote_id)
+            .order_by(Venta.fecha.desc(), Venta.id.desc())
+            .all()
+        ):
+            vest = (v.estado or "").strip().lower()
+            if vest in ("cancelado", "cancelada", "anulado", "anulada", "inactiva"):
+                continue
+            if vest in ("vendido", "activo"):
+                try:
+                    saldo = _saldo_pendiente_operacion_venta(int(v.id))
+                except Exception:
+                    saldo = None
+                if saldo is not None and float(saldo) <= 0.01:
+                    return jsonify(
+                        {
+                            "errors": {
+                                "lote_id": "Este lote tiene la venta saldada (sin saldo pendiente). No se puede registrar una nueva venta.",
+                            }
+                        }
+                    ), 400
+            break
+
     fecha_val = datetime.utcnow().date()
 
-    # Load lote and related entities
-    lote_obj = Lote.query.get(lote_id)
+    # Relaciones del lote (lote_obj ya cargado arriba)
     manzana_obj = None
     fraccion_obj = None
     if lote_obj:
@@ -309,7 +346,7 @@ def create_venta(current_user):
         tipo_libreta=data.get('tipo_libreta', 'Individual'),
         cobrar_interes=True,
         porcentaje_interes=float(data.get('porcentaje_interes', 0) or 0),
-        iva_interes=data.get('iva_interes', False),
+        iva_interes=data.get('iva_interes', True),
         cantidad_cuotas=cantidad_cuotas,
         fecha_inicio=fecha_inicio,
         fecha_primer_refuerzo=fecha_primer_refuerzo,
@@ -330,7 +367,7 @@ def create_venta(current_user):
     descuento = venta.descuento_monto or (venta.descuento_porcentaje or 0)  # Usar monto si existe, sino porcentaje (compatibilidad)
 
     # Precio total acordado (incluye IVA en el negocio): no se "saca" IVA del precio ni se suma IVA al total de venta.
-    # El % IVA sobre cuotas aplica en plan de pagos / facturación: IVA = % × (30% del monto de cada cuota o entrega/refuerzo).
+    # IVA en plan de pagos / facturación: sobre el 30% del monto; 5% => /21; 10% => /11. IVA sobre interés moratorio => interés/10 (aparte).
     try:
         precio_venta = float(venta.precio or 0)
         iva_porcentaje_raw = float(venta.iva_porcentaje or 5)
@@ -342,19 +379,18 @@ def create_venta(current_user):
         base = total_venta
         monto_ent = float(getattr(venta, 'monto_entrega', 0) or 0)
         refuerzo = float(venta.refuerzo or 0)
-        # Entrega/refuerzo: IVA desglosable = % del 30% del monto (misma regla que cada cuota)
-        iva_anticipo = monto_ent * 0.30 * iva_porcentaje_venta if monto_ent > 0 else 0
-        iva_refuerzo = refuerzo * 0.30 * iva_porcentaje_venta if refuerzo > 0 else 0
+        # Entrega/refuerzo: misma regla que cada cuota (5% => IVA = (30% del monto) / 21)
+        iva_anticipo = iva_linea_70_30(monto_ent, iva_porcentaje_raw) if monto_ent > 0 else 0
+        iva_refuerzo = iva_linea_70_30(refuerzo, iva_porcentaje_raw) if refuerzo > 0 else 0
     except Exception as e:
         import logging
         logging.error(f"Error calculando totales en venta: {e}")
         total_venta = max(0.0, float(venta.precio or 0) - float(descuento or 0))
         base = total_venta
-        iva_porcentaje_venta = 0.05
         monto_ent = float(getattr(venta, 'monto_entrega', 0) or 0)
         refuerzo = float(venta.refuerzo or 0)
-        iva_anticipo = monto_ent * 0.30 * iva_porcentaje_venta if monto_ent > 0 else 0
-        iva_refuerzo = refuerzo * 0.30 * iva_porcentaje_venta if refuerzo > 0 else 0
+        iva_anticipo = iva_linea_70_30(monto_ent, 5) if monto_ent > 0 else 0
+        iva_refuerzo = iva_linea_70_30(refuerzo, 5) if refuerzo > 0 else 0
 
     # NOTA: Los intereses son MORATORIOS (solo se cobran cuando una cuota está vencida)
     # No se incluyen en el precio neto de la venta, solo se calculan al momento de cobrar una cuota vencida
@@ -512,12 +548,11 @@ def create_venta(current_user):
                     base_para_cuotas = 0
                 total_por_cuota = (base_para_cuotas / cantidad_cuotas) if cantidad_cuotas else 0
                 interes = 0
-                iva_pct = float(venta.iva_porcentaje or 5) / 100.0
-                iva = total_por_cuota * 0.30 * iva_pct
+                iva_pct_val = float(venta.iva_porcentaje or 5)
+                iva = iva_linea_70_30(total_por_cuota, iva_pct_val)
                 capital = total_por_cuota - iva
                 total_cuota = total_por_cuota
-                fecha_actual = date.today()
-                estado_cuota = 'Vencida' if fecha_vence < fecha_actual else 'Pendiente'
+                # Siempre Pendiente: "vencida" se infiere por fecha_vencimiento < hoy en reportes/dashboard, sin mutar estado.
                 cuota = Cuota(
                     venta_id=venta.id,
                     numero_cuota=i,
@@ -526,16 +561,23 @@ def create_venta(current_user):
                     interes=interes,
                     iva=iva,
                     total=total_cuota,
-                    estado=estado_cuota,
+                    estado='Pendiente',
                     saldo=total_cuota
                 )
                 db.session.add(cuota)
                 suma_cuotas += total_cuota
             venta.precio_neto = monto_entrega + total_refuerzos + suma_cuotas
 
-    # Comisión sobre el total de la operación (precio_neto ya definido en todos los casos)
-    if venta.comision_porcentaje:
-        venta.importe_comision = venta.precio_neto * (venta.comision_porcentaje / 100)
+    # Comisión: al contado = % sobre precio_neto. A crédito no se acumula aquí el total (depende de cuotas_comision / cobros).
+    pct_com = float(venta.comision_porcentaje or 0)
+    if pct_com:
+        forma = (venta.forma_pago or 'Credito')
+        cuotas_n = int(venta.cantidad_cuotas or 0)
+        es_contado = forma == 'Contado' or cuotas_n == 0
+        neto = float(venta.precio_neto or 0)
+        venta.importe_comision = (neto * (pct_com / 100.0)) if es_contado else 0.0
+    else:
+        venta.importe_comision = 0.0
 
     # Obtener y asignar número de factura
     try:

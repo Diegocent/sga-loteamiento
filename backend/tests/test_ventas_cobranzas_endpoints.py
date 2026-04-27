@@ -70,6 +70,52 @@ def test_create_venta_success_contado(client, auth_headers):
     assert data["forma_pago"] == "Contado"
 
 
+def test_create_venta_rechaza_lote_con_venta_saldada(client, auth_headers):
+    """No registrar nueva venta si la última operación del lote está totalmente cobrada (saldo 0)."""
+    _, _, lote, cliente = _seed_base_entities()
+
+    r1 = client.post(
+        "/api/ventas",
+        json={
+            "lote_id": lote.id,
+            "cliente_id": cliente.id,
+            "forma_pago": "Contado",
+            "precio": 120000,
+            "cantidad_cuotas": 0,
+        },
+        headers=auth_headers,
+    )
+    assert r1.status_code == 201, r1.get_json()
+    venta_id = r1.get_json()["id"]
+
+    cob = client.post(
+        "/api/cobranzas",
+        json={
+            "tipo_cobranza": "contado",
+            "venta_id": venta_id,
+            "fecha_cobro": "2026-01-15",
+            "importe_cuota": 1,
+        },
+        headers=auth_headers,
+    )
+    assert cob.status_code == 201, cob.get_json()
+
+    r2 = client.post(
+        "/api/ventas",
+        json={
+            "lote_id": lote.id,
+            "cliente_id": cliente.id,
+            "forma_pago": "Contado",
+            "precio": 120000,
+            "cantidad_cuotas": 0,
+        },
+        headers=auth_headers,
+    )
+    assert r2.status_code == 400
+    err = r2.get_json().get("errors") or {}
+    assert "lote_id" in err
+
+
 def test_create_cobranza_refuerzo_requires_venta(client, auth_headers):
     resp = client.post(
         "/api/cobranzas",
@@ -376,8 +422,8 @@ def test_reporte_estado_cuenta_incluye_entrega_y_refuerzo(client, auth_headers):
         tipo_cobranza="entrega",
         fecha_cobro=date(2026, 1, 2),
         concepto="Entrega inicial",
-        importe_cuota=28571.43,
-        iva_cobrado=1428.57,
+        importe_cuota=29571.43,
+        iva_cobrado=428.57,
         interes_cobrado=0,
         otros_cargos=0,
         descuento_capital=0,
@@ -394,8 +440,8 @@ def test_reporte_estado_cuenta_incluye_entrega_y_refuerzo(client, auth_headers):
         tipo_cobranza="refuerzo",
         fecha_cobro=date(2026, 2, 1),
         concepto="Refuerzo 1",
-        importe_cuota=19047.62,
-        iva_cobrado=952.38,
+        importe_cuota=19714.29,
+        iva_cobrado=285.71,
         interes_cobrado=0,
         otros_cargos=0,
         descuento_capital=0,
@@ -493,11 +539,82 @@ def test_registrar_multiple_con_adelantado_descuenta_siguiente_cuota_y_concepto(
     cob = Cobranza.query.order_by(Cobranza.id.desc()).first()
     assert cob is not None
     assert "Incluye pago adelantado de Cuota 2" in (cob.concepto or "")
+    assert float(cob.total_cobrado or 0) == 1500.0
 
     db.session.refresh(cuota_2)
     assert float(cuota_2.saldo or 0) == 500
     assert float(cuota_2.capital or 0) == 500
     assert cuota_2.estado in ("Pendiente", "Vencida")
+
+
+def test_registrar_multiple_adelanto_total_cobrado_ok_si_total_cobrar_omitio_adelanto(client, auth_headers):
+    """El front antiguo enviaba total_cobrar sin sumar el adelanto; el servidor debe corregir total_cobrado."""
+    _, _, lote, cliente = _seed_base_entities()
+    venta = Venta(
+        numero_venta="900-1-1-6b",
+        fecha=date(2026, 1, 1),
+        lote_id=lote.id,
+        cliente_id=cliente.id,
+        precio=120000,
+        forma_pago="Credito",
+        estado="Vendido",
+    )
+    db.session.add(venta)
+    db.session.commit()
+
+    cuota_1 = Cuota(
+        venta_id=venta.id,
+        numero_cuota=1,
+        fecha_vencimiento=date(2026, 2, 1),
+        capital=1000,
+        interes=0,
+        iva=0,
+        total=1000,
+        saldo=1000,
+        estado="Pendiente",
+    )
+    cuota_2 = Cuota(
+        venta_id=venta.id,
+        numero_cuota=2,
+        fecha_vencimiento=date(2026, 3, 1),
+        capital=1000,
+        interes=0,
+        iva=0,
+        total=1000,
+        saldo=1000,
+        estado="Pendiente",
+    )
+    db.session.add(cuota_1)
+    db.session.add(cuota_2)
+    db.session.commit()
+
+    resp = client.post(
+        "/api/cobranzas/registrar-multiple",
+        json={
+            "fecha_cobro": "2026-02-01",
+            "cobrador_id": None,
+            "concepto": "Pago de cuota/s: nro 1",
+            "cliente_id": cliente.id,
+            "venta_id": venta.id,
+            "total_cobrar": 1000,
+            "monto_adelantado": 300,
+            "cuotas": [
+                {
+                    "cuota_id": cuota_1.id,
+                    "capital": 1000,
+                    "interes": 0,
+                    "iva": 0,
+                    "otros_cargos": 0,
+                    "descuento_capital": 0,
+                    "descuento_interes": 0,
+                }
+            ],
+        },
+        headers=auth_headers,
+    )
+    assert resp.status_code == 201
+    cob = Cobranza.query.order_by(Cobranza.id.desc()).first()
+    assert float(cob.total_cobrado or 0) == 1300.0
 
 
 def test_registrar_multiple_con_adelantado_sin_siguiente_cuota_retorna_400(client, auth_headers):
@@ -554,3 +671,6 @@ def test_registrar_multiple_con_adelantado_sin_siguiente_cuota_retorna_400(clien
     assert resp.status_code == 400
     err = (resp.get_json() or {}).get("error", "")
     assert "siguiente cuota pendiente" in err.lower()
+    db.session.refresh(cuota_1)
+    assert float(cuota_1.saldo or 0) == 1000.0
+    assert cuota_1.estado == "Pendiente"

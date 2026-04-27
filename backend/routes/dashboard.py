@@ -100,27 +100,39 @@ def _get_estadisticas_impl(current_user):
             'dias_desde': dias_desde
         })
     
-    # Cuotas vencidas (últimas 5)
-    cuotas_vencidas = Cuota.query.filter(
-        Cuota.fecha_vencimiento < date.today(),
-        Cuota.estado.in_(['Pendiente', 'Vencida'])
-    ).order_by(Cuota.fecha_vencimiento.asc()).limit(5).all()
-    
+    # Cuotas "vencidas" solo por criterio de fecha: Pendiente + vencimiento < hoy. Solo lectura (no se altera estado en BD).
+    hoy = date.today()
+    cuotas_vencidas = (
+        Cuota.query.join(Venta, Cuota.venta_id == Venta.id)
+        .filter(
+            Venta.estado == 'Vendido',
+            Cuota.estado == 'Pendiente',
+            Cuota.fecha_vencimiento < hoy,
+        )
+        .order_by(Cuota.fecha_vencimiento.desc())
+        .limit(5)
+        .all()
+    )
+
     cuotas_vencidas_data = []
     for cuota in cuotas_vencidas:
         venta = getattr(cuota, 'venta', None)
         cliente = getattr(venta, 'cliente', None) if venta else None
         fv = getattr(cuota, 'fecha_vencimiento', None)
         try:
-            dias_vencida = (date.today() - fv).days if fv else 0
+            dias_vencida = (hoy - fv).days if fv else 0
         except Exception:
             dias_vencida = 0
+        saldo = getattr(cuota, 'saldo', None)
+        total = getattr(cuota, 'total', None) or 0
+        monto_pendiente = float(saldo) if saldo is not None else float(total)
         cuotas_vencidas_data.append({
             'id': cuota.id,
             'cliente_nombre': f"{getattr(cliente, 'nombre', '')} {getattr(cliente, 'apellido', '')}".strip() if cliente else '',
             'numero_cuota': getattr(cuota, 'numero_cuota', 0),
-            'monto': getattr(cuota, 'total', None) or 0,
-            'dias_vencida': dias_vencida
+            'monto': monto_pendiente,
+            'dias_vencida': dias_vencida,
+            'fecha_vencimiento': fv.isoformat() if fv else None,
         })
     
     # Calcular porcentajes de cambio

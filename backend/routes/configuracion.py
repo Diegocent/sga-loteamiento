@@ -118,7 +118,9 @@ def get_configuracion_sistema(current_user):
         'plantilla_contrato': get_config_value('plantilla_contrato', ''),
         'imagenes_contrato': get_config_value('imagenes_contrato', {}),
         'contratos': get_config_value('contratos', {}),
-        'tamaño_logo': get_config_value('tamaño_logo', {'ancho': 80, 'alto': 80})  # Tamaño del logo en píxeles (ancho y alto)
+        'tamaño_logo': get_config_value('tamaño_logo', {'ancho': 80, 'alto': 80}),  # Tamaño del logo en píxeles (ancho y alto)
+        # Diseño de factura preimpresa (bloques posicionables en el front)
+        'layout_factura': get_config_value('layout_factura', []) or [],
         }
         
         return jsonify(config), 200
@@ -161,7 +163,8 @@ def get_configuracion_sistema(current_user):
                 'plantilla_contrato': '',
                 'imagenes_contrato': {},
                 'contratos': {},
-                'tamaño_logo': {'ancho': 80, 'alto': 80}
+                'tamaño_logo': {'ancho': 80, 'alto': 80},
+                'layout_factura': [],
             }
             return jsonify(default_config), 200
         except Exception as default_error:
@@ -237,6 +240,8 @@ def update_configuracion_sistema(current_user):
         _set_config('contratos', data['contratos'], 'json', 'Estructura completa de contratos (contado y crédito)')
     if 'tamaño_logo' in data:
         _set_config('tamaño_logo', data['tamaño_logo'], 'json', 'Tamaño del logo en contratos (ancho y alto en píxeles)')
+    if 'layout_factura' in data:
+        _set_config('layout_factura', data['layout_factura'], 'json', 'Posición y estilo de campos en factura preimpresa')
     
     return jsonify({'mensaje': 'Configuración actualizada correctamente'}), 200
 

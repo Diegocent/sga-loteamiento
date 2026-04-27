@@ -1,7 +1,16 @@
 // Servicio centralizado para comunicación con backend
 // Este archivo contiene funciones preparadas para conectar con tu API
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:5000/api"
+/** Base URL siempre termina en /api (corrige .env con solo http://localhost:5000). */
+function resolveApiBaseUrl(): string {
+  const raw = (import.meta.env.VITE_API_URL as string | undefined)?.trim()
+  if (!raw) return "http://localhost:5000/api"
+  const noTrail = raw.replace(/\/+$/, "")
+  if (/\/api$/i.test(noTrail)) return noTrail
+  return `${noTrail}/api`
+}
+
+const API_BASE_URL = resolveApiBaseUrl()
 // Solo en desarrollo: evita ruido en consola que puede afectar rendimiento e interfaz
 const DEBUG_NETWORK = import.meta.env.DEV && !!import.meta.env.VITE_DEBUG_NETWORK
 
@@ -697,7 +706,7 @@ class ApiService {
     formData.append('backup_file', archivo);
     
     const token = this.getAuthToken();
-    const response = await fetch(`${this.baseURL}/configuracion/restore`, {
+    const response = await fetch(`${API_BASE_URL}/configuracion/restore`, {
       method: "POST",
       headers: {
         'Authorization': `Bearer ${token}`,

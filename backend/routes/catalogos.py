@@ -1,11 +1,16 @@
-from flask import Blueprint, request, jsonify
+import json
+import re
+from collections import defaultdict
+from flask import Blueprint, request, jsonify, Response
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import joinedload
 from datetime import datetime, date
 import logging
 import traceback
 from models import db, Fraccion, Manzana, Lote, Cliente, Vendedor, Cobrador, TipoComision, Usuario, Pais, Interes, Venta, Cobranza, CierreCaja
 from auth import token_required, admin_required
 from utils.permisos import permiso_required
+from routes.cobranzas import _saldo_pendiente_operacion_venta
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +36,256 @@ def ensure_unique_initials(model_class, initials, exclude_id=None):
         counter += 1
 
 catalogos_bp = Blueprint('catalogos', __name__, url_prefix='/api/catalogos')
+
+OPTIONAL_CLIENT_TEXT_KEYS = frozenset({
+    'ciudad',
+    'direccion_particular',
+    'telefono_particular',
+    'direccion_laboral',
+    'telefono_laboral',
+    'telefono_movil',
+})
+
+
+def _optional_client_str(value):
+    """Direcciones y teléfonos: cadena vacía → None."""
+    if value is None:
+        return None
+    s = str(value).strip()
+    return s if s else None
+
+
+def _estado_venta_cancelada(estado):
+    """True si la venta no debe usarse como comprador 'vigente' (variantes típicas en BD)."""
+    if estado is None:
+        return False
+    s = str(estado).strip().lower()
+    return s in ('cancelado', 'cancelada', 'anulado', 'anulada')
+
+
+def _nombre_cliente_venta(cliente_id, cliente_obj=None):
+    cli = cliente_obj
+    if not cli and cliente_id:
+        cli = Cliente.query.get(cliente_id)
+    if not cli:
+        return None
+    base = f"{(cli.nombre or '').strip()} {(cli.apellido or '').strip()}".strip()
+    if base:
+        return base
+    cod = (getattr(cli, "codigo", None) or "").strip()
+    if cod:
+        return cod
+    ced = (getattr(cli, "cedula", None) or "").strip()
+    if ced:
+        return ced
+    return f"Cliente #{cli.id}" if cli.id else None
+
+
+def _norm_fraccion_seg(val):
+    s = str(val).strip().lower()
+    if re.fullmatch(r"\d+", s):
+        return str(int(s))
+    return s
+
+
+def _norm_numero_lote_seg(val):
+    s = str(val).strip().lower()
+    if re.fullmatch(r"\d+", s):
+        return str(int(s))
+    return s
+
+
+def _manzana_equiv(manzana_cat, mz_desde_venta):
+    """Catálogo puede tener manzana 5 (int) y número de venta 5F o 05."""
+    sa = str(manzana_cat).strip().lower() if manzana_cat is not None else ""
+    sb = str(mz_desde_venta).strip().lower() if mz_desde_venta is not None else ""
+    if not sa and not sb:
+        return True
+    if sa == sb:
+        return True
+    da = re.sub(r"[^0-9]", "", sa)
+    db = re.sub(r"[^0-9]", "", sb)
+    if da and db and da == db:
+        return True
+    try:
+        if int(float(sa)) == int(float(sb)):
+            return True
+    except (ValueError, TypeError):
+        pass
+    return False
+
+
+def _partes_numero_venta(numero_venta):
+    """Devuelve (fracción_norm, manzana_raw_lc, lote_norm) o None. Sufijo = último tramo tras 3 primeros."""
+    if numero_venta is None:
+        return None
+    s = str(numero_venta).strip()
+    if not s:
+        return None
+    parts = s.split("-")
+    # Aceptar 3+ tramos (fracción-manzana-lote) o 4+ con sufijo (formato estándar de ventas).
+    if len(parts) < 3:
+        return None
+    fr_raw, mz_raw, ln_raw = parts[0], parts[1], parts[2]
+    if not str(fr_raw).strip() or not str(mz_raw).strip() or not str(ln_raw).strip():
+        return None
+    return (
+        _norm_fraccion_seg(fr_raw),
+        str(mz_raw).strip().lower(),
+        _norm_numero_lote_seg(ln_raw),
+    )
+
+
+def _clave_fraccion_lote_desde_lote(lote):
+    try:
+        m = lote.manzana
+        if not m or not m.fraccion:
+            return None
+        fr = _norm_fraccion_seg(m.fraccion.numero)
+        ln = _norm_numero_lote_seg(lote.numero)
+        return fr, ln
+    except Exception:
+        return None
+
+
+def _elegir_venta_desde_lista(ventas_ordenadas):
+    """Lista ya ordenada por fecha desc, id desc."""
+    for v in ventas_ordenadas:
+        if not _estado_venta_cancelada(v.estado):
+            return v
+    return ventas_ordenadas[0] if ventas_ordenadas else None
+
+
+def _index_ventas_por_fraccion_y_numero_lote():
+    """Agrupa ventas por (fracción normalizada, número de lote normalizado), orden global fecha desc."""
+    by_fl = defaultdict(list)
+    ventas = (
+        Venta.query.options(joinedload(Venta.cliente))
+        .order_by(Venta.fecha.desc(), Venta.id.desc())
+        .all()
+    )
+    for v in ventas:
+        p = _partes_numero_venta(v.numero_venta)
+        if not p:
+            continue
+        fr_n, mz_v, ln_n = p
+        by_fl[(fr_n, ln_n)].append((v, mz_v))
+    return by_fl
+
+
+def _enriquecer_propietario_desde_numero_venta(lotes, prop_map):
+    """Si falta nombre o no hay venta por lote_id, cruza por número de venta vs catálogo (manzana 5 vs 5F)."""
+    if not lotes:
+        return
+    by_fl = _index_ventas_por_fraccion_y_numero_lote()
+    for lote in lotes:
+        info = prop_map.get(lote.id) or {}
+        if (info.get("ultimo_propietario") or "").strip():
+            continue
+        m = getattr(lote, "manzana", None)
+        if not m or not getattr(m, "fraccion", None):
+            continue
+        fl = _clave_fraccion_lote_desde_lote(lote)
+        if not fl:
+            continue
+        cands = by_fl.get(fl) or []
+        if not cands:
+            continue
+        mz_cat = m.numero
+        matched = [pair for pair in cands if _manzana_equiv(mz_cat, pair[1])]
+        if not matched and len(cands) == 1:
+            matched = cands
+        if not matched:
+            continue
+        ventas_ord = [pair[0] for pair in matched]
+        chosen = _elegir_venta_desde_lista(ventas_ord)
+        if not chosen:
+            continue
+        nombre = _nombre_cliente_venta(chosen.cliente_id, chosen.cliente)
+        prop_map[lote.id] = {
+            "ultimo_propietario": nombre,
+            "propietario_cliente_id": chosen.cliente_id,
+            "venta_id": chosen.id,
+        }
+
+
+def _estado_lote_con_finalizacion(lote, prop_info):
+    """Muestra Finalizado cuando el lote está vendido y la operación (venta vinculada) no tiene saldo pendiente."""
+    base = lote.estado
+    if not base:
+        return base
+    b = str(base).strip().lower()
+    if b == 'finalizado':
+        return base
+    if b != 'vendido':
+        return base
+    vid = (prop_info or {}).get('venta_id')
+    if not vid:
+        return base
+    try:
+        saldo = _saldo_pendiente_operacion_venta(int(vid))
+    except Exception:
+        return base
+    if saldo is not None and float(saldo) <= 0.01:
+        return 'finalizado'
+    return base
+
+
+def _ultimo_comprador_por_lote_ids(lote_ids):
+    """Último comprador por lote según ventas (fecha más reciente, empate por id).
+
+    Primero toma la última venta **no cancelada/anulada** (cualquier otro estado cuenta).
+    Si no hay ninguna no cancelada, usa la última venta aunque esté cancelada (mejor que vacío).
+    Así se cubren BD con 'Cancelada', 'cancelado', etc., y lotes con solo historial cancelado.
+    """
+    if not lote_ids:
+        return {}
+    ventas = (
+        Venta.query.options(joinedload(Venta.cliente))
+        .filter(Venta.lote_id.in_(lote_ids))
+        .order_by(Venta.fecha.desc(), Venta.id.desc())
+        .all()
+    )
+    out = {}
+
+    def llenar_mapa(solo_no_canceladas):
+        for v in ventas:
+            if v.lote_id in out:
+                continue
+            if solo_no_canceladas and _estado_venta_cancelada(v.estado):
+                continue
+            nombre = _nombre_cliente_venta(v.cliente_id, v.cliente)
+            out[v.lote_id] = {
+                'ultimo_propietario': nombre,
+                'propietario_cliente_id': v.cliente_id,
+                'venta_id': v.id,
+            }
+
+    llenar_mapa(solo_no_canceladas=True)
+    llenar_mapa(solo_no_canceladas=False)
+    return out
+
+
+def _build_prop_map_lotes(lotes):
+    if not lotes:
+        return {}
+    lote_ids = [l.id for l in lotes]
+    prop_map = _ultimo_comprador_por_lote_ids(lote_ids)
+    _enriquecer_propietario_desde_numero_venta(lotes, prop_map)
+    return prop_map
+
+
+def _lote_dict_con_propietario(lote, prop_map):
+    d = lote.to_dict()
+    info = prop_map.get(lote.id) or {}
+    u = info.get('ultimo_propietario')
+    if u is None or (isinstance(u, str) and not str(u).strip()):
+        d['ultimo_propietario'] = ''
+    else:
+        d['ultimo_propietario'] = str(u).strip()
+    d['propietario_cliente_id'] = info.get('propietario_cliente_id')
+    d['estado'] = _estado_lote_con_finalizacion(lote, info)
+    return d
 
 
 def _parse_date(val):
@@ -197,9 +452,17 @@ def delete_fraccion(current_user, id):
 @catalogos_bp.route('/lotes', methods=['GET'])
 @permiso_required('catalogos', 'listar')
 def get_lotes(current_user):
-    """GET /api/catalogos/lotes - Lista todos los lotes"""
-    lotes = Lote.query.all()
-    return jsonify([l.to_dict() for l in lotes]), 200
+    """GET /api/catalogos/lotes - Lista todos los lotes (con titular según venta vigente)."""
+    lotes = Lote.query.options(
+        joinedload(Lote.manzana).joinedload(Manzana.fraccion)
+    ).all()
+    prop_map = _build_prop_map_lotes(lotes)
+    payload = [_lote_dict_con_propietario(l, prop_map) for l in lotes]
+    # Serialización explícita: garantiza claves ultimo_propietario / propietario_cliente_id en el JSON.
+    body = json.dumps(payload, ensure_ascii=False, default=str)
+    resp = Response(body, status=200, mimetype='application/json; charset=utf-8')
+    resp.headers['X-Sga-Catalogos-Lotes'] = '2'
+    return resp
 
 
 @catalogos_bp.route('/lotes', methods=['POST'])
@@ -275,15 +538,22 @@ def create_lote(current_user):
     db.session.add(lote)
     db.session.commit()
 
-    return jsonify(lote.to_dict()), 201
+    lote = Lote.query.options(
+        joinedload(Lote.manzana).joinedload(Manzana.fraccion)
+    ).get(lote.id)
+    prop_map = _build_prop_map_lotes([lote])
+    return jsonify(_lote_dict_con_propietario(lote, prop_map)), 201
 
 
 @catalogos_bp.route('/lotes/<int:id>', methods=['GET'])
 @permiso_required('catalogos', 'ver')
 def get_lote(current_user, id):
     """GET /api/catalogos/lotes/<id> - Obtiene detalle de lote"""
-    lote = Lote.query.get_or_404(id)
-    return jsonify(lote.to_dict()), 200
+    lote = Lote.query.options(
+        joinedload(Lote.manzana).joinedload(Manzana.fraccion)
+    ).get_or_404(id)
+    prop_map = _build_prop_map_lotes([lote])
+    return jsonify(_lote_dict_con_propietario(lote, prop_map)), 200
 
 
 @catalogos_bp.route('/lotes/<int:id>', methods=['PUT'])
@@ -394,7 +664,11 @@ def update_lote(current_user, id):
         db.session.rollback()
         return jsonify({'error': 'Error al actualizar lote', 'detail': str(e)}), 500
 
-    return jsonify(lote.to_dict()), 200
+    lote = Lote.query.options(
+        joinedload(Lote.manzana).joinedload(Manzana.fraccion)
+    ).get_or_404(id)
+    prop_map = _build_prop_map_lotes([lote])
+    return jsonify(_lote_dict_con_propietario(lote, prop_map)), 200
 
 
 @catalogos_bp.route('/lotes/<int:id>', methods=['DELETE'])
@@ -450,16 +724,16 @@ def create_cliente(current_user):
         apellido=data.get('apellido'),
         cedula=data.get('cedula'),
         fecha_nacimiento=fecha_nac,
-        telefono_movil=data.get('telefono_movil'),
+        telefono_movil=_optional_client_str(data.get('telefono_movil')),
         pais=pais_name or data.get('pais'),
         estado_civil=data.get('estado_civil'),
         sexo=data.get('sexo'),
-        ciudad=data.get('ciudad'),
+        ciudad=_optional_client_str(data.get('ciudad')),
         titulo=data.get('titulo'),
-        direccion_particular=data.get('direccion_particular'),
-        telefono_particular=data.get('telefono_particular'),
-        direccion_laboral=data.get('direccion_laboral'),
-        telefono_laboral=data.get('telefono_laboral'),
+        direccion_particular=_optional_client_str(data.get('direccion_particular')),
+        telefono_particular=_optional_client_str(data.get('telefono_particular')),
+        direccion_laboral=_optional_client_str(data.get('direccion_laboral')),
+        telefono_laboral=_optional_client_str(data.get('telefono_laboral')),
         notas=data.get('notas')
     )
 
@@ -606,6 +880,8 @@ def update_cliente(current_user, id):
                 except Exception:
                     pais_name = str(pais_val)
             setattr(cliente, key, pais_name if pais_name is not None else value)
+        elif key in OPTIONAL_CLIENT_TEXT_KEYS:
+            setattr(cliente, key, _optional_client_str(value))
         else:
             setattr(cliente, key, value)
 

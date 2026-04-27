@@ -20,6 +20,7 @@ import { Save, Plus } from "lucide-react";
 import { apiService } from "@/services/api";
 import { getLotesColumns } from "../columns";
 import type { CatalogosContextValue } from "../types";
+import { asLotesArrayFromApi, mapLotesFromApi } from "../lotesCatalogMap";
 import { getApiErrorMessage } from "@/lib/apiError";
 import { isUserCancelledAction } from "@/lib/userCancelled";
 
@@ -185,7 +186,7 @@ export function LotesTab({ catalogos, permisos }: LotesTabProps) {
       }
 
       const nombres = faltantes.map(f => f.campo).join(", ");
-      showNotification("error", `Los siguientes campos son obligatorios: ${nombres}`, "Campos Requeridos");
+      showNotification("error", `Falta completar: ${nombres}.`, "Datos incompletos");
       return;
     }
 
@@ -220,8 +221,7 @@ export function LotesTab({ catalogos, permisos }: LotesTabProps) {
         await apiService.updateLote(currentRecord.id, payload);
         try {
           const resp = await apiService.getLotes();
-          const normalize = (r: any) => (r && r.data ? r.data : r || []);
-          setLotes(normalize(resp));
+          setLotes(mapLotesFromApi(asLotesArrayFromApi(resp)));
         } catch (refreshErr) {
           // ignore refresh error
         }
@@ -272,6 +272,7 @@ export function LotesTab({ catalogos, permisos }: LotesTabProps) {
               <AppDataGrid
                 rows={lotes}
                 columns={getLotesColumnsFor(lotesColumns)}
+                getRowId={(row) => String((row as { id?: unknown }).id ?? "")}
                 disableRowSelectionOnClick
               />
             </div>
@@ -388,6 +389,7 @@ export function LotesTab({ catalogos, permisos }: LotesTabProps) {
                         <SelectContent>
                           <SelectItem value="libre">Libre</SelectItem>
                           <SelectItem value="vendido">Vendido</SelectItem>
+                          <SelectItem value="finalizado">Finalizado</SelectItem>
                           <SelectItem value="recuperado">Recuperado</SelectItem>
                           <SelectItem value="cancelado">Cancelado</SelectItem>
                           <SelectItem value="reservado">Reservado</SelectItem>
@@ -493,7 +495,6 @@ export function LotesTab({ catalogos, permisos }: LotesTabProps) {
                       placeholder="0"
                       className="bg-muted"
                     />
-                    <p className="text-xs text-muted-foreground">Se calcula automáticamente a partir de las medidas</p>
                   </div>
 
                   <div className="grid grid-cols-2 gap-4">
