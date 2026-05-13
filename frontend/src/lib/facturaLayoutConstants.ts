@@ -28,6 +28,11 @@ export function bloqueImprimeEnPdf(b: BloqueLayoutFactura): boolean {
   return b.imprimirEnPdf !== false;
 }
 
+/** Quita el bloque antiguo `marca_condicion` (tercera X); solo deben quedar contado y crédito. */
+export function layoutSinMarcaCondicionLegacy(layout: BloqueLayoutFactura[]): BloqueLayoutFactura[] {
+  return layout.filter((b) => b.id !== "marca_condicion");
+}
+
 /** Campos que `buildLayoutFieldValuesPreimpresa` rellena (ids = bloque.id). */
 export const FACTURA_LAYOUT_CAMPOS: { id: string; label: string }[] = [
   { id: "razon_social", label: "Razón social" },
@@ -40,7 +45,8 @@ export const FACTURA_LAYOUT_CAMPOS: { id: string; label: string }[] = [
   { id: "cliente_direccion", label: "Dirección cliente" },
   { id: "cliente_documento", label: "CI / RUC cliente" },
   { id: "cliente_telefono", label: "Teléfono cliente" },
-  { id: "marca_condicion", label: "Marca condición (X)" },
+  { id: "marca_contado", label: "Marca contado (X)" },
+  { id: "marca_credito", label: "Marca crédito (X)" },
   { id: "cantidad", label: "Cantidad" },
   { id: "concepto", label: "Concepto" },
   { id: "importe", label: "Importe (línea)" },
@@ -69,7 +75,8 @@ export const FACTURA_LAYOUT_BLOQUES_INICIALES: BloqueLayoutFactura[] = [
   { id: "cliente_direccion", label: "Dir. cliente", x: 28, y: 104, width: 300, height: 22, fontSize: 10, fontWeight: "normal" },
   { id: "cliente_documento", label: "CI/RUC", x: 340, y: 78, width: 200, height: 24, fontSize: 11, fontWeight: "normal" },
   { id: "cliente_telefono", label: "Tel.", x: 340, y: 102, width: 200, height: 22, fontSize: 10, fontWeight: "normal" },
-  { id: "marca_condicion", label: "X", x: 702, y: 74, width: 44, height: 36, fontSize: 18, fontWeight: "bold" },
+  { id: "marca_contado", label: "X contado", x: 668, y: 74, width: 48, height: 36, fontSize: 18, fontWeight: "bold" },
+  { id: "marca_credito", label: "X crédito", x: 728, y: 74, width: 48, height: 36, fontSize: 18, fontWeight: "bold" },
   { id: "cantidad", label: "Cant.", x: 20, y: 142, width: 40, height: 28, fontSize: 14, fontWeight: "normal" },
   { id: "concepto", label: "Concepto", x: 66, y: 136, width: 352, height: 58, fontSize: 12, fontWeight: "normal" },
   { id: "importe", label: "Importe", x: 428, y: 142, width: 102, height: 28, fontSize: 11, fontWeight: "normal" },
@@ -97,7 +104,8 @@ export const FACTURA_LAYOUT_DATOS_PRUEBA: Record<string, string> = {
   cliente_direccion: "Calle Falsa 123",
   cliente_documento: "1234567-8",
   cliente_telefono: "0981-000000",
-  marca_condicion: "X",
+  marca_contado: "",
+  marca_credito: "X",
   cantidad: "1",
   concepto: "Pago de cuotas: nro 2 - mes Mayo 2026",
   importe: "Gs. 4.154.667",

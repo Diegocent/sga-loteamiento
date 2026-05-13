@@ -1,7 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/store/authStore";
@@ -18,6 +18,7 @@ import {
   User,
   DollarSign,
   Search,
+  type LucideIcon,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -28,13 +29,10 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
-  CommandDialog,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-} from "@/components/ui/command";
+  Dialog,
+  DialogContent,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { usePermisos } from "@/hooks/usePermisos";
 import { NotificationBanner } from "@/lib/notification";
 
@@ -112,11 +110,28 @@ const navigation = [
   { name: "Configuración", href: "/configuracion", icon: Settings, keywords: ["configuración", "configuracion", "config", "ajustes"] },
 ];
 
+function normalizeForSearch(s: string) {
+  return s
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "");
+}
+
+type LayoutSearchItem = {
+  name: string;
+  href: string;
+  keywords: string[];
+  icon: LucideIcon | null;
+  type: "pantalla" | "funcionalidad";
+};
+
 export function MainLayout({ children }: MainLayoutProps) {
   const location = useLocation();
   const navigate = useNavigate();
   const { user, logout } = useAuthStore();
   const [openSearch, setOpenSearch] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const searchInputRef = useRef<HTMLInputElement>(null);
   
   // Usar el hook de permisos unificado
   const { tienePermiso: tienePermisoHook, loading: permisosLoading } = usePermisos();
@@ -143,6 +158,61 @@ export function MainLayout({ children }: MainLayoutProps) {
     const pantallaId = item.href.substring(1);
     return tienePermiso(pantallaId);
   });
+
+  const permittedSearchItems = useMemo((): LayoutSearchItem[] => {
+    const allItems: LayoutSearchItem[] = [
+      ...navigation.map((item) => ({
+        name: item.name,
+        href: item.href,
+        keywords: item.keywords || [],
+        icon: item.icon,
+        type: "pantalla" as const,
+      })),
+      ...funcionalidades.map((func) => ({
+        name: func.name,
+        href: func.href,
+        keywords: func.keywords || [],
+        icon: null,
+        type: "funcionalidad" as const,
+      })),
+    ];
+    return allItems.filter((item) => {
+      if (item.href === "/") return true;
+      const pantallaId = item.href.substring(1);
+      if (permisosLoading) return true;
+      return tienePermisoHook(pantallaId, "listar");
+    });
+  }, [permisosLoading, tienePermisoHook]);
+
+  const filteredSearchItems = useMemo(() => {
+    const q = searchQuery.trim();
+    if (!q) return permittedSearchItems;
+    const nq = normalizeForSearch(q);
+    return permittedSearchItems.filter(
+      (item) =>
+        normalizeForSearch(item.name).includes(nq) ||
+        item.keywords.some((k) => normalizeForSearch(k).includes(nq)),
+    );
+  }, [permittedSearchItems, searchQuery]);
+
+  const groupedSearchItems = useMemo(() => {
+    const grouped: Record<string, LayoutSearchItem[]> = {};
+    filteredSearchItems.forEach((item) => {
+      if (!grouped[item.href]) grouped[item.href] = [];
+      grouped[item.href].push(item);
+    });
+    return grouped;
+  }, [filteredSearchItems]);
+
+  useEffect(() => {
+    if (!openSearch) setSearchQuery("");
+  }, [openSearch]);
+
+  useEffect(() => {
+    if (!openSearch) return;
+    const id = requestAnimationFrame(() => searchInputRef.current?.focus());
+    return () => cancelAnimationFrame(id);
+  }, [openSearch]);
 
   // Atajo de teclado para búsqueda (Ctrl+K)
   useEffect(() => {
@@ -173,6 +243,7 @@ export function MainLayout({ children }: MainLayoutProps) {
           <div className="flex items-center gap-4">
             {/* Búsqueda */}
             <Button
+              type="button"
               variant="outline"
               size="sm"
               onClick={() => setOpenSearch(true)}
@@ -222,91 +293,101 @@ export function MainLayout({ children }: MainLayoutProps) {
         </div>
       </header>
 
-      {/* Dialog de búsqueda */}
-      <CommandDialog open={openSearch} onOpenChange={setOpenSearch}>
-        <CommandInput placeholder="Buscar funcionalidad... (escribe o haz clic)" />
-        <CommandList>
-          <CommandEmpty>
-            <div className="flex flex-col items-center gap-2 py-4">
-              <Search className="h-8 w-8 text-muted-foreground/50" />
-              <p>No se encontraron resultados.</p>
-              <p className="text-xs text-muted-foreground">Intenta con otro término de búsqueda</p>
+      {/* Dialog de búsqueda (lista nativa: compatible con WebView / Tauri) */}
+      <Dialog open={openSearch} onOpenChange={setOpenSearch}>
+        <DialogContent
+          className={cn(
+            "max-h-[85vh] max-w-xl gap-0 overflow-hidden border-0 p-0 shadow-2xl sm:rounded-lg",
+          )}
+          onOpenAutoFocus={(e) => e.preventDefault()}
+        >
+          <DialogTitle className="sr-only">Buscar en el sistema</DialogTitle>
+          <div className="flex flex-col overflow-hidden rounded-lg bg-background pt-12">
+            <div className="flex items-center border-b px-3">
+              <Search className="mr-2 h-5 w-5 shrink-0 opacity-50" />
+              <input
+                ref={searchInputRef}
+                type="text"
+                autoComplete="off"
+                autoCorrect="off"
+                spellCheck={false}
+                role="searchbox"
+                aria-label="Buscar funcionalidad"
+                placeholder="Buscar funcionalidad… (escribe o haz clic en un resultado)"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="flex h-12 w-full bg-transparent py-3 text-sm outline-none placeholder:text-muted-foreground"
+              />
             </div>
-          </CommandEmpty>
-          {(() => {
-            // Combinar navegación y funcionalidades para búsqueda
-            const allItems = [
-              ...navigation.map((item) => ({
-                name: item.name,
-                href: item.href,
-                keywords: item.keywords || [],
-                icon: item.icon,
-                type: "pantalla" as const,
-              })),
-              ...funcionalidades.map((func) => ({
-                name: func.name,
-                href: func.href,
-                keywords: func.keywords || [],
-                icon: null,
-                type: "funcionalidad" as const,
-              })),
-            ];
+            <div className="max-h-[420px] overflow-y-auto px-2 py-3">
+              {filteredSearchItems.length === 0 ? (
+                <div className="flex flex-col items-center gap-2 py-8">
+                  <Search className="h-8 w-8 text-muted-foreground/50" />
+                  <p className="text-sm">No se encontraron resultados.</p>
+                  <p className="text-xs text-muted-foreground">
+                    Intenta con otro término de búsqueda
+                  </p>
+                </div>
+              ) : (
+                Object.entries(groupedSearchItems).map(([href, items]) => {
+                  const pantalla = navigation.find((n) => n.href === href);
+                  const pantallaName = pantalla?.name || href;
+                  const PantallaIcon = pantalla?.icon;
 
-            // Filtrar por permisos (Dashboard siempre visible)
-            const filtered = allItems.filter((item) => {
-              // Dashboard siempre visible para todos los usuarios autenticados
-              if (item.href === "/") {
-                return true;
-              }
-              const pantallaId = item.href.substring(1);
-              return tienePermiso(pantallaId);
-            });
-
-            // Agrupar por pantalla
-            const grouped: Record<string, typeof filtered> = {};
-            filtered.forEach((item) => {
-              if (!grouped[item.href]) {
-                grouped[item.href] = [];
-              }
-              grouped[item.href].push(item);
-            });
-
-            return Object.entries(grouped).map(([href, items]) => {
-              const pantalla = navigation.find((n) => n.href === href);
-              const pantallaName = pantalla?.name || href;
-              const PantallaIcon = pantalla?.icon;
-              
-              return (
-                <CommandGroup key={href} heading={pantallaName}>
-                  {items.map((item, idx) => (
-                    <CommandItem
-                      key={`${href}-${item.name}-${idx}`}
-                      value={`${item.name} ${item.keywords.join(" ")}`}
-                      onSelect={() => {
-                        navigate(item.href);
-                        setOpenSearch(false);
-                      }}
-                      className="gap-2"
-                    >
-                      {item.icon ? (
-                        <item.icon className="h-4 w-4 text-muted-foreground" />
-                      ) : PantallaIcon ? (
-                        <PantallaIcon className="h-4 w-4 text-muted-foreground/50" />
-                      ) : null}
-                      <span className="flex-1">{item.name}</span>
-                      {item.type === "pantalla" && (
-                        <span className="text-xs text-muted-foreground bg-muted px-1.5 py-0.5 rounded">
-                          Pantalla
-                        </span>
-                      )}
-                    </CommandItem>
-                  ))}
-                </CommandGroup>
-              );
-            });
-          })()}
-        </CommandList>
-      </CommandDialog>
+                  return (
+                    <div key={href} className="mb-4 last:mb-0">
+                      <div className="flex items-center gap-2 px-2 py-2 text-xs font-semibold uppercase tracking-wide text-primary">
+                        {PantallaIcon ? (
+                          <PantallaIcon className="h-3.5 w-3.5 shrink-0" />
+                        ) : null}
+                        <span>{pantallaName}</span>
+                      </div>
+                      <div className="flex flex-col gap-0.5">
+                        {items.map((item, idx) => {
+                          const Icon = item.icon ?? PantallaIcon ?? null;
+                          return (
+                            <button
+                              key={`${href}-${item.name}-${idx}`}
+                              type="button"
+                              className={cn(
+                                "flex w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-2 text-left text-sm outline-none transition-colors",
+                                "hover:bg-accent hover:text-accent-foreground",
+                                "focus-visible:bg-accent focus-visible:text-accent-foreground",
+                              )}
+                              onPointerDown={(e) => e.preventDefault()}
+                              onClick={() => {
+                                navigate(item.href);
+                                setOpenSearch(false);
+                              }}
+                            >
+                              {Icon ? (
+                                <Icon
+                                  className={cn(
+                                    "h-4 w-4 shrink-0 text-muted-foreground",
+                                    item.icon ? "" : "opacity-50",
+                                  )}
+                                />
+                              ) : (
+                                <span className="h-4 w-4 shrink-0" aria-hidden />
+                              )}
+                              <span className="flex-1 truncate">{item.name}</span>
+                              {item.type === "pantalla" ? (
+                                <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
+                                  Pantalla
+                                </span>
+                              ) : null}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       <div className="flex">
         {/* Sidebar */}

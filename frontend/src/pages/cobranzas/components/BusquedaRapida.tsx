@@ -6,20 +6,22 @@ import { useEffect, useState } from "react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Button } from "@/components/ui/button"
 import { Search } from "lucide-react"
 
 import { apiService } from "@/services/api"
 import { asLotesArrayFromApi, mapLotesFromApi } from "@/pages/catalogos/lotesCatalogMap"
 import { lotePermiteBusquedaCobranza } from "@/lib/loteDisponibilidad"
+import { SearchableSelect, type SearchableSelectOption } from "@/components/ui/searchable-select"
 
 interface BusquedaRapidaProps {
   onBusquedaExitosa: (cuotas: any[], cliente: any, venta: any) => void
   showNotification: (type: "success" | "error", message?: string, title?: string) => void
+  /** Tras registrar cobranza: deshabilitar búsqueda sin vaciar valores. */
+  soloLectura?: boolean
 }
 
-export function BusquedaRapida({ onBusquedaExitosa, showNotification }: BusquedaRapidaProps) {
+export function BusquedaRapida({ onBusquedaExitosa, showNotification, soloLectura = false }: BusquedaRapidaProps) {
   const [fraccion, setFraccion] = useState("")
   const [manzana, setManzana] = useState("")
   const [lote, setLote] = useState("")
@@ -84,6 +86,15 @@ export function BusquedaRapida({ onBusquedaExitosa, showNotification }: Busqueda
       setManzana("")
     }
   }, [lote, lotes])
+
+  const opcionesFracciones: SearchableSelectOption[] = fracciones.map((f: { id: number; numero?: string; nombre?: string }) => ({
+    value: String(f.id),
+    label: `${f.numero ?? ""} - ${f.nombre ?? ""}`.trim(),
+  }))
+  const opcionesLotes: SearchableSelectOption[] = lotes.map((l: { id: number; manzana?: string; numero?: number }) => ({
+    value: String(l.id),
+    label: `Mz. ${l.manzana ?? ""} - Lote ${l.numero ?? ""}`,
+  }))
 
   const buscarCuotas = async () => {
     if (!fraccion && !lote) {
@@ -165,20 +176,29 @@ export function BusquedaRapida({ onBusquedaExitosa, showNotification }: Busqueda
         return acc
       }, [])
       
-      // Asegurar que ventaData tenga las cuotas para el diálogo
-      if (ventaData && !ventaData.cuotas) {
-        ventaData.cuotas = cuotasUnicas
-      } else if (ventaData && ventaData.cuotas) {
-        // Si ya tiene cuotas, eliminar duplicados también
-        const ventaCuotasUnicas = ventaData.cuotas.reduce((acc: any[], cuota: any) => {
-          if (!acc.find((c: any) => c.id === cuota.id)) {
-            acc.push(cuota)
-          }
-          return acc
-        }, [])
-        ventaData.cuotas = ventaCuotasUnicas
+      // Siempre preferir la lista del endpoint (montos vigentes, total_programado, saldos);
+      // venta.cuotas anidado a veces viene desalineado respecto a cuotas-vencidas.
+      if (ventaData) {
+        if (cuotasUnicas.length > 0) {
+          ventaData.cuotas = cuotasUnicas
+        } else if (!ventaData.cuotas) {
+          ventaData.cuotas = []
+        }
       }
-      
+
+      try {
+        if (ventaData?.id != null) {
+          const saldoResp = (await apiService.getSaldoOperacionVenta(ventaData.id)) as {
+            saldo?: number | null
+          }
+          if (saldoResp?.saldo != null && !Number.isNaN(Number(saldoResp.saldo))) {
+            ventaData.saldo_operacion_servidor = Number(saldoResp.saldo)
+          }
+        }
+      } catch {
+        // El desglose por filas sigue siendo usable sin saldo agregado
+      }
+
       // Pasar las cuotas únicas y la venta con cuotas incluidas
       onBusquedaExitosa(cuotasUnicas, clienteData, ventaData)
     } catch (error: any) {
@@ -204,7 +224,7 @@ export function BusquedaRapida({ onBusquedaExitosa, showNotification }: Busqueda
   }
 
   return (
-    <Card>
+    <Card className={soloLectura ? "opacity-[0.88]" : undefined}>
       <CardHeader>
         <CardTitle>Identificación Rápida</CardTitle>
       </CardHeader>
@@ -212,18 +232,15 @@ export function BusquedaRapida({ onBusquedaExitosa, showNotification }: Busqueda
         <div className="grid grid-cols-4 gap-4">
           <div className="space-y-2">
             <Label htmlFor="fraccion">Fracción <span className="text-red-500">*</span></Label>
-            <Select value={fraccion} onValueChange={setFraccion} disabled={loading}>
-              <SelectTrigger id="fraccion">
-                <SelectValue placeholder="Seleccionar" />
-              </SelectTrigger>
-              <SelectContent>
-                {fracciones.map((f: any) => (
-                  <SelectItem key={f.id} value={f.id.toString()}>
-                    {f.numero} - {f.nombre}
-                    </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <SearchableSelect
+              id="fraccion"
+              value={fraccion}
+              onValueChange={setFraccion}
+              options={opcionesFracciones}
+              placeholder="Seleccionar fracción"
+              searchPlaceholder="Buscar fracción…"
+              disabled={soloLectura || loading}
+            />
           </div>
 
           <div className="space-y-2">
@@ -240,22 +257,15 @@ export function BusquedaRapida({ onBusquedaExitosa, showNotification }: Busqueda
 
           <div className="space-y-2">
             <Label htmlFor="lote">Lote <span className="text-red-500">*</span></Label>
-            <Select 
-              value={lote} 
-              onValueChange={setLote} 
-              disabled={!fraccion || lotes.length === 0 || loading}
-            >
-              <SelectTrigger id="lote">
-                <SelectValue placeholder="Seleccionar" />
-              </SelectTrigger>
-              <SelectContent>
-                {lotes.map((l: any) => (
-                  <SelectItem key={l.id} value={l.id.toString()}>
-                    Mz. {l.manzana} - Lote {l.numero}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <SearchableSelect
+              id="lote"
+              value={lote}
+              onValueChange={setLote}
+              options={opcionesLotes}
+              placeholder={!fraccion ? "Elija fracción" : lotes.length === 0 ? "Sin lotes" : "Seleccionar lote"}
+              searchPlaceholder="Buscar por manzana o lote…"
+              disabled={soloLectura || !fraccion || lotes.length === 0 || loading}
+            />
           </div>
 
           <div className="space-y-2 mt-8">
@@ -263,7 +273,7 @@ export function BusquedaRapida({ onBusquedaExitosa, showNotification }: Busqueda
               variant="outline" 
               size="icon" 
               onClick={buscarCuotas}
-              disabled={!fraccion || !lote || loading}
+              disabled={soloLectura || !fraccion || !lote || loading}
             >
                   <Search className="h-4 w-4" />
                 </Button>

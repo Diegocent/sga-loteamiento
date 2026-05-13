@@ -1,19 +1,13 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, useMemo } from "react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Button } from "@/components/ui/button"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Textarea } from "@/components/ui/textarea"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
+import { SearchableSelect } from "@/components/ui/searchable-select"
 import { Search } from "lucide-react"
 import { apiService } from "@/services/api"
 import { getApiErrorMessage } from "@/lib/apiError"
@@ -31,19 +25,22 @@ interface DatosClienteTabProps {
   data: any
   onChange: (data: any) => void
   readOnly?: boolean
+  onNotify?: (type: "success" | "error", message: string) => void
 }
 
-export function DatosClienteTab({ data, onChange, readOnly = false }: DatosClienteTabProps) {
+export function DatosClienteTab({ data, onChange, readOnly = false, onNotify }: DatosClienteTabProps) {
   const [clientes, setClientes] = useState<any[]>([])
   const [paises, setPaises] = useState<any[]>([])
   const [busqueda, setBusqueda] = useState("")
   const [sugerencias, setSugerencias] = useState<any[]>([])
   const [mostrarSugerencias, setMostrarSugerencias] = useState(false)
   const [modalNuevoCliente, setModalNuevoCliente] = useState(false)
+  const [guardandoCliente, setGuardandoCliente] = useState(false)
   const [nuevoCliente, setNuevoCliente] = useState<any>({
     nombre: "",
     apellido: "",
     cedula: "",
+    ruc: "",
     fecha_nacimiento: "",
     pais: "",
     estado_civil: "",
@@ -82,7 +79,8 @@ export function DatosClienteTab({ data, onChange, readOnly = false }: DatosClien
         .filter((cliente: any) => {
           const nombreCompleto = `${cliente.nombre || ""} ${cliente.apellido || ""}`.toLowerCase()
           const ci = (cliente.cedula || "").toLowerCase()
-          return nombreCompleto.includes(busquedaLower) || ci.includes(busquedaLower)
+          const rucLc = String(cliente.ruc || "").toLowerCase()
+          return nombreCompleto.includes(busquedaLower) || ci.includes(busquedaLower) || rucLc.includes(busquedaLower)
         })
         .slice(0, 5)
       setSugerencias(sugerenciasFiltradas)
@@ -127,20 +125,56 @@ export function DatosClienteTab({ data, onChange, readOnly = false }: DatosClien
     }
   }
 
+  const notify = (type: "success" | "error", message: string) => {
+    if (onNotify) {
+      onNotify(type, message)
+      return
+    }
+    showNotification(type, message)
+  }
+
+  const opcionesPaisesModal = useMemo(
+    () =>
+      (paises || []).map((p: { id?: number; nombre?: string }) => ({
+        value: String(p.nombre ?? p.id ?? ""),
+        label: String(p.nombre ?? p.id ?? ""),
+      })),
+    [paises],
+  )
+
+  const opcionesEstadoCivilModal = useMemo(
+    () => [
+      { value: "soltero", label: "Soltero/a" },
+      { value: "casado", label: "Casado/a" },
+      { value: "divorciado", label: "Divorciado/a" },
+      { value: "viudo", label: "Viudo/a" },
+    ],
+    [],
+  )
+
+  const opcionesSexoModal = useMemo(
+    () => [
+      { value: "masculino", label: "Masculino" },
+      { value: "femenino", label: "Femenino" },
+    ],
+    [],
+  )
+
   const guardarNuevoCliente = async () => {
     try {
+      setGuardandoCliente(true)
       const nombreOk = String(nuevoCliente.nombre || "").trim()
       const cedulaOk = String(nuevoCliente.cedula || "").trim()
       if (!nombreOk && !cedulaOk) {
-        showNotification("error", "Indique el nombre y el número de cédula del cliente.")
+        notify("error", "Indique el nombre y el número de cédula del cliente.")
         return
       }
       if (!nombreOk) {
-        showNotification("error", "Indique el nombre del cliente.")
+        notify("error", "Indique el nombre del cliente.")
         return
       }
       if (!cedulaOk) {
-        showNotification("error", "Indique el número de cédula (C.I.) del cliente.")
+        notify("error", "Indique el número de cédula (C.I.) del cliente.")
         return
       }
 
@@ -151,7 +185,7 @@ export function DatosClienteTab({ data, onChange, readOnly = false }: DatosClien
       const payload = {
         nombre: nombreOk,
         apellido: String(nuevoCliente.apellido || "").trim(),
-        cedula: cedulaOk,
+        ruc: o(nuevoCliente.ruc),
         fecha_nacimiento: nuevoCliente.fecha_nacimiento || null,
         pais: nuevoCliente.pais || null,
         estado_civil: nuevoCliente.estado_civil || null,
@@ -179,6 +213,7 @@ export function DatosClienteTab({ data, onChange, readOnly = false }: DatosClien
         nombre: "",
         apellido: "",
         cedula: "",
+        ruc: "",
         fecha_nacimiento: "",
         pais: "",
         estado_civil: "",
@@ -195,7 +230,9 @@ export function DatosClienteTab({ data, onChange, readOnly = false }: DatosClien
       setBusqueda("")
     } catch (error: unknown) {
       const backendMessage = getApiErrorMessage(error, "No se pudo guardar el cliente.")
-      showNotification("error", `No se pudo guardar el cliente: ${backendMessage}`)
+      notify("error", `No se pudo guardar el cliente: ${backendMessage}`)
+    } finally {
+      setGuardandoCliente(false)
     }
   }
 
@@ -211,7 +248,7 @@ export function DatosClienteTab({ data, onChange, readOnly = false }: DatosClien
               <div className="flex gap-2 mb-4">
                 <div className="flex-1 relative">
                   <Input
-                    placeholder="Buscar por cédula o nombre..."
+                    placeholder="Buscar por C.I., RUC o nombre..."
                     value={busqueda}
                     onChange={(e) => setBusqueda(e.target.value)}
                     onKeyDown={(e) => {
@@ -231,7 +268,10 @@ export function DatosClienteTab({ data, onChange, readOnly = false }: DatosClien
                           <div className="font-medium">
                             {cliente.nombre} {cliente.apellido}
                           </div>
-                          <div className="text-sm text-gray-600">CI: {cliente.cedula}</div>
+                          <div className="text-sm text-gray-600">
+                            CI: {cliente.cedula}
+                            {cliente.ruc ? ` · RUC: ${cliente.ruc}` : ""}
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -249,7 +289,10 @@ export function DatosClienteTab({ data, onChange, readOnly = false }: DatosClien
               <div className="font-medium">
                 {data.nombre} {data.apellido}
               </div>
-              <div className="text-sm text-muted-foreground">CI: {data.cedula}</div>
+              <div className="text-sm text-muted-foreground">
+                CI: {data.cedula}
+                {data.ruc ? ` · RUC: ${data.ruc}` : ""}
+              </div>
             </div>
           )}
         </CardContent>
@@ -262,7 +305,7 @@ export function DatosClienteTab({ data, onChange, readOnly = false }: DatosClien
               <CardTitle>Información Personal</CardTitle>
             </CardHeader>
             <CardContent className="space-y-4">
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-3 gap-4">
                 <div className="space-y-2">
                   <Label>Código cliente</Label>
                   <Input value={data.codigo || ""} readOnly />
@@ -270,6 +313,10 @@ export function DatosClienteTab({ data, onChange, readOnly = false }: DatosClien
                 <div className="space-y-2">
                   <Label>C.I. Nº</Label>
                   <Input value={data.cedula || ""} readOnly />
+                </div>
+                <div className="space-y-2">
+                  <Label>R.U.C.</Label>
+                  <Input value={data.ruc || ""} readOnly placeholder="—" />
                 </div>
               </div>
 
@@ -388,7 +435,7 @@ export function DatosClienteTab({ data, onChange, readOnly = false }: DatosClien
                 <CardTitle>Información Personal</CardTitle>
               </CardHeader>
               <CardContent className="space-y-4">
-                <div className="grid grid-cols-3 gap-4">
+                <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
                   <div className="space-y-2">
                     <Label htmlFor="modalNombreCliente">Nombre <span className="text-red-500">*</span></Label>
                     <Input
@@ -416,6 +463,15 @@ export function DatosClienteTab({ data, onChange, readOnly = false }: DatosClien
                       onChange={(e) => setNuevoCliente({ ...nuevoCliente, cedula: e.target.value })}
                     />
                   </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="modalRucCliente">R.U.C.</Label>
+                    <Input
+                      id="modalRucCliente"
+                      placeholder="Opcional"
+                      value={nuevoCliente.ruc || ""}
+                      onChange={(e) => setNuevoCliente({ ...nuevoCliente, ruc: e.target.value })}
+                    />
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-3 gap-4">
@@ -430,56 +486,39 @@ export function DatosClienteTab({ data, onChange, readOnly = false }: DatosClien
                   </div>
                   <div className="space-y-2">
                     <Label htmlFor="modalPaisCliente">País</Label>
-                    <Select
-                      value={nuevoCliente.pais || ""}
+                    <SearchableSelect
+                      id="modalPaisCliente"
+                      value={String(nuevoCliente.pais || "")}
                       onValueChange={(v) => setNuevoCliente({ ...nuevoCliente, pais: v })}
-                    >
-                      <SelectTrigger id="modalPaisCliente">
-                        <SelectValue placeholder="Seleccionar" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {paises.map((p: any) => (
-                          <SelectItem key={p.id} value={p.nombre}>
-                            {p.nombre}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                      options={opcionesPaisesModal}
+                      placeholder="Seleccionar"
+                      searchPlaceholder="Buscar país…"
+                    />
                   </div>
                   <div className="space-y-2">
                     <Label htmlFor="modalEstadoCivil">Estado Civil</Label>
-                    <Select
-                      value={nuevoCliente.estado_civil || ""}
+                    <SearchableSelect
+                      id="modalEstadoCivil"
+                      value={String(nuevoCliente.estado_civil || "")}
                       onValueChange={(v) => setNuevoCliente({ ...nuevoCliente, estado_civil: v })}
-                    >
-                      <SelectTrigger id="modalEstadoCivil">
-                        <SelectValue placeholder="Seleccionar" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="soltero">Soltero/a</SelectItem>
-                        <SelectItem value="casado">Casado/a</SelectItem>
-                        <SelectItem value="divorciado">Divorciado/a</SelectItem>
-                        <SelectItem value="viudo">Viudo/a</SelectItem>
-                      </SelectContent>
-                    </Select>
+                      options={opcionesEstadoCivilModal}
+                      placeholder="Seleccionar"
+                      searchPlaceholder="Buscar…"
+                    />
                   </div>
                 </div>
 
                 <div className="grid grid-cols-3 gap-4">
                   <div className="space-y-2">
                     <Label htmlFor="modalSexoCliente">Sexo</Label>
-                    <Select
-                      value={nuevoCliente.sexo || ""}
+                    <SearchableSelect
+                      id="modalSexoCliente"
+                      value={String(nuevoCliente.sexo || "")}
                       onValueChange={(v) => setNuevoCliente({ ...nuevoCliente, sexo: v })}
-                    >
-                      <SelectTrigger id="modalSexoCliente">
-                        <SelectValue placeholder="Seleccionar" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="masculino">Masculino</SelectItem>
-                        <SelectItem value="femenino">Femenino</SelectItem>
-                      </SelectContent>
-                    </Select>
+                      options={opcionesSexoModal}
+                      placeholder="Seleccionar"
+                      searchPlaceholder="Buscar…"
+                    />
                   </div>
                   <div className="space-y-2">
                     <Label htmlFor="modalCiudadCliente">
@@ -587,11 +626,11 @@ export function DatosClienteTab({ data, onChange, readOnly = false }: DatosClien
             </Card>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setModalNuevoCliente(false)}>
+            <Button variant="outline" onClick={() => setModalNuevoCliente(false)} disabled={guardandoCliente}>
               Cancelar
             </Button>
-            <Button onClick={guardarNuevoCliente} disabled={!nuevoCliente.nombre || !nuevoCliente.cedula}>
-              Guardar Cliente
+            <Button onClick={guardarNuevoCliente} disabled={!nuevoCliente.nombre || !nuevoCliente.cedula || guardandoCliente}>
+              {guardandoCliente ? "Guardando..." : "Guardar Cliente"}
             </Button>
           </DialogFooter>
         </DialogContent>

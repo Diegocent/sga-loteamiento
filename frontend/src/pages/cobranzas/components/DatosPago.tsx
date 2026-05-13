@@ -6,11 +6,11 @@ import { Input } from "@/components/ui/input"
 import { NumberInput } from "@/components/ui/number-input"
 import { Label } from "@/components/ui/label"
 import { Checkbox } from "@/components/ui/checkbox"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { DialogCuotas } from "./DialogCuotas"
 import { formatCurrency, formatNumber } from "@/lib/utils"
 import type { CuotaSeleccionada, DatosPagoForm } from "@/types/cobranza"
 import { apiService } from "@/services/api"
+import { SearchableSelect, type SearchableSelectOption } from "@/components/ui/searchable-select"
 
 interface DatosPagoProps {
   clienteData: any
@@ -25,6 +25,10 @@ interface DatosPagoProps {
   adelantoCuotaDestino?: number | null
   /** Tope del monto adelantado (saldo de esa cuota y saldo de la operación). */
   adelantoMontoMaximo?: number
+  fechaCobroReferencia?: string
+  soloLectura?: boolean
+  /** Tras guardar cobranza: permite corregir solo el N° de factura (p. ej. atasco de impresora). */
+  mantenerEditableNumeroFactura?: boolean
 }
 
 export function DatosPago({
@@ -38,6 +42,9 @@ export function DatosPago({
   nuevoSaldo = 0,
   adelantoCuotaDestino = null,
   adelantoMontoMaximo = 0,
+  fechaCobroReferencia,
+  soloLectura = false,
+  mantenerEditableNumeroFactura = false,
 }: DatosPagoProps) {
   const [cobradores, setCobradores] = useState<any[]>([])
   const [loadingCobradores, setLoadingCobradores] = useState(false)
@@ -83,13 +90,16 @@ export function DatosPago({
   const clienteNombre = clienteData ? `${clienteData.nombre || ""} ${clienteData.apellido || ""}`.trim() : "N/A"
   const esVentaContado = (ventaData?.forma_pago || "").toLowerCase() === "contado"
 
-  // Siempre usar las cuotas seleccionadas para cantidad y promedio
+  const opcionesCobradores: SearchableSelectOption[] = cobradores.map((c) => ({
+    value: String(c.id),
+    label: c.nombre,
+  }))
   // Esto asegura consistencia entre pago normal y adelantado
   const cantidadCuotas = totales.cuotas
   const precioPorCuota = totales.cuotas > 0 ? totales.totalCobrar / totales.cuotas : 0
 
   return (
-    <Card>
+    <Card className={soloLectura ? "opacity-[0.88]" : undefined}>
       <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
         <CardTitle>Datos del Pago</CardTitle>
         {!esVentaContado && (
@@ -98,6 +108,8 @@ export function DatosPago({
             clienteData={clienteData}
             cuotasSeleccionadas={cuotasSeleccionadas}
             onSeleccionCuotas={onSeleccionCuotas}
+            fechaCobroReferencia={fechaCobroReferencia}
+            soloLectura={soloLectura}
           />
         )}
       </CardHeader>
@@ -112,6 +124,7 @@ export function DatosPago({
             <Checkbox
               id="chk-adelanto"
               checked={datosPago.tipo_pago === "adelantado"}
+              disabled={soloLectura}
               onCheckedChange={(checked) => {
                 const activo = checked === true
                 onDatosPagoChange({
@@ -136,6 +149,7 @@ export function DatosPago({
               id="montoAdelantado"
               placeholder="Ingrese el monto adelantado"
               value={datosPago.monto_adelantado || 0}
+              disabled={soloLectura}
               onChange={(value) => handleChange("monto_adelantado", value)}
             />
             {(() => {
@@ -199,27 +213,21 @@ export function DatosPago({
               id="fechaPago"
               type="date"
               value={datosPago.fecha_cobro}
+              disabled={soloLectura}
               onChange={(e) => handleChange("fecha_cobro", e.target.value)}
             />
           </div>
           <div className="space-y-2">
             <Label htmlFor="cobrador">Cobrador</Label>
-            <Select 
-              value={datosPago.cobrador_id} 
+            <SearchableSelect
+              id="cobrador"
+              value={String(datosPago.cobrador_id || "")}
               onValueChange={(value) => handleChange("cobrador_id", value)}
-              disabled={loadingCobradores}
-            >
-              <SelectTrigger id="cobrador">
-                <SelectValue placeholder={loadingCobradores ? "Cargando..." : "Seleccionar"} />
-              </SelectTrigger>
-              <SelectContent>
-                {cobradores.map((cobrador) => (
-                  <SelectItem key={cobrador.id} value={String(cobrador.id)}>
-                    {cobrador.nombre}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+              options={opcionesCobradores}
+              placeholder="Seleccionar cobrador"
+              searchPlaceholder="Buscar cobrador…"
+              disabled={soloLectura || loadingCobradores}
+            />
           </div>
         </div>
 
@@ -228,8 +236,20 @@ export function DatosPago({
           <Input
             id="concepto"
             value={datosPago.concepto}
+            disabled={soloLectura}
             onChange={(e) => handleChange("concepto", e.target.value)}
-            placeholder="Pago de cuota"
+            placeholder="Pago Cuota N° 1/120 Lote ... Manzana ... Fracción ... mes 11/2025"
+          />
+        </div>
+
+        <div className="space-y-2">
+          <Label htmlFor="numeroFactura">Número de factura</Label>
+          <Input
+            id="numeroFactura"
+            value={datosPago.numero_factura || ""}
+            disabled={soloLectura && !mantenerEditableNumeroFactura}
+            onChange={(e) => handleChange("numero_factura", e.target.value)}
+            placeholder="001-001-0000001"
           />
         </div>
 

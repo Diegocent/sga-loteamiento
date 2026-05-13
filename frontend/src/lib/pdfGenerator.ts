@@ -772,33 +772,39 @@ export async function generarEstadoCuenta(datos: any) {
       ? calcularTotalPagadoDesdeVenta(datos.ventaData)
       : undefined;
 
-  /** Con plan completo (pagadas + pendientes), los importes del resumen son solo pendientes */
+  /** Con plan completo (pagadas + pendientes en la tabla): el resumen debe reflejar el plan total (todas las filas), pagado y pendiente ≈ total plan − pagado. */
   const completo = !!(datos.ventaData && datos.ventaData.estado_cuenta_completo);
-  const filasBaseResumen = completo ? cuotasPendientes : filasTabla;
 
   const rGs = (n: number) => Math.round(Number(n) || 0);
-  const totalImporte = filasBaseResumen.reduce((sum, c) => sum + rGs(c.importe || 0), 0);
-  const totalInteres = filasBaseResumen.reduce((sum, c) => sum + rGs(c.interes || 0), 0);
-  const totalIva = filasBaseResumen.reduce((sum, c) => sum + rGs(c.iva || 0), 0);
-  /** Coherente con fila a fila (capital + interés + IVA); evita desvíos por redondeos vs sumar solo `c.total`. */
+  const totalImporte = filasTabla.reduce((sum, c) => sum + rGs(c.importe || 0), 0);
+  const totalInteres = filasTabla.reduce((sum, c) => sum + rGs(c.interes || 0), 0);
+  const totalIva = filasTabla.reduce((sum, c) => sum + rGs(c.iva || 0), 0);
+  /** Coherente fila a fila (capital + interés + IVA) sobre todo el calendario mostrado. */
   const totalCuotas = totalImporte + totalInteres + totalIva;
+
+  const totalPagadoCalc =
+    datos.total_pagado !== undefined
+      ? rGs(datos.total_pagado)
+      : completo
+        ? cuotasPagadas.reduce((sum, c) => sum + rGs(c.total || 0), 0)
+        : totalPagadoDesdeVenta !== undefined
+          ? rGs(totalPagadoDesdeVenta)
+          : cuotasPagadas.reduce((sum, c) => sum + rGs(c.total || 0), 0);
+
+  const totalAdeudadoCalc =
+    datos.total_adeudado !== undefined
+      ? rGs(datos.total_adeudado)
+      : completo
+        ? Math.max(0, totalCuotas - totalPagadoCalc)
+        : cuotasPendientes.reduce((sum, c) => sum + rGs(c.saldo ?? c.total ?? 0), 0);
+
   const totales = {
     totalImporte,
     totalInteres,
     totalIva,
     totalCuotas,
-    totalPagado:
-      datos.total_pagado !== undefined
-        ? datos.total_pagado
-        : completo
-          ? cuotasPagadas.reduce((sum, c) => sum + (c.total || 0), 0)
-          : totalPagadoDesdeVenta !== undefined
-            ? totalPagadoDesdeVenta
-            : cuotasPagadas.reduce((sum, c) => sum + (c.total || 0), 0),
-    totalAdeudado:
-      datos.total_adeudado !== undefined
-        ? datos.total_adeudado
-        : cuotasPendientes.reduce((sum, c) => sum + (c.saldo || c.total || 0), 0),
+    totalPagado: totalPagadoCalc,
+    totalAdeudado: totalAdeudadoCalc,
   };
 
   doc.setFontSize(9);

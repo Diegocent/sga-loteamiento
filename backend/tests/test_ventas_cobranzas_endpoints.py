@@ -176,7 +176,8 @@ def test_create_cobranza_cuota_success_and_updates_saldo(client, auth_headers):
         fecha=date(2026, 1, 1),
         lote_id=lote.id,
         cliente_id=cliente.id,
-        precio=120000,
+        precio=50000,
+        cantidad_cuotas=1,
         forma_pago="Credito",
     )
     db.session.add(venta)
@@ -186,9 +187,9 @@ def test_create_cobranza_cuota_success_and_updates_saldo(client, auth_headers):
         venta_id=venta.id,
         numero_cuota=1,
         fecha_vencimiento=date(2026, 2, 1),
-        capital=50000,
+        capital=47619,
         interes=0,
-        iva=0,
+        iva=2381,
         total=50000,
         saldo=50000,
     )
@@ -212,6 +213,130 @@ def test_create_cobranza_cuota_success_and_updates_saldo(client, auth_headers):
     assert cuota.estado == "Pagada"
 
 
+def test_create_cobranza_cuota_fecha_ddmmyyyy_se_guarda(client, auth_headers):
+    fr, manzana, lote, cliente = _seed_base_entities()
+    venta = Venta(
+        numero_venta="900-EC-DDMM-1",
+        fecha=date(2026, 1, 1),
+        lote_id=lote.id,
+        cliente_id=cliente.id,
+        precio=50000,
+        cantidad_cuotas=1,
+        forma_pago="Credito",
+        estado="Activo",
+    )
+    db.session.add(venta)
+    db.session.commit()
+
+    cuota = Cuota(
+        venta_id=venta.id,
+        numero_cuota=1,
+        fecha_vencimiento=date(2025, 12, 10),
+        capital=47619,
+        interes=0,
+        iva=2381,
+        total=50000,
+        saldo=50000,
+    )
+    db.session.add(cuota)
+    db.session.commit()
+
+    resp = client.post(
+        "/api/cobranzas",
+        json={
+            "tipo_cobranza": "cuota",
+            "cuota_id": cuota.id,
+            "importe_cuota": 50000,
+            "interes_cobrado": 0,
+            "iva_cobrado": 0,
+            "fecha_cobro": "09/10/2025",
+        },
+        headers=auth_headers,
+    )
+    assert resp.status_code == 201, resp.get_json()
+    cob = Cobranza.query.filter_by(cuota_id=cuota.id, anulado=False).first()
+    assert cob is not None
+    assert cob.fecha_cobro == date(2025, 10, 9)
+
+    c_db = Cuota.query.get(cuota.id)
+    c_db.interes = 12000.0
+    db.session.add(c_db)
+    db.session.commit()
+
+    r_ec = client.get(
+        f"/api/cobranzas/estado-cuenta-detalle?fraccion_id={fr.id}&manzana=1&lote={lote.id}",
+        headers=auth_headers,
+    )
+    assert r_ec.status_code == 200
+    cuotas_ec = r_ec.get_json().get("cuotas") or []
+    c1 = next((x for x in cuotas_ec if x.get("numero_cuota") == 1 and not x.get("es_entrega")), None)
+    assert c1 is not None
+    assert c1.get("fecha_pago", "").startswith("2025-10-09")
+    assert float(c1.get("interes") or 0) == 0.0
+
+
+def test_estado_cuenta_encuentra_cobranza_sin_venta_id(client, auth_headers):
+    """Cobranzas antiguas solo con cuota_id (venta_id NULL) deben alimentar fecha/montos del PDF."""
+    fr, manzana, lote, cliente = _seed_base_entities()
+    venta = Venta(
+        numero_venta="900-EC-NULLVID",
+        fecha=date(2026, 1, 1),
+        lote_id=lote.id,
+        cliente_id=cliente.id,
+        precio=120000,
+        forma_pago="Credito",
+        estado="Activo",
+    )
+    db.session.add(venta)
+    db.session.commit()
+
+    cuota = Cuota(
+        venta_id=venta.id,
+        numero_cuota=1,
+        fecha_vencimiento=date(2025, 12, 10),
+        capital=394286,
+        interes=12000,
+        iva=6914,
+        total=413200,
+        saldo=0,
+        estado="Pagada",
+    )
+    db.session.add(cuota)
+    db.session.commit()
+
+    cob = Cobranza(
+        numero_recibo="RCP-NULL-VENTA-001",
+        numero_factura="RCP-NULL-VENTA-001",
+        cuota_id=cuota.id,
+        venta_id=None,
+        tipo_cobranza="cuota",
+        fecha_cobro=date(2025, 10, 9),
+        concepto="Cuota 1",
+        importe_cuota=394286,
+        iva_cobrado=6914,
+        interes_cobrado=0,
+        otros_cargos=0,
+        descuento_capital=0,
+        descuento_interes=0,
+        subtotal=394286,
+        total_cobrado=401200,
+        anulado=False,
+    )
+    db.session.add(cob)
+    db.session.commit()
+
+    r_ec = client.get(
+        f"/api/cobranzas/estado-cuenta-detalle?fraccion_id={fr.id}&manzana=1&lote={lote.id}",
+        headers=auth_headers,
+    )
+    assert r_ec.status_code == 200
+    cuotas_ec = r_ec.get_json().get("cuotas") or []
+    c1 = next((x for x in cuotas_ec if x.get("numero_cuota") == 1 and not x.get("es_entrega")), None)
+    assert c1 is not None
+    assert c1.get("fecha_pago", "").startswith("2025-10-09")
+    assert float(c1.get("interes") or 0) == 0.0
+
+
 def test_get_cobranzas_preserva_nuevo_saldo_historico_y_expone_saldo_actual(client, auth_headers):
     _, _, lote, cliente = _seed_base_entities()
     venta = Venta(
@@ -219,7 +344,8 @@ def test_get_cobranzas_preserva_nuevo_saldo_historico_y_expone_saldo_actual(clie
         fecha=date(2026, 1, 1),
         lote_id=lote.id,
         cliente_id=cliente.id,
-        precio=120000,
+        precio=50000,
+        cantidad_cuotas=1,
         forma_pago="Credito",
     )
     db.session.add(venta)
@@ -229,9 +355,9 @@ def test_get_cobranzas_preserva_nuevo_saldo_historico_y_expone_saldo_actual(clie
         venta_id=venta.id,
         numero_cuota=1,
         fecha_vencimiento=date(2026, 2, 1),
-        capital=50000,
+        capital=47619,
         interes=0,
-        iva=0,
+        iva=2381,
         total=50000,
         saldo=50000,
         estado="Pendiente",
@@ -266,7 +392,8 @@ def test_get_cobranzas_preserva_nuevo_saldo_historico_y_expone_saldo_actual(clie
     row = next((x for x in data if x["id"] == cob.id), None)
     assert row is not None
     assert row["nuevo_saldo"] == 12345
-    assert row["saldo_operacion_actual"] == 50000
+    # Saldo actual = costo canónico (50.000) − cobrado previo (10.000) = 40.000.
+    assert row["saldo_operacion_actual"] == 40000
 
 
 def test_cierre_pendientes_excluye_anuladas_e_incluye_anulado_null(client, auth_headers):
@@ -674,3 +801,290 @@ def test_registrar_multiple_con_adelantado_sin_siguiente_cuota_retorna_400(clien
     db.session.refresh(cuota_1)
     assert float(cuota_1.saldo or 0) == 1000.0
     assert cuota_1.estado == "Pendiente"
+
+
+def test_registrar_multiple_no_aplica_mora_si_fecha_cobro_no_es_posterior_al_vencimiento(client, auth_headers):
+    """Si la fecha de cobro es el mismo día o antes del vencimiento, no se cobra interés ni IVA sobre interés."""
+    _, _, lote, cliente = _seed_base_entities()
+    venta = Venta(
+        numero_venta="900-1-1-NMORA",
+        fecha=date(2026, 1, 1),
+        lote_id=lote.id,
+        cliente_id=cliente.id,
+        precio=200000,
+        forma_pago="Credito",
+        estado="Vendido",
+        porcentaje_interes=10.0,
+        iva_porcentaje=5,
+        iva_interes=True,
+    )
+    db.session.add(venta)
+    db.session.commit()
+
+    cuota_1 = Cuota(
+        venta_id=venta.id,
+        numero_cuota=1,
+        fecha_vencimiento=date(2026, 8, 1),
+        capital=100000,
+        interes=0,
+        iva=15000,
+        total=115000,
+        saldo=115000,
+        estado="Pendiente",
+    )
+    db.session.add(cuota_1)
+    db.session.commit()
+
+    resp = client.post(
+        "/api/cobranzas/registrar-multiple",
+        json={
+            "fecha_cobro": "2026-08-01",
+            "cobrador_id": None,
+            "concepto": "Pago cuota 1",
+            "cliente_id": cliente.id,
+            "venta_id": venta.id,
+            "cuotas": [
+                {
+                    "cuota_id": cuota_1.id,
+                    "capital": 100000,
+                    "interes": 99999,
+                    "iva": 20000,
+                    "otros_cargos": 0,
+                    "descuento_capital": 0,
+                    "descuento_interes": 0,
+                }
+            ],
+        },
+        headers=auth_headers,
+    )
+    assert resp.status_code == 201
+    cob = Cobranza.query.order_by(Cobranza.id.desc()).first()
+    assert cob is not None
+    assert float(cob.interes_cobrado or 0) == 0.0
+    assert float(cob.iva_cobrado or 0) < 25000
+
+
+def test_cuotas_vencidas_usa_costo_canonico_aunque_capital_iva_esten_stale(client, auth_headers):
+    """
+    Aunque la BD tenga capital/IVA/total inconsistentes (datos viejos), el endpoint debe devolver
+    capital + IVA = costo canónico de la cuota (precio − descuento − entrega − refuerzos / cant_cuotas)
+    y `total_programado` igual a ese costo. Sobre vencidas suma interés y su IVA dentro del IVA mostrado.
+    """
+    fr, _, lote, cliente = _seed_base_entities()
+    # 1 cuota de 400.000 (precio 400.000, sin entrega, sin refuerzos, sin descuento).
+    venta = Venta(
+        numero_venta="900-CANON-1",
+        fecha=date(2025, 12, 1),
+        lote_id=lote.id,
+        cliente_id=cliente.id,
+        precio=400000,
+        descuento_monto=0,
+        monto_entrega=0,
+        refuerzo=0,
+        cantidad_refuerzos=0,
+        cantidad_cuotas=1,
+        forma_pago="Credito",
+        estado="Activo",
+        porcentaje_interes=3.0,
+        iva_porcentaje=5,
+        iva_interes=True,
+    )
+    db.session.add(venta)
+    db.session.commit()
+
+    cuota_stale = Cuota(
+        venta_id=venta.id,
+        numero_cuota=1,
+        fecha_vencimiento=date(2025, 12, 10),
+        capital=395469,
+        interes=0,
+        iva=6935,
+        total=414440,
+        saldo=414440,
+        estado="Pendiente",
+    )
+    db.session.add(cuota_stale)
+    db.session.commit()
+
+    fecha_actual = date.today()
+    aplica_mora = fecha_actual > date(2025, 12, 10)
+
+    resp = client.get(
+        f"/api/cobranzas/cuotas-vencidas?fraccion_id={fr.id}&manzana=1&lote={lote.id}",
+        headers=auth_headers,
+    )
+    assert resp.status_code == 200, resp.get_json()
+    cuotas = (resp.get_json() or {}).get("cuotas") or []
+    c1 = next((c for c in cuotas if int(c.get("numero_cuota") or 0) == 1), None)
+    assert c1 is not None
+    assert int(c1.get("total_programado") or 0) == 400000
+    capital = float(c1.get("capital") or 0)
+    iva = float(c1.get("iva") or 0)
+    interes = float(c1.get("interes") or 0)
+    total = float(c1.get("total") or 0)
+    iva_base_esperado = round(400000 * 0.30 / 21)
+    capital_esperado = 400000 - iva_base_esperado
+    if aplica_mora:
+        interes_esperado = 400000 * 0.03
+        iva_interes_esperado = round(interes_esperado / 10)
+        assert capital == capital_esperado
+        assert abs(iva - (iva_base_esperado + iva_interes_esperado)) <= 1
+        assert abs(interes - interes_esperado) <= 1
+        assert abs(total - (capital + iva + interes)) <= 1
+    else:
+        assert capital == capital_esperado
+        assert iva == iva_base_esperado
+        assert interes == 0.0
+        assert total == 400000
+
+
+def test_cuotas_vencidas_autosana_cuota_pagada_con_saldo_residual_stale(client, auth_headers):
+    """
+    Si la BD tiene saldo > 0 pero el monto cobrado en la cuota ya cubre el costo canónico,
+    el endpoint debe regularizar el estado a Pagada (auto-healing) y excluirla del listado.
+    """
+    fr, _, lote, cliente = _seed_base_entities()
+    venta = Venta(
+        numero_venta="900-AUTO-HEAL-1",
+        fecha=date(2025, 12, 1),
+        lote_id=lote.id,
+        cliente_id=cliente.id,
+        precio=400000,
+        cantidad_cuotas=2,
+        forma_pago="Credito",
+        estado="Activo",
+        porcentaje_interes=3.0,
+        iva_porcentaje=5,
+        iva_interes=True,
+    )
+    db.session.add(venta)
+    db.session.commit()
+
+    cuota_pagada_stale = Cuota(
+        venta_id=venta.id,
+        numero_cuota=1,
+        fecha_vencimiento=date(2025, 12, 10),
+        capital=395469,
+        interes=0,
+        iva=6935,
+        total=414440,
+        saldo=14440,
+        estado="Pendiente",
+    )
+    cuota_pendiente = Cuota(
+        venta_id=venta.id,
+        numero_cuota=2,
+        fecha_vencimiento=date(2026, 1, 10),
+        capital=200000,
+        interes=0,
+        iva=10500,
+        total=210500,
+        saldo=210500,
+        estado="Pendiente",
+    )
+    db.session.add(cuota_pagada_stale)
+    db.session.add(cuota_pendiente)
+    db.session.commit()
+
+    cob = Cobranza(
+        numero_recibo="RCP-AUTOHEAL-1",
+        cuota_id=cuota_pagada_stale.id,
+        venta_id=venta.id,
+        tipo_cobranza="cuota",
+        fecha_cobro=date(2025, 12, 5),
+        concepto="Cuota 1 sin mora",
+        importe_cuota=394286,
+        iva_cobrado=5714,
+        interes_cobrado=0,
+        otros_cargos=0,
+        descuento_capital=0,
+        descuento_interes=0,
+        subtotal=394286,
+        total_cobrado=200000,
+        anulado=False,
+    )
+    db.session.add(cob)
+    db.session.commit()
+
+    cob.total_cobrado = 400000
+    db.session.add(cob)
+    db.session.commit()
+
+    resp = client.get(
+        f"/api/cobranzas/cuotas-vencidas?fraccion_id={fr.id}&manzana=1&lote={lote.id}",
+        headers=auth_headers,
+    )
+    assert resp.status_code == 200
+    cuotas = (resp.get_json() or {}).get("cuotas") or []
+    nums = [int(c.get("numero_cuota") or 0) for c in cuotas if not c.get("es_entrega")]
+    assert 1 not in nums, f"Cuota 1 debería estar Pagada (auto-healing), pero apareció en vencidas: {nums}"
+    assert 2 in nums
+
+    db.session.refresh(cuota_pagada_stale)
+    assert cuota_pagada_stale.estado == "Pagada"
+    assert float(cuota_pagada_stale.saldo or 0) == 0.0
+
+
+def test_patch_actualizar_numero_factura_lote(client, auth_headers):
+    c = Cobranza(
+        numero_recibo="RCP-NF-1",
+        numero_factura="AAA-OLD-1",
+        cuota_id=None,
+        venta_id=None,
+        tipo_cobranza="refuerzo",
+        fecha_cobro=date.today(),
+        concepto="t",
+        importe_cuota=0,
+        subtotal=1,
+        total_cobrado=1,
+        anulado=False,
+    )
+    db.session.add(c)
+    db.session.commit()
+
+    resp = client.patch(
+        "/api/cobranzas/actualizar-numero-factura",
+        json={"cobranza_ids": [c.id], "numero_factura": "AAA-NEW-1"},
+        headers=auth_headers,
+    )
+    assert resp.status_code == 200, resp.get_json()
+    db.session.refresh(c)
+    assert c.numero_factura == "AAA-NEW-1"
+
+
+def test_patch_actualizar_numero_factura_conflicto_otra_cobranza(client, auth_headers):
+    a = Cobranza(
+        numero_recibo="RCP-NF-A",
+        numero_factura="FACT-A",
+        cuota_id=None,
+        venta_id=None,
+        tipo_cobranza="refuerzo",
+        fecha_cobro=date.today(),
+        concepto="x",
+        importe_cuota=0,
+        subtotal=1,
+        total_cobrado=1,
+        anulado=False,
+    )
+    b = Cobranza(
+        numero_recibo="RCP-NF-B",
+        numero_factura="FACT-B",
+        cuota_id=None,
+        venta_id=None,
+        tipo_cobranza="refuerzo",
+        fecha_cobro=date.today(),
+        concepto="y",
+        importe_cuota=0,
+        subtotal=1,
+        total_cobrado=1,
+        anulado=False,
+    )
+    db.session.add_all([a, b])
+    db.session.commit()
+
+    resp = client.patch(
+        "/api/cobranzas/actualizar-numero-factura",
+        json={"cobranza_ids": [b.id], "numero_factura": "FACT-A"},
+        headers=auth_headers,
+    )
+    assert resp.status_code == 409

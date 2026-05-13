@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useMemo } from "react";
 import { usePermisos } from "@/hooks/usePermisos";
 import {
   Card,
@@ -13,12 +13,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+  SearchableSelect,
+  type SearchableSelectOption,
+} from "@/components/ui/searchable-select";
 import { Checkbox } from "@/components/ui/checkbox";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { FileText, Check, X, Loader2 } from "lucide-react";
@@ -71,6 +68,34 @@ const filtrosPorReporte: Record<string, {
   "cuadro-anual-ingresos": { fechaDesde: true, fechaHasta: false, fraccion: true, vendedor: false, estadoCuotas: false },
 };
 
+const OPCIONES_TIPO_REPORTE: SearchableSelectOption[] = [
+  { value: "estado-cuenta", label: "Estado de Cuenta" },
+  { value: "clientes-reclamo", label: "Clientes para Reclamo" },
+  { value: "comision-vendedores", label: "Comisión de Vendedores" },
+  { value: "consulta-transferencias", label: "Consulta Transferencias" },
+  { value: "saldo-fraccion", label: "Saldo por Fracción" },
+  { value: "comparativo-cobranza", label: "Comparativo Cobranza" },
+  { value: "clientes-atrasados", label: "Clientes Atrasados" },
+  { value: "registro-lotes", label: "Registro de Lotes por Cliente" },
+  { value: "ventas-periodo", label: "Ventas por Período" },
+  { value: "cobranzas-periodo", label: "Cobranzas por Período" },
+  { value: "lotes-disponibles", label: "Lotes Disponibles" },
+  { value: "planilla-caja", label: "Planilla de Caja" },
+  {
+    value: "rendicion-propietario",
+    label: "Planilla General de Rendición al Propietario",
+  },
+  { value: "clientes-por-fraccion", label: "Clientes por Fracción" },
+  { value: "cuadro-anual-ingresos", label: "Cuadro Anual de Ingresos" },
+];
+
+const OPCIONES_ESTADO_CUOTAS: SearchableSelectOption[] = [
+  { value: "todos", label: "Todos" },
+  { value: "pendientes", label: "Pendientes" },
+  { value: "pagadas", label: "Pagadas" },
+  { value: "vencidas", label: "Vencidas" },
+];
+
 export function Reportes() {
   const { obtenerPermisosPantalla, loading: permisosLoading } = usePermisos();
   const { user } = useAuthStore();
@@ -113,29 +138,6 @@ export function Reportes() {
     message: string;
   }>({ type: null, message: "" });
   
-  useEffect(() => {
-    async function cargarDatos() {
-      try {
-        const lotesTemp = await apiService.getLotes();
-        setLotesList(lotesTemp);
-        const fraccionesTemp = await apiService.getFracciones();
-        // Filtrar solo fracciones activas y eliminar duplicados por ID
-        const fraccionesUnicas = (fraccionesTemp as any[]).filter((fraccion, index, self) =>
-          fraccion.activo !== false && 
-          index === self.findIndex((f) => f.id === fraccion.id)
-        );
-        setFraccionesList(fraccionesUnicas);
-        const vendedoresTemp = await apiService.getVendedores();
-        setVendedoresList(vendedoresTemp);
-        const clientesTemp = await apiService.getClientes();
-        setClientesList(clientesTemp);
-      } catch (error) {
-        // Silenciar errores
-      }
-    }
-    cargarDatos()
-  }, []);
-
   // Obtener permisos de reportes
   const permisosReportes = obtenerPermisosPantalla("reportes");
   
@@ -153,6 +155,51 @@ export function Reportes() {
     vendedor: false,
     estadoCuotas: false
   };
+
+  const opcionesFracciones = useMemo(() => {
+    const base: SearchableSelectOption[] = [
+      { value: "0", label: "Todas las fracciones" },
+    ];
+    return base.concat(
+      fraccionesList.map((f) => ({
+        value: String(f.id),
+        label: `${f.numero} - ${f.nombre || ""}`.trim(),
+      }))
+    );
+  }, [fraccionesList]);
+
+  const opcionesVendedores = useMemo(() => {
+    const base: SearchableSelectOption[] = [
+      { value: "0", label: "Todos los vendedores" },
+    ];
+    return base.concat(
+      vendedoresList.map((v) => ({
+        value: String(v.id),
+        label: v.nombre,
+      }))
+    );
+  }, [vendedoresList]);
+
+  const opcionesClientesNombre = useMemo(
+    () =>
+      clientesList.map((c) => ({
+        value: `${c.nombre} ${c.apellido}`,
+        label: `${c.nombre} ${c.apellido}`,
+      })),
+    [clientesList]
+  );
+
+  const opcionesClientesTransferencias = useMemo(() => {
+    const base: SearchableSelectOption[] = [
+      { value: "todos", label: "Todos los clientes" },
+    ];
+    return base.concat(
+      clientesList.map((c) => ({
+        value: `${c.nombre} ${c.apellido}`,
+        label: `${c.nombre} ${c.apellido}`,
+      }))
+    );
+  }, [clientesList]);
 
   const showNotification = (
     type: "success" | "error",
@@ -584,75 +631,32 @@ export function Reportes() {
         <CardContent className="space-y-4">
           <div className="space-y-2">
             <Label htmlFor="tipoReporte">Tipo de Reporte <span className="text-red-500">*</span></Label>
-            <Select value={tipoReporte} onValueChange={(valor) => {
-              // Limpiar todo el formulario al cambiar el tipo de reporte
-              setTipoReporte(valor);
-              setFiltrosGenerales({
-                fechaDesde: "",
-                fechaHasta: "",
-                fraccion: "",
-                vendedor: "",
-                estadoCuotas: "todos"
-              });
-              setFiltrosEspecificos({
-                clienteEstado: "",
-                incluirEstado: "todas",
-                vencidosHasta: "",
-                fraccionReclamo: "",
-                incluirTelefono: true,
-                incluirDireccion: true,
-                agruparPor: "vendedor"
-              });
-            }}>
-              <SelectTrigger id="tipoReporte">
-                <SelectValue placeholder="Seleccionar tipo de reporte" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="estado-cuenta">Estado de Cuenta</SelectItem>
-                <SelectItem value="clientes-reclamo">
-                  Clientes para Reclamo
-                </SelectItem>
-                <SelectItem value="comision-vendedores">
-                  Comisión de Vendedores
-                </SelectItem>
-                <SelectItem value="consulta-transferencias">
-                  Consulta Transferencias
-                </SelectItem>
-                <SelectItem value="saldo-fraccion">
-                  Saldo por Fracción
-                </SelectItem>
-                <SelectItem value="comparativo-cobranza">
-                  Comparativo Cobranza
-                </SelectItem>
-                <SelectItem value="clientes-atrasados">
-                  Clientes Atrasados
-                </SelectItem>
-                <SelectItem value="registro-lotes">
-                  Registro de Lotes por Cliente
-                </SelectItem>
-                <SelectItem value="ventas-periodo">
-                  Ventas por Período
-                </SelectItem>
-                <SelectItem value="cobranzas-periodo">
-                  Cobranzas por Período
-                </SelectItem>
-                <SelectItem value="lotes-disponibles">
-                  Lotes Disponibles
-                </SelectItem>
-                <SelectItem value="planilla-caja">
-                  Planilla de Caja
-                </SelectItem>
-                <SelectItem value="rendicion-propietario">
-                  Planilla General de Rendición al Propietario
-                </SelectItem>
-                <SelectItem value="clientes-por-fraccion">
-                  Clientes por Fracción
-                </SelectItem>
-                <SelectItem value="cuadro-anual-ingresos">
-                  Cuadro Anual de Ingresos
-                </SelectItem>
-              </SelectContent>
-            </Select>
+            <SearchableSelect
+              id="tipoReporte"
+              value={tipoReporte}
+              onValueChange={(valor) => {
+                setTipoReporte(valor);
+                setFiltrosGenerales({
+                  fechaDesde: "",
+                  fechaHasta: "",
+                  fraccion: "",
+                  vendedor: "",
+                  estadoCuotas: "todos",
+                });
+                setFiltrosEspecificos({
+                  clienteEstado: "",
+                  incluirEstado: "todas",
+                  vencidosHasta: "",
+                  fraccionReclamo: "",
+                  incluirTelefono: true,
+                  incluirDireccion: true,
+                  agruparPor: "vendedor",
+                });
+              }}
+              options={OPCIONES_TIPO_REPORTE}
+              placeholder="Seleccionar tipo de reporte"
+              searchPlaceholder="Buscar tipo de reporte…"
+            />
           </div>
 
           {(filtrosDisponibles.fechaDesde || filtrosDisponibles.fechaHasta) && (
@@ -709,40 +713,32 @@ export function Reportes() {
               {filtrosDisponibles.fraccion && (
                 <div className="space-y-2">
                   <Label htmlFor="fraccion">Fracción</Label>
-                  <Select value={filtrosGenerales.fraccion} onValueChange={(val) => setFiltrosGenerales({...filtrosGenerales, fraccion: val})}>
-                    <SelectTrigger id="fraccion">
-                      <SelectValue placeholder="Seleccione una Fracción" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="0">Todas las fracciones</SelectItem>
-                      {fraccionesList && (
-                        fraccionesList.map(fraccion => (
-                          <SelectItem key={fraccion.id} value={fraccion.id.toString()}>
-                            {fraccion.numero} - {fraccion.nombre || ''}
-                          </SelectItem>
-                        ))
-                      )}
-                    </SelectContent>
-                  </Select>
+                  <SearchableSelect
+                    id="fraccion"
+                    value={filtrosGenerales.fraccion || "0"}
+                    onValueChange={(val) =>
+                      setFiltrosGenerales({ ...filtrosGenerales, fraccion: val })
+                    }
+                    options={opcionesFracciones}
+                    placeholder="Seleccione una Fracción"
+                    searchPlaceholder="Buscar fracción…"
+                  />
                 </div>
               )}
 
               {filtrosDisponibles.vendedor && (
                 <div className="space-y-2">
                   <Label htmlFor="vendedores">Vendedores</Label>
-                  <Select value={filtrosGenerales.vendedor} onValueChange={(val) => setFiltrosGenerales({...filtrosGenerales, vendedor: val})}>
-                    <SelectTrigger id="vendedores">
-                      <SelectValue placeholder="Seleccionar vendedores" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="0">Todos los vendedores</SelectItem>
-                      {vendedoresList && (
-                        vendedoresList.map(vendedor => (
-                          <SelectItem key={vendedor.id} value={vendedor.id.toString()}>{vendedor.nombre}</SelectItem>
-                        ))
-                      )}
-                    </SelectContent>
-                  </Select>
+                  <SearchableSelect
+                    id="vendedores"
+                    value={filtrosGenerales.vendedor || "0"}
+                    onValueChange={(val) =>
+                      setFiltrosGenerales({ ...filtrosGenerales, vendedor: val })
+                    }
+                    options={opcionesVendedores}
+                    placeholder="Seleccionar vendedores"
+                    searchPlaceholder="Buscar vendedor…"
+                  />
                 </div>
               )}
             </div>
@@ -751,17 +747,16 @@ export function Reportes() {
           {filtrosDisponibles.estadoCuotas && (
             <div className="space-y-2">
               <Label htmlFor="estado">Estados de cuotas</Label>
-              <Select value={filtrosGenerales.estadoCuotas} onValueChange={(val) => setFiltrosGenerales({...filtrosGenerales, estadoCuotas: val})}>
-                <SelectTrigger id="estado">
-                  <SelectValue placeholder="Filtrar por estado" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="todos">Todos</SelectItem>
-                  <SelectItem value="pendientes">Pendientes</SelectItem>
-                  <SelectItem value="pagadas">Pagadas</SelectItem>
-                  <SelectItem value="vencidas">Vencidas</SelectItem>
-                </SelectContent>
-              </Select>
+              <SearchableSelect
+                id="estado"
+                value={filtrosGenerales.estadoCuotas}
+                onValueChange={(val) =>
+                  setFiltrosGenerales({ ...filtrosGenerales, estadoCuotas: val })
+                }
+                options={OPCIONES_ESTADO_CUOTAS}
+                placeholder="Filtrar por estado"
+                searchPlaceholder="Buscar estado…"
+              />
             </div>
           )}
         </CardContent>
@@ -778,18 +773,16 @@ export function Reportes() {
           <CardContent className="space-y-4">
             <div className="space-y-2">
               <Label htmlFor="clienteEstado">Cliente <span className="text-red-500">*</span></Label>
-              <Select value={filtrosEspecificos.clienteEstado} onValueChange={(val) => setFiltrosEspecificos({...filtrosEspecificos, clienteEstado: val})}>
-                <SelectTrigger id="clienteEstado">
-                  <SelectValue placeholder="Seleccionar cliente" />
-                </SelectTrigger>
-                <SelectContent>
-                  {clientesList.map((cliente) => (
-                    <SelectItem key={cliente.id} value={`${cliente.nombre} ${cliente.apellido}`}>
-                      {cliente.nombre} {cliente.apellido}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <SearchableSelect
+                id="clienteEstado"
+                value={filtrosEspecificos.clienteEstado}
+                onValueChange={(val) =>
+                  setFiltrosEspecificos({ ...filtrosEspecificos, clienteEstado: val })
+                }
+                options={opcionesClientesNombre}
+                placeholder="Seleccionar cliente"
+                searchPlaceholder="Buscar cliente…"
+              />
             </div>
 
             <div className="space-y-2">
@@ -824,18 +817,16 @@ export function Reportes() {
           <CardContent className="space-y-4">
             <div className="space-y-2">
               <Label htmlFor="clienteRegistroLotes">Cliente <span className="text-red-500">*</span></Label>
-              <Select value={filtrosEspecificos.clienteEstado} onValueChange={(val) => setFiltrosEspecificos({...filtrosEspecificos, clienteEstado: val})}>
-                <SelectTrigger id="clienteRegistroLotes">
-                  <SelectValue placeholder="Seleccionar cliente" />
-                </SelectTrigger>
-                <SelectContent>
-                  {clientesList.map((cliente) => (
-                    <SelectItem key={cliente.id} value={`${cliente.nombre} ${cliente.apellido}`}>
-                      {cliente.nombre} {cliente.apellido}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <SearchableSelect
+                id="clienteRegistroLotes"
+                value={filtrosEspecificos.clienteEstado}
+                onValueChange={(val) =>
+                  setFiltrosEspecificos({ ...filtrosEspecificos, clienteEstado: val })
+                }
+                options={opcionesClientesNombre}
+                placeholder="Seleccionar cliente"
+                searchPlaceholder="Buscar cliente…"
+              />
             </div>
           </CardContent>
         </Card>
@@ -852,19 +843,24 @@ export function Reportes() {
           <CardContent className="space-y-4">
             <div className="space-y-2">
               <Label htmlFor="clienteTransferencias">Cliente (Opcional)</Label>
-              <Select value={filtrosEspecificos.clienteEstado || ""} onValueChange={(val) => setFiltrosEspecificos({...filtrosEspecificos, clienteEstado: val || ""})}>
-                <SelectTrigger id="clienteTransferencias">
-                  <SelectValue placeholder="Todos los clientes" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="todos">Todos los clientes</SelectItem>
-                  {clientesList.map((cliente) => (
-                    <SelectItem key={cliente.id} value={`${cliente.nombre} ${cliente.apellido}`}>
-                      {cliente.nombre} {cliente.apellido}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <SearchableSelect
+                id="clienteTransferencias"
+                value={
+                  !filtrosEspecificos.clienteEstado ||
+                  filtrosEspecificos.clienteEstado === "todos"
+                    ? "todos"
+                    : filtrosEspecificos.clienteEstado
+                }
+                onValueChange={(val) =>
+                  setFiltrosEspecificos({
+                    ...filtrosEspecificos,
+                    clienteEstado: val === "todos" ? "" : val,
+                  })
+                }
+                options={opcionesClientesTransferencias}
+                placeholder="Todos los clientes"
+                searchPlaceholder="Buscar cliente…"
+              />
             </div>
           </CardContent>
         </Card>

@@ -1,17 +1,10 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AppDataGrid } from "@/components/AppDataGrid";
@@ -20,6 +13,7 @@ import { apiService } from "@/services/api";
 import { clientesColumns } from "../columns";
 import type { CatalogosContextValue } from "../types";
 import { isUserCancelledAction } from "@/lib/userCancelled";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 
 interface ClientesTabProps {
   catalogos: CatalogosContextValue;
@@ -64,6 +58,7 @@ export function ClientesTab({ catalogos, permisos }: ClientesTabProps) {
     nombre: "",
     apellido: "",
     cedula: "",
+    ruc: "",
     fechaNacimiento: "",
     ciudad: "",
     direccionParticular: "",
@@ -78,6 +73,31 @@ export function ClientesTab({ catalogos, permisos }: ClientesTabProps) {
   const updateFormField = (field: string, value: string) => {
     setFormFields(prev => ({ ...prev, [field]: value }));
   };
+
+  const opcionesPaisesCliente = useMemo(
+    () =>
+      (paises || []).map((p: { id?: number; nombre?: string }) => ({
+        value: String(p.nombre ?? p.id ?? ""),
+        label: String(p.nombre ?? p.id ?? ""),
+      })),
+    [paises],
+  );
+  const opcionesEstadoCivilCliente = useMemo(
+    () => [
+      { value: "soltero", label: "Soltero" },
+      { value: "casado", label: "Casado" },
+      { value: "divorciado", label: "Divorciado" },
+      { value: "viudo", label: "Viudo" },
+    ],
+    [],
+  );
+  const opcionesSexoCliente = useMemo(
+    () => [
+      { value: "M", label: "Masculino" },
+      { value: "F", label: "Femenino" },
+    ],
+    [],
+  );
 
   // Estado para campos con errores de validación
   const [fieldErrors, setFieldErrors] = useState<Set<string>>(new Set());
@@ -103,6 +123,7 @@ export function ClientesTab({ catalogos, permisos }: ClientesTabProps) {
           nombre: "",
           apellido: "",
           cedula: "",
+          ruc: "",
           fechaNacimiento: "",
           ciudad: "",
           direccionParticular: "",
@@ -122,6 +143,7 @@ export function ClientesTab({ catalogos, permisos }: ClientesTabProps) {
           nombre: currentRecord.nombre ?? "",
           apellido: currentRecord.apellido ?? "",
           cedula: currentRecord.cedula ?? currentRecord.ci ?? "",
+          ruc: currentRecord.ruc ?? "",
           fechaNacimiento: currentRecord.fecha_nacimiento ?? "",
           ciudad: currentRecord.ciudad ?? "",
           direccionParticular: currentRecord.direccion_particular ?? "",
@@ -175,6 +197,7 @@ export function ClientesTab({ catalogos, permisos }: ClientesTabProps) {
       nombre: formFields.nombre.trim(),
       apellido: formFields.apellido.trim(),
       cedula: formFields.cedula.trim(),
+      ruc: optStr(formFields.ruc),
       fecha_nacimiento: formFields.fechaNacimiento || null,
       pais: clientePais,
       estado_civil: clienteEstadoCivil,
@@ -302,7 +325,7 @@ export function ClientesTab({ catalogos, permisos }: ClientesTabProps) {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="grid grid-cols-3 gap-4">
                     <div className="space-y-2">
                       <Label htmlFor="ciCliente">C.I. <span className="text-red-500">*</span></Label>
                       <Input
@@ -312,6 +335,18 @@ export function ClientesTab({ catalogos, permisos }: ClientesTabProps) {
                         value={formFields.cedula}
                         onChange={(e) => { updateFormField("cedula", e.target.value); clearFieldError("ciCliente"); }}
                         className={fieldErrors.has("ciCliente") ? "border-red-500 border-2" : ""}
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="rucCliente">
+                        R.U.C. <span className="text-muted-foreground font-normal">(opcional)</span>
+                      </Label>
+                      <Input
+                        id="rucCliente"
+                        placeholder="Ej. 80014545-3"
+                        disabled={formMode === "view"}
+                        value={formFields.ruc}
+                        onChange={(e) => updateFormField("ruc", e.target.value)}
                       />
                     </div>
                     <div className="space-y-2">
@@ -330,56 +365,42 @@ export function ClientesTab({ catalogos, permisos }: ClientesTabProps) {
                   <div className="grid grid-cols-3 gap-4">
                     <div className="space-y-2">
                       <Label htmlFor="paisCliente">País <span className="text-red-500">*</span></Label>
-                      <Select
-                        value={clientePais || ""}
+                      <SearchableSelect
+                        id="paisCliente"
+                        value={String(clientePais || "")}
                         onValueChange={(v) => { setClientePais(v); clearFieldError("paisCliente"); }}
+                        options={opcionesPaisesCliente}
+                        placeholder="Seleccionar"
+                        searchPlaceholder="Buscar país…"
                         disabled={formMode === "view"}
-                      >
-                        <SelectTrigger id="paisCliente" className={fieldErrors.has("paisCliente") ? "border-red-500 border-2" : ""}>
-                          <SelectValue placeholder="Seleccionar" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {paises.map((p: any) => (
-                            <SelectItem key={p.id || p.nombre} value={p.nombre || p.id}>
-                              {p.nombre}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
+                        triggerClassName={fieldErrors.has("paisCliente") ? "border-red-500 border-2" : undefined}
+                      />
                     </div>
                     <div className="space-y-2">
                       <Label htmlFor="estadoCivil">Estado Civil <span className="text-red-500">*</span></Label>
-                      <Select
-                        value={clienteEstadoCivil || ""}
+                      <SearchableSelect
+                        id="estadoCivil"
+                        value={String(clienteEstadoCivil || "")}
                         onValueChange={(v) => { setClienteEstadoCivil(v); clearFieldError("estadoCivil"); }}
+                        options={opcionesEstadoCivilCliente}
+                        placeholder="Seleccionar"
+                        searchPlaceholder="Buscar…"
                         disabled={formMode === "view"}
-                      >
-                        <SelectTrigger id="estadoCivil" className={fieldErrors.has("estadoCivil") ? "border-red-500 border-2" : ""}>
-                          <SelectValue placeholder="Seleccionar" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="soltero">Soltero</SelectItem>
-                          <SelectItem value="casado">Casado</SelectItem>
-                          <SelectItem value="divorciado">Divorciado</SelectItem>
-                          <SelectItem value="viudo">Viudo</SelectItem>
-                        </SelectContent>
-                      </Select>
+                        triggerClassName={fieldErrors.has("estadoCivil") ? "border-red-500 border-2" : undefined}
+                      />
                     </div>
                     <div className="space-y-2">
                       <Label htmlFor="sexoCliente">Sexo <span className="text-red-500">*</span></Label>
-                      <Select
-                        value={clienteSexo || ""}
+                      <SearchableSelect
+                        id="sexoCliente"
+                        value={String(clienteSexo || "")}
                         onValueChange={(v) => { setClienteSexo(v); clearFieldError("sexoCliente"); }}
+                        options={opcionesSexoCliente}
+                        placeholder="Seleccionar"
+                        searchPlaceholder="Buscar…"
                         disabled={formMode === "view"}
-                      >
-                        <SelectTrigger id="sexoCliente" className={fieldErrors.has("sexoCliente") ? "border-red-500 border-2" : ""}>
-                          <SelectValue placeholder="Seleccionar" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="M">Masculino</SelectItem>
-                          <SelectItem value="F">Femenino</SelectItem>
-                        </SelectContent>
-                      </Select>
+                        triggerClassName={fieldErrors.has("sexoCliente") ? "border-red-500 border-2" : undefined}
+                      />
                     </div>
                   </div>
 

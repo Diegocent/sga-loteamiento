@@ -7,6 +7,15 @@ import { desgloseIvaMontoLinea } from "@/pages/ventas/tabs/planPagosCuotas"
 
 export function saldoTotalOperacion(venta: any): number {
   if (!venta) return 0
+  /** Saldo oficial del mismo criterio que el backend tras los cobros (incluye adelanto, entrega, refuerzos). */
+  const so = venta.saldo_operacion_servidor
+  if (typeof so === "number" && !Number.isNaN(so)) {
+    return Math.max(0, so)
+  }
+  if (so != null && so !== "") {
+    const parsed = Number(so)
+    if (!Number.isNaN(parsed)) return Math.max(0, parsed)
+  }
   const ivaPct = Number(venta.iva_porcentaje) || 5
   const cuotas = Array.isArray(venta.cuotas) ? venta.cuotas : []
   let sum = 0

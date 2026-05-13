@@ -83,9 +83,8 @@ export function generarCuotasPlan(input: GenerarPlanCuotasInput): CuotaGeneradaP
 
   const base = Math.max(0, capitalParaCuotas)
   const totalBasePorCuota = base / n
-
-  const ivaPorCuota = ivaDesdeMontoLinea70_30(totalBasePorCuota, ivasCuotasPercent)
-  const capitalPorCuota = totalBasePorCuota - ivaPorCuota
+  /** Entero por cuota: desglose 70/30 sobre este monto garantiza capital + IVA = total sin mora. */
+  const montoLineaSinMora = Math.round(totalBasePorCuota)
 
   const fechaBase = parseFechaLocal(fechaInicio)
   const mes0 = fechaBase.getMonth()
@@ -128,21 +127,25 @@ export function generarCuotasPlan(input: GenerarPlanCuotasInput): CuotaGeneradaP
     const estaVencida = fechaVencimiento < fechaActual
     const estado = estaVencida ? "Vencida" : "Pendiente"
 
+    const des = desgloseIvaMontoLinea(montoLineaSinMora, ivasCuotasPercent)
     let interesPorCuota = 0
     if (estaVencida && porcentajeInteresMoratorio > 0) {
-      const baseInteres = capitalPorCuota + ivaPorCuota
+      const baseInteres = des.capital + des.iva
       interesPorCuota = baseInteres * (porcentajeInteresMoratorio / 100)
     }
+    const interesR = Math.round(interesPorCuota)
     const ivaInteres =
-      estaVencida && ivasSobreIntereses && interesPorCuota > 0 ? ivaDesdeInteresMoratorio(interesPorCuota) : 0
+      estaVencida && ivasSobreIntereses && interesR > 0
+        ? Math.round(ivaDesdeInteresMoratorio(interesR))
+        : 0
 
     cuotas.push({
       numero_cuota: i,
       fecha_vencimiento: formatFechaISO(fechaVencimiento),
-      capital: Math.round(capitalPorCuota),
-      interes: Math.round(interesPorCuota),
-      iva: Math.round(ivaPorCuota + ivaInteres),
-      total: Math.round(capitalPorCuota + interesPorCuota + ivaPorCuota + ivaInteres),
+      capital: des.capital,
+      interes: interesR,
+      iva: des.iva + ivaInteres,
+      total: des.capital + interesR + des.iva + ivaInteres,
       estado,
     })
   }

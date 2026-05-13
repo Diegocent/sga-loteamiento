@@ -19,9 +19,20 @@ interface DesgloseImportesProps {
   ventaData: any
   cuotasSeleccionadas?: any[]
   montoAdelantado?: number
+  nuevoSaldoCalculado?: number
+  soloLectura?: boolean
 }
 
-export function DesgloseImportes({ totales, descuentos, onDescuentosChange, ventaData, cuotasSeleccionadas = [], montoAdelantado = 0 }: DesgloseImportesProps) {
+export function DesgloseImportes({
+  totales,
+  descuentos,
+  onDescuentosChange,
+  ventaData,
+  cuotasSeleccionadas = [],
+  montoAdelantado = 0,
+  nuevoSaldoCalculado,
+  soloLectura = false,
+}: DesgloseImportesProps) {
   const handleDescuentoChange = (field: string, value: number) => {
     onDescuentosChange({ ...descuentos, [field]: value })
   }
@@ -29,10 +40,13 @@ export function DesgloseImportes({ totales, descuentos, onDescuentosChange, vent
   /** Alineado al calendario de pagos: cuotas + entrega en API + refuerzos anuales pendientes */
   const saldoTotalActual = saldoTotalOperacion(ventaData)
   
-  const nuevoSaldo = Math.max(0, saldoTotalActual - totales.totalCobrar)
+  const nuevoSaldo =
+    typeof nuevoSaldoCalculado === "number"
+      ? Math.max(0, nuevoSaldoCalculado)
+      : Math.max(0, saldoTotalActual - totales.totalCobrar)
 
   return (
-    <Card>
+    <Card className={soloLectura ? "opacity-[0.88]" : undefined}>
       <CardHeader>
         <CardTitle>Desglose de Importes</CardTitle>
       </CardHeader>
@@ -59,6 +73,7 @@ export function DesgloseImportes({ totales, descuentos, onDescuentosChange, vent
               id="otros"
               placeholder="0"
               value={descuentos.otros_cargos || 0}
+              disabled={soloLectura}
               onChange={(value) => handleDescuentoChange("otros_cargos", value)}
             />
           </div>
@@ -73,6 +88,7 @@ export function DesgloseImportes({ totales, descuentos, onDescuentosChange, vent
               id="descuentoCapital"
               placeholder="0"
               value={descuentos.descuento_capital || 0}
+              disabled={soloLectura}
               onChange={(value) => handleDescuentoChange("descuento_capital", value)}
             />
           </div>
@@ -82,6 +98,7 @@ export function DesgloseImportes({ totales, descuentos, onDescuentosChange, vent
               id="descuentoIntereses"
               placeholder="0"
               value={descuentos.descuento_interes || 0}
+              disabled={soloLectura}
               onChange={(value) => handleDescuentoChange("descuento_interes", value)}
             />
           </div>
@@ -93,6 +110,10 @@ export function DesgloseImportes({ totales, descuentos, onDescuentosChange, vent
           <div className="flex justify-between">
             <span className="font-medium">Subtotal:</span>
             <span className="font-bold">{formatCurrency(totales.subtotal)}</span>
+          </div>
+          <div className="flex justify-between">
+            <span className="font-medium">Total IVA:</span>
+            <span className="font-bold">{formatCurrency(Number(totales.iva) || 0)}</span>
           </div>
           {montoAdelantado > 0 && (
             <div className="flex justify-between">

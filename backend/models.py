@@ -215,6 +215,7 @@ class Cliente(db.Model):
     nombre = db.Column(db.String(100), nullable=False)
     apellido = db.Column(db.String(100), nullable=False)
     cedula = db.Column(db.String(20), unique=True)
+    ruc = db.Column(db.String(40))
     fecha_nacimiento = db.Column(db.Date)
     pais = db.Column(db.String(100))
     estado_civil = db.Column(db.String(50))
@@ -239,6 +240,7 @@ class Cliente(db.Model):
             'nombre': self.nombre,
             'apellido': self.apellido,
             'cedula': self.cedula,
+            'ruc': self.ruc,
             'fecha_nacimiento': self.fecha_nacimiento.isoformat() if self.fecha_nacimiento else None,
             'pais': self.pais,
             'estado_civil': self.estado_civil,
@@ -399,7 +401,7 @@ class Venta(db.Model):
     cantidad_cuotas = db.Column(db.Integer, default=1)
     fecha_inicio = db.Column(db.Date)
     fecha_primer_refuerzo = db.Column(db.Date)
-    dia_vencimiento = db.Column(db.Integer, default=1)
+    dia_vencimiento = db.Column(db.Integer, default=10)
     usuario_registra_id = db.Column(db.Integer, db.ForeignKey('usuarios.id'))
     numero_ventas_lote = db.Column(db.Integer, default=1)
     estado = db.Column(db.String(50), default='Reserva')

@@ -1,11 +1,10 @@
 "use client"
 
-import { useState, useEffect, type Dispatch, type SetStateAction } from "react"
+import { useState, useEffect, useMemo, type Dispatch, type SetStateAction } from "react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { NumberInput } from "@/components/ui/number-input"
 import { Label } from "@/components/ui/label"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Checkbox } from "@/components/ui/checkbox"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Separator } from "@/components/ui/separator"
@@ -14,6 +13,7 @@ import { apiService } from "@/services/api"
 import { showNotification } from "@/lib/notification"
 import { asLotesArrayFromApi, mapLotesFromApi } from "@/pages/catalogos/lotesCatalogMap"
 import { loteDisponibleParaNuevaVenta } from "@/lib/loteDisponibilidad"
+import { SearchableSelect } from "@/components/ui/searchable-select"
 
 interface DatosGeneralesTabProps {
   data: any
@@ -198,6 +198,54 @@ export function DatosGeneralesTab({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [intereses, readOnly])
 
+  const opcionesFraccionesGen = useMemo(
+    () =>
+      fracciones.map((f: { id: number; numero?: string; nombre?: string }) => ({
+        value: String(f.id),
+        label: `${f.numero ?? ""} - ${f.nombre ?? ""}`.trim(),
+      })),
+    [fracciones],
+  )
+  const opcionesLotesGen = useMemo(
+    () =>
+      lotes.map((l: { id: number; manzana?: string; numero?: number }) => ({
+        value: String(l.id),
+        label: `Mz. ${l.manzana ?? ""} - Lote ${l.numero ?? ""}`,
+      })),
+    [lotes],
+  )
+  const opcionesVendedoresGen = useMemo(
+    () =>
+      vendedores.map((v: { id: number; nombre?: string; apellido?: string }) => ({
+        value: String(v.id),
+        label: `${v.nombre ?? ""} ${v.apellido ?? ""}`.trim(),
+      })),
+    [vendedores],
+  )
+  const opcionesPlanesComisionGen = useMemo(
+    () =>
+      planesComision.map((p: { id: number; descripcion?: string; codigo?: string; porcentaje?: number }) => ({
+        value: String(p.id),
+        label: `${p.descripcion || p.codigo || ""} (${p.porcentaje ?? 0}%)`,
+      })),
+    [planesComision],
+  )
+  const opcionesIVACuotas = useMemo(
+    () => [
+      { value: "5", label: "5 %" },
+      { value: "10", label: "10 %" },
+    ],
+    [],
+  )
+  const opcionesInteresesGen = useMemo(
+    () =>
+      intereses.map((interes) => ({
+        value: String(interes.porcentaje),
+        label: `${interes.porcentaje}%${interes.descripcion ? ` — ${interes.descripcion}` : ""}`,
+      })),
+    [intereses],
+  )
+
   return (
     <div className="space-y-6">
       {/* Sección: Ubicación del Lote */}
@@ -209,25 +257,17 @@ export function DatosGeneralesTab({
           <div className="grid grid-cols-4 gap-4">
             <div className="space-y-2">
               <Label>Fracción <span className="text-red-500">*</span></Label>
-              <Select
-                value={data.fraccion_id || ""}
+              <SearchableSelect
+                value={String(data.fraccion_id || "")}
                 onValueChange={(value) => {
                   onChange((prev: any) => ({ ...prev, fraccion_id: value, lote_id: "" }))
                   setLoteData(null)
                 }}
+                options={opcionesFraccionesGen}
+                placeholder="Seleccionar"
+                searchPlaceholder="Buscar fracción…"
                 disabled={readOnly}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="Seleccionar" />
-                </SelectTrigger>
-                <SelectContent>
-                  {fracciones.map((f: any) => (
-                    <SelectItem key={f.id} value={f.id.toString()}>
-                      {f.numero} - {f.nombre}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              />
             </div>
 
             <div className="space-y-2">
@@ -237,11 +277,10 @@ export function DatosGeneralesTab({
 
             <div className="space-y-2">
               <Label>Lote <span className="text-red-500">*</span></Label>
-              <Select
-                value={data.lote_id?.toString() || ""}
+              <SearchableSelect
+                value={String(data.lote_id?.toString() || "")}
                 onValueChange={(value) => {
-                  if (readOnly) return // No permitir cambios en modo readOnly
-                  
+                  if (readOnly) return
                   const loteSeleccionado = lotes.find((l: any) => l.id.toString() === value)
                   if (loteSeleccionado && !loteDisponibleParaNuevaVenta(loteSeleccionado)) {
                     showNotification(
@@ -251,7 +290,6 @@ export function DatosGeneralesTab({
                     )
                     return
                   }
-                  
                   onChange((prev: any) => ({
                     ...prev,
                     lote_id: value,
@@ -259,19 +297,12 @@ export function DatosGeneralesTab({
                     lote: loteSeleccionado?.numero || "",
                   }))
                 }}
+                options={opcionesLotesGen}
+                placeholder={!data.fraccion_id ? "Seleccione fracción" : "Seleccionar lote"}
+                searchPlaceholder="Buscar manzana o lote…"
                 disabled={!data.fraccion_id || readOnly}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="Seleccionar" />
-                </SelectTrigger>
-                <SelectContent>
-                  {lotes.map((l: any) => (
-                    <SelectItem key={l.id} value={l.id.toString()}>
-                      Mz. {l.manzana} - Lote {l.numero}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                triggerClassName="h-9"
+              />
             </div>
 
             <div className="space-y-2">
@@ -408,19 +439,15 @@ export function DatosGeneralesTab({
                     }}
                     disabled={readOnly}
                   />
-                  <Select
+                  <SearchableSelect
                     value={String(watch("ivasCuotas"))}
                     onValueChange={(value) => setValue("ivasCuotas", Number(value))}
+                    options={opcionesIVACuotas}
+                    placeholder="%"
+                    searchPlaceholder="Buscar…"
                     disabled={!aplicarIva || readOnly}
-                  >
-                    <SelectTrigger>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="5">5%</SelectItem>
-                      <SelectItem value="10">10%</SelectItem>
-                    </SelectContent>
-                  </Select>
+                    triggerClassName="w-[120px]"
+                  />
                 </div>
               </div>
 
@@ -539,42 +566,26 @@ export function DatosGeneralesTab({
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-2">
               <Label>Vendedor <span className="text-red-500">*</span></Label>
-              <Select
-                value={data.vendedor_id || ""}
+              <SearchableSelect
+                value={String(data.vendedor_id || "")}
                 onValueChange={(value) => onChange((prev: any) => ({ ...prev, vendedor_id: value }))}
+                options={opcionesVendedoresGen}
+                placeholder="Seleccionar vendedor"
+                searchPlaceholder="Buscar vendedor…"
                 disabled={readOnly}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="Seleccionar vendedor" />
-                </SelectTrigger>
-                <SelectContent>
-                  {vendedores.map((v: any) => (
-                    <SelectItem key={v.id} value={v.id.toString()}>
-                      {v.nombre} {v.apellido || ""}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              />
             </div>
 
             <div className="space-y-2">
               <Label>Plan de comisión <span className="text-red-500">*</span></Label>
-              <Select
-                value={data.plan_comision_id || ""}
+              <SearchableSelect
+                value={String(data.plan_comision_id || "")}
                 onValueChange={(value) => onChange((prev: any) => ({ ...prev, plan_comision_id: value }))}
+                options={opcionesPlanesComisionGen}
+                placeholder="Seleccionar plan"
+                searchPlaceholder="Buscar plan…"
                 disabled={readOnly}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="Seleccionar plan" />
-                </SelectTrigger>
-                <SelectContent>
-                  {planesComision.map((p: any) => (
-                    <SelectItem key={p.id} value={p.id.toString()}>
-                      {p.descripcion || p.codigo} ({p.porcentaje}%)
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              />
             </div>
           </div>
         </CardContent>
@@ -614,25 +625,18 @@ export function DatosGeneralesTab({
                   disabled={readOnly}
                 />
               ) : (
-                <Select
+                <SearchableSelect
                   value={String(watch("porcentajeInteres") || (intereses[0]?.porcentaje ?? 0))}
                   onValueChange={(value) => {
                     setValue("porcentajeInteres", Number(value))
                     onChange((prev: any) => ({ ...prev, cobrar_interes: true }))
                   }}
+                  options={opcionesInteresesGen}
+                  placeholder="Seleccionar interés"
+                  searchPlaceholder="Buscar %…"
                   disabled={readOnly}
-                >
-                  <SelectTrigger className="w-40">
-                    <SelectValue placeholder="Seleccionar interés" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {intereses.map((interes) => (
-                      <SelectItem key={interes.id} value={String(interes.porcentaje)}>
-                        {interes.porcentaje}% {interes.descripcion ? `- ${interes.descripcion}` : ''}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                  triggerClassName="w-40"
+                />
               )}
             </div>
 

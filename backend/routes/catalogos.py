@@ -39,6 +39,7 @@ catalogos_bp = Blueprint('catalogos', __name__, url_prefix='/api/catalogos')
 
 OPTIONAL_CLIENT_TEXT_KEYS = frozenset({
     'ciudad',
+    'ruc',
     'direccion_particular',
     'telefono_particular',
     'direccion_laboral',
@@ -61,6 +62,19 @@ def _estado_venta_cancelada(estado):
         return False
     s = str(estado).strip().lower()
     return s in ('cancelado', 'cancelada', 'anulado', 'anulada')
+
+
+def _estado_venta_con_propietario_vigente(estado):
+    """Estados que sí representan propietario actual del lote."""
+    if estado is None:
+        return False
+    s = str(estado).strip().lower()
+    if s in ('vendido', 'activa', 'activo', 'finalizado', 'finalizada'):
+        return True
+    # Estados no vigentes para inferir propietario
+    if s in ('inactiva', 'inactivo', 'pendiente', 'borrador'):
+        return False
+    return not _estado_venta_cancelada(s)
 
 
 def _nombre_cliente_venta(cliente_id, cliente_obj=None):
@@ -151,9 +165,9 @@ def _clave_fraccion_lote_desde_lote(lote):
 def _elegir_venta_desde_lista(ventas_ordenadas):
     """Lista ya ordenada por fecha desc, id desc."""
     for v in ventas_ordenadas:
-        if not _estado_venta_cancelada(v.estado):
+        if _estado_venta_con_propietario_vigente(v.estado):
             return v
-    return ventas_ordenadas[0] if ventas_ordenadas else None
+    return None
 
 
 def _index_ventas_por_fraccion_y_numero_lote():
@@ -252,9 +266,11 @@ def _ultimo_comprador_por_lote_ids(lote_ids):
         for v in ventas:
             if v.lote_id in out:
                 continue
-            if solo_no_canceladas and _estado_venta_cancelada(v.estado):
+            if solo_no_canceladas and not _estado_venta_con_propietario_vigente(v.estado):
                 continue
             nombre = _nombre_cliente_venta(v.cliente_id, v.cliente)
+            if not nombre:
+                continue
             out[v.lote_id] = {
                 'ultimo_propietario': nombre,
                 'propietario_cliente_id': v.cliente_id,
@@ -262,7 +278,6 @@ def _ultimo_comprador_por_lote_ids(lote_ids):
             }
 
     llenar_mapa(solo_no_canceladas=True)
-    llenar_mapa(solo_no_canceladas=False)
     return out
 
 
@@ -723,6 +738,7 @@ def create_cliente(current_user):
         nombre=data.get('nombre'),
         apellido=data.get('apellido'),
         cedula=data.get('cedula'),
+        ruc=_optional_client_str(data.get('ruc')),
         fecha_nacimiento=fecha_nac,
         telefono_movil=_optional_client_str(data.get('telefono_movil')),
         pais=pais_name or data.get('pais'),

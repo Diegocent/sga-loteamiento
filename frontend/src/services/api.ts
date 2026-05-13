@@ -615,12 +615,12 @@ class ApiService {
   }
 
   async getCuotasVencidas(fraccionId: number, manzana: number | string, lote: number) {
-    // Construir URL con parámetros codificados correctamente
     const params = new URLSearchParams({
       fraccion_id: fraccionId.toString(),
       manzana: String(manzana),
-      lote: lote.toString()
-    });
+      lote: lote.toString(),
+      _: String(Date.now()),
+    })
     return this.request(`/cobranzas/cuotas-vencidas?${params.toString()}`)
   }
 
@@ -655,6 +655,13 @@ class ApiService {
   async anularCobranza(cobranzaId: number) {
     return this.request(`/cobranzas/${cobranzaId}/anular`, {
       method: "POST",
+    })
+  }
+
+  async actualizarNumeroFacturaLote(payload: { cobranza_ids: number[]; numero_factura: string }) {
+    return this.request("/cobranzas/actualizar-numero-factura", {
+      method: "PATCH",
+      body: JSON.stringify(payload),
     })
   }
 

@@ -46,7 +46,9 @@ export function VentaForm({ mode, ventaData, onClose, onSave, permisos }: VentaF
 
   const [datosGenerales, setDatosGenerales] = useState<any>({})
   const [datosCliente, setDatosCliente] = useState<any>({})
-  const [datosPlanPagos, setDatosPlanPagos] = useState<any>({})
+  const [datosPlanPagos, setDatosPlanPagos] = useState<any>({
+    dia_vencimiento: 10,
+  })
   const [updateConfirmOpen, setUpdateConfirmOpen] = useState(false)
   const [createConfirmOpen, setCreateConfirmOpen] = useState(false)
   
@@ -188,7 +190,7 @@ export function VentaForm({ mode, ventaData, onClose, onSave, permisos }: VentaF
       setDatosPlanPagos({
         cantidad_cuotas: ventaCompleta.cantidad_cuotas || ventaCompleta.cuotas?.length || 0,
         fecha_inicio: ventaCompleta.fecha_inicio || ventaCompleta.fecha || new Date().toISOString().split("T")[0],
-        dia_vencimiento: ventaCompleta.dia_vencimiento || 1,
+        dia_vencimiento: ventaCompleta.dia_vencimiento ?? 10,
         cuotas: ventaCompleta.cuotas || [],
         // Incluir datos de interés para el cálculo de interés moratorio
         cobrar_interes: ventaCompleta.cobrar_interes || false,
@@ -326,7 +328,7 @@ export function VentaForm({ mode, ventaData, onClose, onSave, permisos }: VentaF
         // Plan de pagos: solo cuando es Crédito
         cantidad_cuotas: watch("formaPago") === "Contado" ? 0 : (datosPlanPagos.cantidad_cuotas || 1),
         fecha_inicio: watch("formaPago") === "Contado" ? undefined : (datosPlanPagos.fecha_inicio || new Date().toISOString().split("T")[0]),
-        dia_vencimiento: watch("formaPago") === "Contado" ? 1 : (datosPlanPagos.dia_vencimiento || 1),
+        dia_vencimiento: watch("formaPago") === "Contado" ? 1 : (datosPlanPagos.dia_vencimiento ?? 10),
         cuotas: watch("formaPago") === "Contado"
           ? undefined
           : (Array.isArray(datosPlanPagos.cuotas_preview)
@@ -485,8 +487,13 @@ export function VentaForm({ mode, ventaData, onClose, onSave, permisos }: VentaF
 
   return (
     <div className="space-y-4">
+      {loading && (
+        <div className="fixed left-0 top-0 z-[210] h-1 w-full bg-primary/20">
+          <div className="h-full w-1/3 animate-pulse bg-primary" />
+        </div>
+      )}
       {notification.type && (
-        <div className="fixed top-4 right-4 z-50 w-full max-w-sm px-4">
+        <div className="fixed top-4 right-4 z-[260] w-full max-w-sm px-4">
           <Alert
             className={
               notification.type === "success"
@@ -555,8 +562,8 @@ export function VentaForm({ mode, ventaData, onClose, onSave, permisos }: VentaF
                 <Button variant="outline" onClick={() => setUpdateConfirmOpen(false)}>
                   Cancelar
                 </Button>
-                <Button onClick={confirmUpdate}>
-                  Sí, guardar cambios
+                <Button onClick={confirmUpdate} disabled={loading}>
+                  {loading ? "Guardando..." : "Sí, guardar cambios"}
                 </Button>
               </div>
             </DialogFooter>
@@ -631,7 +638,12 @@ export function VentaForm({ mode, ventaData, onClose, onSave, permisos }: VentaF
         </TabsContent>
 
         <TabsContent value="cliente">
-          <DatosClienteTab data={datosCliente} onChange={setDatosCliente} readOnly={isViewMode} />
+          <DatosClienteTab
+            data={datosCliente}
+            onChange={setDatosCliente}
+            readOnly={isViewMode}
+            onNotify={(type, message) => showNotification(type, message)}
+          />
           {isViewMode && historialCambios.length > 0 && (
             <Card className="mt-4">
               <CardHeader>
@@ -674,7 +686,11 @@ export function VentaForm({ mode, ventaData, onClose, onSave, permisos }: VentaF
                 cantidad_refuerzos: datosGenerales.cantidad_refuerzos ?? 0,
                 fecha_primer_refuerzo: datosGenerales.fecha_primer_refuerzo,
               }} 
-              onChange={setDatosPlanPagos} 
+              onChange={(next) =>
+                setDatosPlanPagos((prev: any) =>
+                  typeof next === "function" ? next(prev) : { ...prev, ...next },
+                )
+              }
               datosFinancieros={{
                 precio: Number(watch("precio")) || 0,
                 descuento: Number(watch("descuento")) || 0,

@@ -216,7 +216,7 @@ def create_venta(current_user):
 
     # Obtener datos del plan de pagos
     cantidad_cuotas = data.get('cantidad_cuotas', 1)
-    dia_vencimiento = data.get('dia_vencimiento', 1)
+    dia_vencimiento = data.get('dia_vencimiento', 10)
 
     # Permitir que el frontend envíe el detalle de cuotas ya calculado
     cuotas_payload = data.get('cuotas') or data.get('cuotas_preview')

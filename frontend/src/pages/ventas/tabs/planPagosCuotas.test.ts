@@ -16,13 +16,13 @@ describe("generarCuotasPlan", () => {
       ivasSobreIntereses: false,
     })
     expect(cuotas).toHaveLength(n)
-    const totalPorCuota = capitalParaCuotas / n
-    const ivaEsperado = ivaDesdeMontoLinea70_30(totalPorCuota, 5)
-    const capitalEsperado = totalPorCuota - ivaEsperado
+    const m = Math.round(capitalParaCuotas / n)
+    const { capital, iva, total } = desgloseIvaMontoLinea(m, 5)
     expect(cuotas[0].numero_cuota).toBe(1)
-    expect(cuotas[0].capital).toBe(Math.round(capitalEsperado))
-    expect(cuotas[0].iva).toBe(Math.round(ivaEsperado))
-    expect(cuotas[0].total).toBe(Math.round(capitalEsperado + ivaEsperado))
+    expect(cuotas[0].capital).toBe(capital)
+    expect(cuotas[0].iva).toBe(iva)
+    expect(cuotas[0].total).toBe(total)
+    expect(cuotas[0].capital + cuotas[0].iva).toBe(m)
   })
 
   it("devuelve array vacío si cantidad de cuotas < 1", () => {
@@ -94,6 +94,23 @@ describe("generarCuotasPlan", () => {
     expect(cuotas[0].fecha_vencimiento).toBe("2026-07-15")
     expect(cuotas[1].fecha_vencimiento).toBe("2026-08-12")
     expect(cuotas[2].fecha_vencimiento).toBe("2026-09-12")
+  })
+
+  it("cuota pendiente: capital + IVA = total de línea (sin huecos por redondeo)", () => {
+    const cuotas = generarCuotasPlan({
+      cantidadCuotas: 10,
+      fechaInicio: "2027-01-01",
+      diaVencimiento: 10,
+      capitalParaCuotas: 4_000_000,
+      ivasCuotasPercent: 5,
+      porcentajeInteresMoratorio: 3,
+      ivasSobreIntereses: true,
+    })
+    for (const c of cuotas) {
+      if (c.interes <= 0) {
+        expect(c.capital + c.iva).toBe(c.total)
+      }
+    }
   })
 })
 

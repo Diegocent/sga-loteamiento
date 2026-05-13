@@ -103,6 +103,7 @@ export function Configuracion() {
 
     // Diseño factura preimpresa (bloques desde FacturaTab)
     layout_factura: [] as unknown[],
+    factura_separacion_duplicado_cm: 0,
   });
 
   // Pantallas disponibles para permisos
@@ -433,11 +434,25 @@ export function Configuracion() {
           <FacturaTab
             layout={config.layout_factura as any[]}
             loading={saving || loading}
+            separacionDuplicadoCm={Number(config.factura_separacion_duplicado_cm) || 0}
+            onSeparacionDuplicadoCmChange={(cm) =>
+              setConfig((prev) => ({ ...prev, factura_separacion_duplicado_cm: cm }))
+            }
             onLayoutChange={(layout) => setConfig((prev) => ({ ...prev, layout_factura: layout }))}
-            onGuardarLayout={async (layout) => {
-              setConfig((prev) => ({ ...prev, layout_factura: layout }));
-              await apiService.updateConfiguracionSistema({ layout_factura: layout });
-              showNotification("success", "Diseño de factura guardado correctamente");
+            onGuardarLayout={async ({ layout, separacionDuplicadoCm }) => {
+              setConfig((prev) => ({
+                ...prev,
+                layout_factura: layout,
+                factura_separacion_duplicado_cm: separacionDuplicadoCm,
+              }));
+              await apiService.updateConfiguracionSistema({
+                layout_factura: layout,
+                factura_separacion_duplicado_cm: separacionDuplicadoCm,
+              });
+              showNotification(
+                "success",
+                "Diseño de factura y separación del duplicado guardados correctamente.",
+              );
             }}
           />
         </TabsContent>

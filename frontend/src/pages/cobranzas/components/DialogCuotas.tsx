@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, useMemo } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
@@ -8,7 +8,6 @@ import { Label } from "@/components/ui/label"
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogHeader,
   DialogTitle,
   DialogTrigger,
@@ -22,6 +21,7 @@ import { parseLocalDate } from "@/lib/utils"
 import type { CuotaSeleccionada } from "@/types/cobranza"
 import { format } from "date-fns"
 import { desgloseIvaMontoLinea } from "@/pages/ventas/tabs/planPagosCuotas"
+import { filasMontosAjustadosSoloSeleccion } from "@/lib/cobranzaFechaPago"
 
 /** Igual que PlanPagosTab: fecha local sin corrimiento UTC */
 function parseFechaLocal(fechaStr: string): Date {
@@ -139,9 +139,20 @@ interface DialogCuotasProps {
   clienteData: any
   cuotasSeleccionadas: CuotaSeleccionada[]
   onSeleccionCuotas: (cuotas: CuotaSeleccionada[]) => void
+  /** YYYY-MM-DD: alinear interés/IVA mostrado con la fecha de pago del formulario. */
+  fechaCobroReferencia?: string
+  /** Cobro ya registrado: no abrir selección ni modificar líneas desde aquí. */
+  soloLectura?: boolean
 }
 
-export function DialogCuotas({ ventaData, clienteData, cuotasSeleccionadas, onSeleccionCuotas }: DialogCuotasProps) {
+export function DialogCuotas({
+  ventaData,
+  clienteData,
+  cuotasSeleccionadas,
+  onSeleccionCuotas,
+  fechaCobroReferencia,
+  soloLectura = false,
+}: DialogCuotasProps) {
   const [dialogOpen, setDialogOpen] = useState(false)
   const [cuotas, setCuotas] = useState<any[]>([])
   const [selectedIds, setSelectedIds] = useState<GridRowSelectionModel>([])
@@ -157,6 +168,17 @@ export function DialogCuotas({ ventaData, clienteData, cuotasSeleccionadas, onSe
     // Sincronizar IDs seleccionados con las cuotas seleccionadas
     setSelectedIds(cuotasSeleccionadas.map((c) => c.id))
   }, [cuotasSeleccionadas])
+
+  const cuotasMostradas = useMemo(
+    () =>
+      filasMontosAjustadosSoloSeleccion(
+        cuotas,
+        Array.isArray(selectedIds) ? selectedIds : [],
+        fechaCobroReferencia,
+        ventaData,
+      ),
+    [cuotas, selectedIds, fechaCobroReferencia, ventaData],
+  )
 
   const cargarCuotas = async () => {
     try {
@@ -236,7 +258,8 @@ export function DialogCuotas({ ventaData, clienteData, cuotasSeleccionadas, onSe
         }
       }
 
-      setCuotas(v ? [...cuotasFiltradas, ...filasRefuerzo] : [])
+      const filasCombinadas = v ? [...cuotasFiltradas, ...filasRefuerzo] : []
+      setCuotas(filasCombinadas)
     } catch (error) {
       setCuotas([])
     } finally {
@@ -245,7 +268,7 @@ export function DialogCuotas({ ventaData, clienteData, cuotasSeleccionadas, onSe
   }
 
   const handleCargarSeleccion = () => {
-    const seleccionadas = cuotas.filter((cuota) => selectedIds.includes(cuota.id))
+    const seleccionadas = cuotasMostradas.filter((cuota) => selectedIds.includes(cuota.id))
     onSeleccionCuotas(seleccionadas)
     setDialogOpen(false)
   }
@@ -253,7 +276,7 @@ export function DialogCuotas({ ventaData, clienteData, cuotasSeleccionadas, onSe
   const calcularTotales = () => {
     // Calcular totales basándose en las cuotas seleccionadas actualmente en el diálogo
     // Esto permite que los totales se actualicen en tiempo real cuando se selecciona/deselecciona
-    const cuotasActuales = cuotas.filter((cuota) => selectedIds.includes(cuota.id))
+    const cuotasActuales = cuotasMostradas.filter((cuota) => selectedIds.includes(cuota.id))
     return cuotasActuales.reduce(
       (acc, cuota) => {
         const capital = Number(cuota.capital) || 0
@@ -279,7 +302,7 @@ export function DialogCuotas({ ventaData, clienteData, cuotasSeleccionadas, onSe
   return (
     <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
       <DialogTrigger asChild>
-        <Button variant="outline">
+        <Button variant="outline" disabled={soloLectura}>
           <Search className="mr-2 h-4 w-4" />
           Consulta de Vencimientos
         </Button>
@@ -287,9 +310,6 @@ export function DialogCuotas({ ventaData, clienteData, cuotasSeleccionadas, onSe
       <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Cuotas a Cobrar</DialogTitle>
-          <DialogDescription>
-            Seleccione entrega, cuotas mensuales y refuerzos anuales. Los refuerzos deben pagarse en orden (siguiente pendiente primero; puede seleccionar varios consecutivos en una sola operación).
-          </DialogDescription>
         </DialogHeader>
         <div className="space-y-4">
           <div className="grid grid-cols-2 gap-4">
@@ -305,7 +325,7 @@ export function DialogCuotas({ ventaData, clienteData, cuotasSeleccionadas, onSe
 
           <div style={{ height: 400, width: "100%" }}>
             <AppDataGrid
-              rows={cuotas}
+              rows={cuotasMostradas}
               columns={cuotasColumns}
               checkboxSelection
               disableRowSelectionOnClick

@@ -71,6 +71,22 @@ function formatFechaISO(date: Date): string {
   return `${year}-${month}-${day}`
 }
 
+/** `new Date('YYYY-MM-DD')` puede correr un día por UTC; alinea con el calendario del plan. */
+function parseVencimientoCuotaLocal(fechaRaw: string | undefined): Date | null {
+  if (!fechaRaw) return null
+  const s = String(fechaRaw).trim()
+  const head = s.slice(0, 10)
+  if (/^\d{4}-\d{2}-\d{2}$/.test(head)) {
+    return parseFechaLocal(head)
+  }
+  try {
+    const d = new Date(s)
+    return Number.isNaN(d.getTime()) ? null : d
+  } catch {
+    return null
+  }
+}
+
 // Helper para formatear fecha a display (DD/MM/YYYY)
 function formatFechaDisplay(fechaStr: string): string {
   if (!fechaStr) return '-'
@@ -132,67 +148,137 @@ export function PlanPagosTab({ data, onChange, datosFinancieros, readOnly = fals
   const pctIvaCuotas =
     Number(datosFinancieros?.ivasCuotas) || Number(data?.iva_porcentaje) || 5
 
-  // Calcular interés moratorio para cuotas vencidas del backend
-  const cuotasBackendConInteres = cuotasBackend.map((cuota: any) => {
-    const cuotaBase = normalizarCuotaIvaDesdeBackend(cuota, pctIvaCuotas)
+  const planCuotasRegenerado = useMemo(() => {
+    if (!readOnly || cuotasBackend.length === 0 || !datosFinancieros) return null
+    const cantidadCuotas = data.cantidad_cuotas || cuotasBackend.length
+    const fechaInicio = data.fecha_inicio
+    if (!fechaInicio || cantidadCuotas < 1) return null
+    const diaVencimientoRaw = Number(data.dia_vencimiento)
+    const diaVencimiento =
+      diaVencimientoRaw >= 1 && diaVencimientoRaw <= 31 ? diaVencimientoRaw : 10
 
-    // Verificar si la cuota está vencida (por estado o por fecha)
-    let estaVencida = false
+    let precioBase = datosFinancieros.precio || 0
+    if (datosFinancieros.aplicarDescuento && datosFinancieros.descuento) {
+      precioBase = precioBase - Number(datosFinancieros.descuento)
+    }
+    const montoEntrega = Number(data.monto_entrega) || 0
+    const refuerzoAnual = Number(data.refuerzo) || 0
+    const cantidadRefuerzos = Math.max(0, Math.floor(Number(data.cantidad_refuerzos) || 0))
+    const totalRefuerzos = refuerzoAnual * cantidadRefuerzos
+    const capitalParaCuotas = Math.max(0, precioBase - montoEntrega - totalRefuerzos)
 
-    // Primero verificar por estado
-    if (cuotaBase.estado === "Vencida") {
-      estaVencida = true
-    } else if (cuotaBase.fecha_vencimiento) {
-      // Si no tiene estado Vencida, verificar por fecha
-      try {
-        const fechaVencimiento = new Date(cuotaBase.fecha_vencimiento)
-        if (!isNaN(fechaVencimiento.getTime())) {
+    return generarCuotasPlan({
+      cantidadCuotas,
+      fechaInicio,
+      diaVencimiento,
+      capitalParaCuotas,
+      ivasCuotasPercent: datosFinancieros.ivasCuotas || 5,
+      porcentajeInteresMoratorio: datosFinancieros.porcentajeInteres || 0,
+      ivasSobreIntereses: !!datosFinancieros.ivasSobreIntereses,
+    })
+  }, [
+    readOnly,
+    cuotasBackend.length,
+    data.cantidad_cuotas,
+    data.fecha_inicio,
+    data.dia_vencimiento,
+    data.monto_entrega,
+    data.refuerzo,
+    data.cantidad_refuerzos,
+    datosFinancieros?.precio,
+    datosFinancieros?.descuento,
+    datosFinancieros?.aplicarDescuento,
+    datosFinancieros?.ivasCuotas,
+    datosFinancieros?.porcentajeInteres,
+    datosFinancieros?.ivasSobreIntereses,
+  ])
+
+  const cuotasBackendConInteres = useMemo(() => {
+    if (!readOnly) return []
+    const plan = planCuotasRegenerado
+
+    return cuotasBackend.map((cuota: any) => {
+      const est = String(cuota.estado || "").trim()
+      if (est === "Pagada") {
+        const cuotaBase = normalizarCuotaIvaDesdeBackend(cuota, pctIvaCuotas)
+        const cap = Number(cuotaBase.capital) || 0
+        const iv = Number(cuotaBase.iva) || 0
+        return {
+          ...cuotaBase,
+          interes: cuotaBase.interes || 0,
+          total: Math.round(cap + iv + (Number(cuotaBase.interes) || 0)),
+        }
+      }
+
+      const num = Number(cuota.numero_cuota) || 0
+      const pr = plan?.find((p) => p.numero_cuota === num)
+      if (pr) {
+        return {
+          ...cuota,
+          capital: pr.capital,
+          iva: pr.iva,
+          interes: pr.interes,
+          total: pr.total,
+          estado: pr.estado,
+        }
+      }
+
+      const cuotaBase = normalizarCuotaIvaDesdeBackend(cuota, pctIvaCuotas)
+      /** Mora en preview solo si el mes actual es posterior al mes del vencimiento (misma lógica que cobranzas). */
+      let estaVencida = false
+      if (cuotaBase.fecha_vencimiento) {
+        const fechaVencimiento = parseVencimientoCuotaLocal(String(cuotaBase.fecha_vencimiento))
+        if (fechaVencimiento) {
           fechaVencimiento.setHours(0, 0, 0, 0)
           const fechaActual = new Date()
           fechaActual.setHours(0, 0, 0, 0)
-          estaVencida = fechaVencimiento < fechaActual
-        }
-      } catch (e) {
-        // Si hay error parseando la fecha, no calcular interés
-        console.warn("Error parseando fecha de vencimiento:", e)
-      }
-    }
-
-    // Si la cuota está vencida y tenemos datos financieros con interés configurado
-    if (estaVencida) {
-      // Verificar si hay interés configurado (puede venir de datosFinancieros o de la venta en data)
-      const cobrarInteres = datosFinancieros?.cobrarInteres || data.cobrar_interes || false
-      const porcentajeInteres = datosFinancieros?.porcentajeInteres || data.porcentaje_interes || 0
-
-      if (porcentajeInteres > 0) {
-        const capital = Number(cuotaBase.capital) || 0
-        const iva = Number(cuotaBase.iva) || 0
-        const baseInteres = capital + iva // Calcular sobre capital con IVA
-        const interesMoratorio = baseInteres * (porcentajeInteres / 100)
-        const ivaInteres =
-          datosFinancieros?.ivasSobreIntereses || data.iva_interes
-            ? ivaDesdeInteresMoratorio(interesMoratorio)
-            : 0
-
-        return {
-          ...cuotaBase,
-          interes: interesMoratorio,
-          iva: iva + ivaInteres,
-          total: capital + iva + interesMoratorio + ivaInteres,
-          estado: "Vencida", // Asegurar que el estado sea Vencida
+          const vy = fechaVencimiento.getFullYear()
+          const vm = fechaVencimiento.getMonth()
+          const ay = fechaActual.getFullYear()
+          const am = fechaActual.getMonth()
+          estaVencida = ay > vy || (ay === vy && am > vm)
         }
       }
-    }
 
-    // Si no está vencida o no hay interés configurado, mantener interés en 0
-    const cap = Number(cuotaBase.capital) || 0
-    const iv = Number(cuotaBase.iva) || 0
-    return {
-      ...cuotaBase,
-      interes: cuotaBase.interes || 0,
-      total: Math.round(cap + iv + (Number(cuotaBase.interes) || 0)),
-    }
-  })
+      if (estaVencida) {
+        const porcentajeInteres = datosFinancieros?.porcentajeInteres || data.porcentaje_interes || 0
+        if (porcentajeInteres > 0) {
+          const capital = Number(cuotaBase.capital) || 0
+          const iva = Number(cuotaBase.iva) || 0
+          const baseInteres = capital + iva
+          const interesMoratorio = baseInteres * (porcentajeInteres / 100)
+          const ivaInteres =
+            datosFinancieros?.ivasSobreIntereses || data.iva_interes
+              ? ivaDesdeInteresMoratorio(interesMoratorio)
+              : 0
+          return {
+            ...cuotaBase,
+            interes: interesMoratorio,
+            iva: iva + ivaInteres,
+            total: capital + iva + interesMoratorio + ivaInteres,
+            estado: "Vencida",
+          }
+        }
+      }
+
+      const cap = Number(cuotaBase.capital) || 0
+      const iv = Number(cuotaBase.iva) || 0
+      return {
+        ...cuotaBase,
+        interes: cuotaBase.interes || 0,
+        total: Math.round(cap + iv + (Number(cuotaBase.interes) || 0)),
+      }
+    })
+  }, [
+    readOnly,
+    cuotasBackend,
+    planCuotasRegenerado,
+    pctIvaCuotas,
+    datosFinancieros?.porcentajeInteres,
+    datosFinancieros?.ivasSobreIntereses,
+    data.porcentaje_interes,
+    data.iva_interes,
+  ])
 
   // Determinar qué cuotas mostrar (sin caché de preview en el padre: solo backend o simulación local)
   const cuotasAMostrar = cuotasBackend.length > 0 ? cuotasBackendConInteres : cuotasGeneradas

@@ -7,7 +7,7 @@ import logoImage from "@/assets/logo.png";
 import { logger } from "./logger";
 import { apiService } from "@/services/api";
 import type { BloqueLayoutFactura } from "./facturaLayoutConstants";
-import { bloqueImprimeEnPdf, normalizarBloqueFactura } from "./facturaLayoutConstants";
+import { bloqueImprimeEnPdf, layoutSinMarcaCondicionLegacy, normalizarBloqueFactura } from "./facturaLayoutConstants";
 
 export type { BloqueLayoutFactura } from "./facturaLayoutConstants";
 export {
@@ -16,6 +16,7 @@ export {
   FACTURA_LAYOUT_DATOS_PRUEBA,
   bloqueImprimeEnPdf,
   normalizarBloqueFactura,
+  layoutSinMarcaCondicionLegacy,
 } from "./facturaLayoutConstants";
 
 // Medidas estándar de factura (80mm x 297mm - tamaño ticket)
@@ -418,17 +419,49 @@ function normalizarRespuestaConfig(resp: unknown): Record<string, unknown> {
   return {};
 }
 
+async function obtenerSeparacionDuplicadoMm(): Promise<number> {
+  try {
+    const raw = await apiService.getConfiguracionSistema();
+    const cfg = normalizarRespuestaConfig(raw);
+    const cm = Number(cfg.factura_separacion_duplicado_cm);
+    if (Number.isFinite(cm) && cm > 0 && cm <= 20) {
+      return Math.round(cm * 10);
+    }
+    if (Number.isFinite(cm) && cm === 0) {
+      return 0;
+    }
+  } catch (e) {
+    logger.warn("No se pudo leer factura_separacion_duplicado_cm", { error: String(e) });
+  }
+  return 0;
+}
+
+/** Texto combinado C.I. / R.U.C. para factura preimpresa (no se pierde uno si existen ambos). */
+export function textoDocumentoClienteFactura(cliente: {
+  cedula?: string;
+  ruc?: string;
+  ci?: string;
+}): string {
+  const ci = String(cliente?.cedula ?? cliente?.ci ?? "").trim();
+  const ruc = String(cliente?.ruc ?? "").trim();
+  if (ci && ruc) return `C.I.: ${ci} — R.U.C.: ${ruc}`;
+  if (ci) return `C.I.: ${ci}`;
+  if (ruc) return `R.U.C.: ${ruc}`;
+  return "";
+}
+
 async function obtenerLayoutFactura(): Promise<BloqueLayoutFactura[]> {
   try {
     const raw = await apiService.getConfiguracionSistema();
     const cfg = normalizarRespuestaConfig(raw);
     const layout = cfg.layout_factura;
     if (!Array.isArray(layout) || layout.length === 0) return [];
-    return layout.filter((b): b is BloqueLayoutFactura => {
+    const parsed = layout.filter((b): b is BloqueLayoutFactura => {
       if (!b || typeof b !== "object") return false;
       const o = b as Record<string, unknown>;
       return typeof o.id === "string" && typeof o.x === "number" && typeof o.y === "number";
     }) as BloqueLayoutFactura[];
+    return layoutSinMarcaCondicionLegacy(parsed).map((b) => normalizarBloqueFactura(b));
   } catch (e) {
     logger.warn("No se pudo cargar layout_factura", { error: String(e) });
     return [];
@@ -453,6 +486,7 @@ function buildLayoutFieldValuesPreimpresa(datos: {
   iva10: number;
   totalIva: number;
   total: number;
+  formaPago?: string;
 }): Record<string, string> {
   const nombreCompleto =
     datos.cliente.razonSocial ||
@@ -461,6 +495,8 @@ function buildLayoutFieldValuesPreimpresa(datos: {
   const t = totalesItemsPreimpresa(datos.items);
   const totalLetras = `${numeroALetras(Math.floor(datos.total))} guaraníes`;
 
+  const formaPagoNormalizada = (datos.formaPago || "").trim().toLowerCase();
+  const esContado = formaPagoNormalizada === "contado";
   return {
     razon_social: EMPRESA.nombre,
     ruc: EMPRESA.ruc,
@@ -470,9 +506,10 @@ function buildLayoutFieldValuesPreimpresa(datos: {
     numero: datos.numeroFactura,
     cliente: nombreCompleto,
     cliente_direccion: (datos.cliente.direccion || "").trim(),
-    cliente_documento: (datos.cliente.ruc || datos.cliente.cedula || "").trim(),
+    cliente_documento: textoDocumentoClienteFactura(datos.cliente),
     cliente_telefono: (datos.cliente.telefono || "").trim(),
-    marca_condicion: "X",
+    marca_contado: esContado ? "X" : "",
+    marca_credito: esContado ? "" : "X",
     cantidad: String(t.cantidadTotal || 0),
     concepto,
     importe: formatCurrency(t.importeTotal),
@@ -497,12 +534,13 @@ function dibujarBloquesLayoutPreimpresa(
   layout: BloqueLayoutFactura[],
   valores: Record<string, string>,
   pageW: number,
-  pageH: number
+  pageH: number,
+  offsetY: number = 0
 ): number {
   let maxBottom = 0;
   for (const b of layout) {
     const x = (b.x / LAYOUT_CANVAS_W) * pageW;
-    const y = (b.y / LAYOUT_CANVAS_H) * pageH;
+    const y = (b.y / LAYOUT_CANVAS_H) * pageH + offsetY;
     const w = (b.width / LAYOUT_CANVAS_W) * pageW;
     const h = (b.height / LAYOUT_CANVAS_H) * pageH;
     maxBottom = Math.max(maxBottom, y + h);
@@ -597,18 +635,19 @@ export async function generarFacturaPreimpresa(datos: {
   iva10: number;
   totalIva: number;
   total: number;
+  formaPago?: string;
 }) {
-  // Tamaño de hoja: 15cm alto x 21cm largo (150mm x 210mm)
-  // En jsPDF: format: [width, height] donde width es el ancho (horizontal) y height es el alto (vertical)
-  // Para 21cm x 15cm: el ancho es 21cm (210mm) y el alto es 15cm (150mm)
-  // Como 21cm > 15cm, usamos landscape para que el ancho sea mayor que el alto
-  const PAGE_WIDTH = 210; // mm (ancho horizontal - 21cm)
-  const PAGE_HEIGHT = 150; // mm (alto vertical - 15cm)
-  
+  const gapMm = await obtenerSeparacionDuplicadoMm();
+  // Hoja A4 con hueco vertical entre la copia original y el duplicado (config en cm).
+  const PAGE_WIDTH = 210;
+  const PAGE_HEIGHT = 297;
+  const FACTURA_SECTION_HEIGHT = (PAGE_HEIGHT - gapMm) / 2;
+  const segundaCopiaOffset = FACTURA_SECTION_HEIGHT + gapMm;
+
   const doc = new jsPDF({
-    orientation: "landscape", // Landscape porque el ancho (21cm) es mayor que el alto (15cm)
+    orientation: "portrait",
     unit: "mm",
-    format: [PAGE_WIDTH, PAGE_HEIGHT], // 210mm x 150mm (ancho x alto)
+    format: [PAGE_WIDTH, PAGE_HEIGHT],
   });
   
   // Verificar dimensiones del documento
@@ -628,7 +667,16 @@ export async function generarFacturaPreimpresa(datos: {
       layoutFactura,
       valoresLayout,
       PAGE_WIDTH,
-      PAGE_HEIGHT
+      FACTURA_SECTION_HEIGHT,
+      0
+    );
+    dibujarBloquesLayoutPreimpresa(
+      doc,
+      layoutFactura,
+      valoresLayout,
+      PAGE_WIDTH,
+      FACTURA_SECTION_HEIGHT,
+      segundaCopiaOffset,
     );
     await previewAndSavePDF(doc, `Factura_${datos.numeroFactura}.pdf`);
     return doc;
@@ -650,6 +698,7 @@ export async function generarFacturaPreimpresa(datos: {
   // PAGE_WIDTH es el ancho (21cm = 210mm)
   // Contado X: 4cm desde derecha = 21cm - 4cm = 17cm = 170mm
   const contadoX = PAGE_WIDTH - 40; // 170mm
+  const creditoX = PAGE_WIDTH - 28; // 182mm
   // RUC y Tel: 5.2cm desde derecha = 21cm - 5.2cm = 15.8cm = 158mm
   // Pero según las especificaciones, RUC y Tel están en la misma posición vertical que dirección
   const rucX = PAGE_WIDTH - 52; // 158mm
@@ -689,7 +738,7 @@ export async function generarFacturaPreimpresa(datos: {
   
   // Liquidación del IVA (desde abajo: 2cm)
   // PAGE_HEIGHT es el alto (15cm = 150mm)
-  const liquidacionY = PAGE_HEIGHT - 20; // 2cm desde abajo = 15cm - 2cm = 13cm = 130mm
+  const liquidacionY = FACTURA_SECTION_HEIGHT - 20;
   const liquidacion5X = 55; // 5.5cm desde izquierda
   const liquidacion5Width = 30; // 3cm ancho máximo
   const liquidacion10X = 95; // 9.5cm desde izquierda
@@ -697,84 +746,77 @@ export async function generarFacturaPreimpresa(datos: {
   const liquidacionTotalX = 116; // 11.6cm desde izquierda
   const liquidacionTotalWidth = 55; // 5.5cm ancho máximo
 
-  // Cabecera fija (preimpreso sin personalizador): fecha, cliente, RUC, etc.
-  doc.setFontSize(8);
-  doc.setFont("helvetica", "normal");
-  doc.setTextColor(COLORS.text);
+  const dibujarFacturaEnOffset = (offsetY: number) => {
+    doc.setFontSize(8);
+    doc.setFont("helvetica", "normal");
+    doc.setTextColor(COLORS.text);
 
-  doc.text(format(parseLocalDate(datos.fechaEmision) || new Date(datos.fechaEmision), "dd/MM/yyyy"), fechaX, fechaY);
+    doc.text(format(parseLocalDate(datos.fechaEmision) || new Date(datos.fechaEmision), "dd/MM/yyyy"), fechaX, fechaY + offsetY);
 
-  const nombreCompleto = datos.cliente.razonSocial ||
-    `${datos.cliente.nombre || ''} ${datos.cliente.apellido || ''}`.trim();
-  doc.text(nombreCompleto, nombreX, nombreY);
+    const nombreCompleto = datos.cliente.razonSocial ||
+      `${datos.cliente.nombre || ''} ${datos.cliente.apellido || ''}`.trim();
+    doc.text(nombreCompleto, nombreX, nombreY + offsetY);
+    doc.text(datos.cliente.direccion || '', direccionX, direccionY + offsetY);
 
-  doc.text(datos.cliente.direccion || '', direccionX, direccionY);
-
-  doc.text("X", contadoX, direccionY);
-
-  doc.text(datos.cliente.ruc || datos.cliente.cedula || '', rucX, direccionY);
-
-  doc.text(datos.cliente.telefono || '', telX, direccionY);
-
-  // Tabla de ítems
-  let yPos = tablaInicioY;
-  doc.setFontSize(7);
-  
-  datos.items.forEach((item) => {
-    const c = itemColumnasPreimpresa(item);
-
-    doc.text(String(c.cantidad), colCantX, yPos);
-
-    const descripcion = item.descripcion || "";
-    const descripcionLines = doc.splitTextToSize(descripcion, colDescWidth);
-    doc.text(descripcionLines[0], colDescX, yPos);
-
-    doc.text(formatCurrency(c.precioUnitario), colPrecioX, yPos);
-    doc.text(formatCurrency(c.exentas), colExentaX, yPos);
-    doc.text(formatCurrency(c.baseGravada5), col5X, yPos);
-    doc.text(formatCurrency(c.baseGravada10), col10X, yPos);
-
-    yPos += 4;
-
-    for (let i = 1; i < descripcionLines.length; i++) {
-      doc.text(descripcionLines[i], colDescX, yPos);
-      yPos += 4;
+    const formaPagoNormalizada = (datos.formaPago || "").trim().toLowerCase();
+    if (formaPagoNormalizada === "contado") {
+      doc.text("X", contadoX, direccionY + offsetY);
+    } else {
+      doc.text("X", creditoX, direccionY + offsetY);
     }
-  });
 
-  // Totales
-  doc.setFontSize(8);
-  doc.setFont("helvetica", "bold");
+    const docCliente = textoDocumentoClienteFactura(datos.cliente);
+    const docLines = doc.splitTextToSize(docCliente, Math.max(36, PAGE_WIDTH - rucX - 10));
+    let lineYDoc = direccionY + offsetY;
+    docLines.forEach((ln) => {
+      doc.text(ln, rucX, lineYDoc);
+      lineYDoc += 4;
+    });
+    doc.text(datos.cliente.telefono || "", telX, direccionY + offsetY);
 
-  const { subtotalExentas, subtotal5, subtotal10 } = totalesItemsPreimpresa(datos.items);
+    let yPos = tablaInicioY + offsetY;
+    doc.setFontSize(7);
+    datos.items.forEach((item) => {
+      const c = itemColumnasPreimpresa(item);
+      doc.text(String(c.cantidad), colCantX, yPos);
+      const descripcion = item.descripcion || "";
+      const descripcionLines = doc.splitTextToSize(descripcion, colDescWidth);
+      doc.text(descripcionLines[0], colDescX, yPos);
+      doc.text(formatCurrency(c.precioUnitario), colPrecioX, yPos);
+      doc.text(formatCurrency(c.exentas), colExentaX, yPos);
+      doc.text(formatCurrency(c.baseGravada5), col5X, yPos);
+      doc.text(formatCurrency(c.baseGravada10), col10X, yPos);
+      yPos += 4;
+      for (let i = 1; i < descripcionLines.length; i++) {
+        doc.text(descripcionLines[i], colDescX, yPos);
+        yPos += 4;
+      }
+    });
 
-  doc.text(formatCurrency(subtotalExentas), colExentaX, subtotalY);
-  doc.text(formatCurrency(subtotal5), col5X, subtotalY);
-  doc.text(formatCurrency(subtotal10), col10X, subtotalY);
-  
-  // Total en números: 17.5cm desde izquierda (ancho máximo 2.5cm), 12cm desde arriba
-  doc.text(formatCurrency(datos.total), totalNumX, totalNumY);
-  
-  // Total en letras: 5.8cm desde izquierda, 11.8cm desde arriba, ancho máximo 16cm
-  const totalEnLetras = numeroALetras(Math.floor(datos.total));
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(7);
-  const textoLetras = `${totalEnLetras} guaraníes`;
-  const lines = doc.splitTextToSize(textoLetras, totalLetraWidth);
-  doc.text(lines, totalLetraX, totalLetraY);
+    doc.setFontSize(8);
+    doc.setFont("helvetica", "bold");
+    const { subtotalExentas, subtotal5, subtotal10 } = totalesItemsPreimpresa(datos.items);
+    doc.text(formatCurrency(subtotalExentas), colExentaX, subtotalY + offsetY);
+    doc.text(formatCurrency(subtotal5), col5X, subtotalY + offsetY);
+    doc.text(formatCurrency(subtotal10), col10X, subtotalY + offsetY);
+    doc.text(formatCurrency(datos.total), totalNumX, totalNumY + offsetY);
 
-  // Liquidación del IVA: 2cm desde abajo (solo valores, sin títulos)
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(8);
-  
-  // 5%: 5.5cm desde izquierda, ancho máximo 3cm (solo el valor, sin "5%:")
-  doc.text(formatCurrency(datos.iva5), liquidacion5X, liquidacionY);
-  
-  // 10%: 9.5cm desde izquierda, ancho máximo 3.8cm (solo el valor, sin "10%:")
-  doc.text(formatCurrency(datos.iva10), liquidacion10X, liquidacionY);
-  
-  // Total: 11.6cm desde izquierda, ancho máximo 5.5cm (solo el valor, sin "TOTAL:")
-  doc.text(formatCurrency(datos.totalIva), liquidacionTotalX, liquidacionY);
+    const totalEnLetras = numeroALetras(Math.floor(datos.total));
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(7);
+    const textoLetras = `${totalEnLetras} guaraníes`;
+    const lines = doc.splitTextToSize(textoLetras, totalLetraWidth);
+    doc.text(lines, totalLetraX, totalLetraY + offsetY);
+
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8);
+    doc.text(formatCurrency(datos.iva5), liquidacion5X, liquidacionY + offsetY);
+    doc.text(formatCurrency(datos.iva10), liquidacion10X, liquidacionY + offsetY);
+    doc.text(formatCurrency(datos.totalIva), liquidacionTotalX, liquidacionY + offsetY);
+  };
+
+  dibujarFacturaEnOffset(0);
+  dibujarFacturaEnOffset(segundaCopiaOffset);
 
   // Previsualizar
   await previewAndSavePDF(doc, `Factura_${datos.numeroFactura}.pdf`);

@@ -1,53 +1,285 @@
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import { Rnd } from "react-rnd";
 import { Button } from "@/components/ui/button";
-import { Check, X } from "lucide-react";
+import { Input } from "@/components/ui/input";
+import { Check, Redo2, Undo2, X } from "lucide-react";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
   FACTURA_LAYOUT_BLOQUES_INICIALES,
-  FACTURA_LAYOUT_CAMPOS,
   FACTURA_LAYOUT_DATOS_PRUEBA,
   bloqueImprimeEnPdf,
+  layoutSinMarcaCondicionLegacy,
   normalizarBloqueFactura,
   type BloqueLayoutFactura,
 } from "@/lib/facturaLayoutConstants";
 
-// Tamaño máximo de la factura (en px)
+// Tamaño del lienzo (px) — mismo ratio que la hoja de factura preimpresa 21×15 cm
 const FACTURA_WIDTH = 800;
 const FACTURA_HEIGHT = 600;
+const CANVAS_CM_W = 21;
+const CANVAS_CM_H = 15;
+
+function pxToCmW(px: number) {
+  return (px / FACTURA_WIDTH) * CANVAS_CM_W;
+}
+function pxToCmH(px: number) {
+  return (px / FACTURA_HEIGHT) * CANVAS_CM_H;
+}
+function cmToPxW(cm: number) {
+  return (cm / CANVAS_CM_W) * FACTURA_WIDTH;
+}
+function cmToPxH(cm: number) {
+  return (cm / CANVAS_CM_H) * FACTURA_HEIGHT;
+}
+
+function overlap1D(a0: number, a1: number, b0: number, b1: number) {
+  return Math.min(a1, b1) - Math.max(a0, b0);
+}
+
+const MAX_LAYOUT_HISTORY = 100;
+
+function cloneBlocks(b: BloqueLayoutFactura[]): BloqueLayoutFactura[] {
+  return b.map((x) => ({ ...x }));
+}
+
+function alignMultiLeft(blocks: BloqueFactura[], ids: Set<string>): BloqueFactura[] {
+  const picked = blocks.filter((b) => ids.has(b.id));
+  if (picked.length < 2) return blocks;
+  const tx = Math.min(...picked.map((b) => b.x));
+  return blocks.map((b) => (ids.has(b.id) ? { ...b, x: Math.max(0, Math.min(tx, FACTURA_WIDTH - b.width)) } : b));
+}
+
+function alignMultiRight(blocks: BloqueFactura[], ids: Set<string>): BloqueFactura[] {
+  const picked = blocks.filter((b) => ids.has(b.id));
+  if (picked.length < 2) return blocks;
+  const tr = Math.max(...picked.map((b) => b.x + b.width));
+  return blocks.map((b) =>
+    ids.has(b.id) ? { ...b, x: Math.max(0, Math.min(tr - b.width, FACTURA_WIDTH - b.width)) } : b,
+  );
+}
+
+function alignMultiTop(blocks: BloqueFactura[], ids: Set<string>): BloqueFactura[] {
+  const picked = blocks.filter((b) => ids.has(b.id));
+  if (picked.length < 2) return blocks;
+  const ty = Math.min(...picked.map((b) => b.y));
+  return blocks.map((b) => (ids.has(b.id) ? { ...b, y: Math.max(0, Math.min(ty, FACTURA_HEIGHT - b.height)) } : b));
+}
+
+function alignMultiBottom(blocks: BloqueFactura[], ids: Set<string>): BloqueFactura[] {
+  const picked = blocks.filter((b) => ids.has(b.id));
+  if (picked.length < 2) return blocks;
+  const tb = Math.max(...picked.map((b) => b.y + b.height));
+  return blocks.map((b) =>
+    ids.has(b.id) ? { ...b, y: Math.max(0, Math.min(tb - b.height, FACTURA_HEIGHT - b.height)) } : b,
+  );
+}
+
+function alignMultiCenterH(blocks: BloqueFactura[], ids: Set<string>): BloqueFactura[] {
+  const picked = blocks.filter((b) => ids.has(b.id));
+  if (picked.length < 2) return blocks;
+  const acx = picked.reduce((s, b) => s + b.x + b.width / 2, 0) / picked.length;
+  return blocks.map((b) => {
+    if (!ids.has(b.id)) return b;
+    const nx = Math.round(acx - b.width / 2);
+    return { ...b, x: Math.max(0, Math.min(nx, FACTURA_WIDTH - b.width)) };
+  });
+}
+
+function alignMultiCenterV(blocks: BloqueFactura[], ids: Set<string>): BloqueFactura[] {
+  const picked = blocks.filter((b) => ids.has(b.id));
+  if (picked.length < 2) return blocks;
+  const acy = picked.reduce((s, b) => s + b.y + b.height / 2, 0) / picked.length;
+  return blocks.map((b) => {
+    if (!ids.has(b.id)) return b;
+    const ny = Math.round(acy - b.height / 2);
+    return { ...b, y: Math.max(0, Math.min(ny, FACTURA_HEIGHT - b.height)) };
+  });
+}
+
+/** Centra en X en el hueco entre vecinos que comparten franja vertical (borde derecho del de la izquierda ↔ borde izquierdo del de la derecha). */
+function centerXBetweenNeighbors(s: BloqueLayoutFactura, others: BloqueLayoutFactura[]) {
+  let leftLimit = 0;
+  let hasLeft = false;
+  let rightLimit = FACTURA_WIDTH;
+  let hasRight = false;
+  for (const b of others) {
+    if (b.id === s.id) continue;
+    const oy = overlap1D(s.y, s.y + s.height, b.y, b.y + b.height);
+    if (oy <= 0) continue;
+    if (b.x + b.width <= s.x) {
+      const edge = b.x + b.width;
+      if (!hasLeft || edge > leftLimit) {
+        leftLimit = edge;
+        hasLeft = true;
+      }
+    }
+    if (b.x >= s.x + s.width) {
+      const edge = b.x;
+      if (!hasRight || edge < rightLimit) {
+        rightLimit = edge;
+        hasRight = true;
+      }
+    }
+  }
+  if (!hasLeft) leftLimit = 0;
+  if (!hasRight) rightLimit = FACTURA_WIDTH;
+  const mid = (leftLimit + rightLimit) / 2;
+  let x = Math.round(mid - s.width / 2);
+  x = Math.max(0, Math.min(x, FACTURA_WIDTH - s.width));
+  return x;
+}
+
+/** Centra en Y en el hueco entre vecinos que comparten franja horizontal (borde inferior del de arriba ↔ borde superior del de abajo). */
+function centerYBetweenNeighbors(s: BloqueLayoutFactura, others: BloqueLayoutFactura[]) {
+  let topLimit = 0;
+  let hasTop = false;
+  let bottomLimit = FACTURA_HEIGHT;
+  let hasBottom = false;
+  for (const b of others) {
+    if (b.id === s.id) continue;
+    const ox = overlap1D(s.x, s.x + s.width, b.x, b.x + b.width);
+    if (ox <= 0) continue;
+    if (b.y + b.height <= s.y) {
+      const edge = b.y + b.height;
+      if (!hasTop || edge > topLimit) {
+        topLimit = edge;
+        hasTop = true;
+      }
+    }
+    if (b.y >= s.y + s.height) {
+      const edge = b.y;
+      if (!hasBottom || edge < bottomLimit) {
+        bottomLimit = edge;
+        hasBottom = true;
+      }
+    }
+  }
+  if (!hasTop) topLimit = 0;
+  if (!hasBottom) bottomLimit = FACTURA_HEIGHT;
+  const mid = (topLimit + bottomLimit) / 2;
+  let y = Math.round(mid - s.height / 2);
+  y = Math.max(0, Math.min(y, FACTURA_HEIGHT - s.height));
+  return y;
+}
 
 type BloqueFactura = BloqueLayoutFactura;
+
+function layoutsEqual(a: BloqueFactura[], b: BloqueFactura[]) {
+  if (a.length !== b.length) return false;
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+export type FacturaGuardarPayload = {
+  layout: BloqueFactura[];
+  separacionDuplicadoCm: number;
+};
 
 type FacturaTabProps = {
   layout?: BloqueFactura[];
   onLayoutChange?: (layout: BloqueFactura[]) => void;
-  onGuardarLayout?: (layout: BloqueFactura[]) => Promise<void>;
+  onGuardarLayout?: (payload: FacturaGuardarPayload) => Promise<void>;
   loading?: boolean;
+  separacionDuplicadoCm?: number;
+  onSeparacionDuplicadoCmChange?: (cm: number) => void;
 };
 
-export function FacturaTab({ layout, onLayoutChange, onGuardarLayout, loading }: FacturaTabProps) {
+export function FacturaTab({
+  layout,
+  onLayoutChange,
+  onGuardarLayout,
+  loading,
+  separacionDuplicadoCm = 0,
+  onSeparacionDuplicadoCmChange,
+}: FacturaTabProps) {
   const [bloques, setBloques] = useState<BloqueFactura[]>(() =>
     layout && layout.length > 0
-      ? layout.map((b) => normalizarBloqueFactura(b as BloqueLayoutFactura))
+      ? layoutSinMarcaCondicionLegacy(
+          layout.map((b) => normalizarBloqueFactura(b as BloqueLayoutFactura)),
+        )
       : FACTURA_LAYOUT_BLOQUES_INICIALES.map((b) => normalizarBloqueFactura({ ...b })),
   );
-  const [selected, setSelected] = useState<string | null>(null);
+  /** Orden de selección: el último es el “foco” para propiedades; Shift+clic agrega o quita. */
+  const [selectedOrder, setSelectedOrder] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [notification, setNotification] = useState<{ type: "success" | "error" | null; message: string }>({ type: null, message: "" });
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewMode, setPreviewMode] = useState<"completo" | "pdf">("completo");
+  const [backgroundImage, setBackgroundImage] = useState<string | null>(null);
+  const [past, setPast] = useState<BloqueFactura[][]>([]);
+  const [future, setFuture] = useState<BloqueFactura[][]>([]);
+
+  const bloquesRef = useRef(bloques);
+  bloquesRef.current = bloques;
+
+  const recordAndApply = useCallback(
+    (next: BloqueFactura[]) => {
+      setPast((p) => [...p.slice(-(MAX_LAYOUT_HISTORY - 1)), cloneBlocks(bloquesRef.current)]);
+      setFuture([]);
+      setBloques(next);
+      onLayoutChange?.(next);
+    },
+    [onLayoutChange],
+  );
+
+  const undo = useCallback(() => {
+    const p = past;
+    if (p.length === 0) return;
+    const current = cloneBlocks(bloquesRef.current);
+    const restore = p[p.length - 1];
+    setPast(p.slice(0, -1));
+    setFuture((f) => [current, ...f]);
+    setBloques(restore);
+    onLayoutChange?.(restore);
+  }, [past, onLayoutChange]);
+
+  const redo = useCallback(() => {
+    const f = future;
+    if (f.length === 0) return;
+    const current = cloneBlocks(bloquesRef.current);
+    const restore = f[0];
+    setFuture(f.slice(1));
+    setPast((p) => [...p.slice(-(MAX_LAYOUT_HISTORY - 1)), current]);
+    setBloques(restore);
+    onLayoutChange?.(restore);
+  }, [future, onLayoutChange]);
 
   useEffect(() => {
-    if (layout && layout.length > 0) {
-      setBloques(layout.map((b) => normalizarBloqueFactura(b as BloqueLayoutFactura)));
-    }
+    if (!layout || !Array.isArray(layout) || layout.length === 0) return;
+    const next = layoutSinMarcaCondicionLegacy(
+      layout.map((b) => normalizarBloqueFactura(b as BloqueLayoutFactura)),
+    );
+    if (layoutsEqual(next, bloquesRef.current)) return;
+    setBloques(next);
+    setPast([]);
+    setFuture([]);
   }, [layout]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      const el = e.target as HTMLElement | null;
+      if (el?.closest?.("input, textarea, select, [contenteditable='true']")) return;
+
+      const key = e.key.toLowerCase();
+      if (key === "z" && !e.shiftKey) {
+        e.preventDefault();
+        undo();
+        return;
+      }
+      if (key === "y" || (key === "z" && e.shiftKey)) {
+        e.preventDefault();
+        redo();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [undo, redo]);
 
   // Actualizar posición/tamaño
   const onBlockChange = (i: number, data: Partial<BloqueFactura>) => {
-    const nuevos = bloques.map((b, idx) =>
-      idx === i ? { ...b, ...data } : b
-    );
-    setBloques(nuevos);
-    onLayoutChange?.(nuevos);
+    const nuevos = bloques.map((b, idx) => (idx === i ? { ...b, ...data } : b));
+    recordAndApply(nuevos);
   };
 
   // Cambiar estilo
@@ -55,14 +287,36 @@ export function FacturaTab({ layout, onLayoutChange, onGuardarLayout, loading }:
     onBlockChange(i, style);
   };
 
+  const replaceBloques = (next: BloqueFactura[]) => {
+    recordAndApply(next);
+  };
+
+  const selectedIds = React.useMemo(() => new Set(selectedOrder), [selectedOrder]);
+  const primaryId = selectedOrder.length > 0 ? selectedOrder[selectedOrder.length - 1] : null;
+
+  const handleSelectBlock = (id: string, shiftKey: boolean) => {
+    if (shiftKey) {
+      setSelectedOrder((prev) => {
+        if (prev.includes(id)) {
+          return prev.filter((x) => x !== id);
+        }
+        return [...prev, id];
+      });
+    } else {
+      setSelectedOrder([id]);
+    }
+  };
+
   // Guardar layout real
   const guardar = async () => {
     if (!onGuardarLayout) return;
     setSaving(true);
     setNotification({ type: null, message: "" });
+    const cmRaw = Number(separacionDuplicadoCm);
+    const separacionCm = Number.isFinite(cmRaw) ? Math.min(20, Math.max(0, cmRaw)) : 0;
     try {
-      await onGuardarLayout(bloques);
-      setNotification({ type: "success", message: "¡Diseño guardado correctamente!" });
+      await onGuardarLayout({ layout: bloques, separacionDuplicadoCm: separacionCm });
+      setNotification({ type: null, message: "" });
     } catch (e) {
       setNotification({ type: "error", message: "Error al guardar el diseño" });
     } finally {
@@ -70,8 +324,123 @@ export function FacturaTab({ layout, onLayoutChange, onGuardarLayout, loading }:
     }
   };
 
+  const selectedIndex = primaryId != null ? bloques.findIndex((b) => b.id === primaryId) : -1;
+  const selectedBlock = selectedIndex >= 0 ? bloques[selectedIndex] : null;
+  const guiasAlineacion = React.useMemo(() => {
+    if (!selectedBlock) return { x: null as number | null, y: null as number | null };
+    const cX = selectedBlock.x + selectedBlock.width / 2;
+    const cY = selectedBlock.y + selectedBlock.height / 2;
+    let x: number | null = Math.abs(cX - FACTURA_WIDTH / 2) <= 4 ? FACTURA_WIDTH / 2 : null;
+    let y: number | null = Math.abs(cY - FACTURA_HEIGHT / 2) <= 4 ? FACTURA_HEIGHT / 2 : null;
+    for (const b of bloques) {
+      if (b.id === selectedBlock.id) continue;
+      const oX = b.x + b.width / 2;
+      const oY = b.y + b.height / 2;
+      if (x == null && Math.abs(cX - oX) <= 4) x = oX;
+      if (y == null && Math.abs(cY - oY) <= 4) y = oY;
+      if (x != null && y != null) break;
+    }
+    return { x, y };
+  }, [bloques, selectedBlock]);
+
+  const renderInvoicePreviewLayer = (modo: "completo" | "pdf", capaKey: string) => (
+    <div
+      style={{
+        width: FACTURA_WIDTH,
+        height: FACTURA_HEIGHT,
+        border: "2px dashed #94a3b8",
+        position: "relative",
+        background: modo === "completo" ? "#f8f8f8" : "#f1f5f9",
+        overflow: "hidden",
+      }}
+    >
+      {bloques.map((bloque) => {
+        const imprime = bloqueImprimeEnPdf(bloque);
+        return (
+          <div
+            key={`${bloque.id}-${capaKey}`}
+            style={{
+              position: "absolute",
+              left: bloque.x,
+              top: bloque.y,
+              width: bloque.width,
+              height: bloque.height,
+              fontSize: bloque.fontSize,
+              fontWeight: bloque.fontWeight,
+              color: modo === "pdf" && !imprime ? "#94a3b8" : "#222",
+              paddingLeft: 6,
+              paddingTop: 4,
+              whiteSpace: "pre-line",
+              overflow: "hidden",
+            }}
+          >
+            {modo === "pdf" && !imprime
+              ? "·"
+              : FACTURA_LAYOUT_DATOS_PRUEBA[bloque.id] != null
+                ? String(FACTURA_LAYOUT_DATOS_PRUEBA[bloque.id])
+                : bloque.label}
+          </div>
+        );
+      })}
+    </div>
+  );
+
+  const renderPreview = (modo: "completo" | "pdf") => {
+    if (modo === "completo") {
+      return renderInvoicePreviewLayer(modo, "unico");
+    }
+    const cmRaw = Number(separacionDuplicadoCm);
+    const cmSep = Number.isFinite(cmRaw) ? Math.min(20, Math.max(0, cmRaw)) : 0;
+    const gapPx = Math.round((cmSep / CANVAS_CM_H) * FACTURA_HEIGHT);
+    return (
+      <div className="flex flex-col items-start">
+        {renderInvoicePreviewLayer(modo, "original")}
+        <div
+          className="flex w-full shrink-0 flex-col justify-center border-y border-dashed border-slate-300 bg-slate-100 px-2 text-center text-[11px] leading-tight text-muted-foreground"
+          style={{
+            height: gapPx > 0 ? gapPx : 32,
+            boxSizing: "border-box",
+          }}
+        >
+          {cmSep > 0 ? (
+            <span>Espacio entre copias · {cmSep} cm</span>
+          ) : (
+            <span>Sin espacio extra (definí cm en «Copia duplicada»)</span>
+          )}
+        </div>
+        <p className="mt-1 mb-0 text-[11px] font-medium text-muted-foreground">Copia duplicada</p>
+        {renderInvoicePreviewLayer(modo, "duplicado")}
+      </div>
+    );
+  };
+
   return (
-    <div className="flex flex-col md:flex-row gap-8">
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <Button type="button" variant="outline" onClick={() => { setPreviewMode("completo"); setPreviewOpen(true); }}>
+          Previsualización
+        </Button>
+        <Button type="button" variant="outline" onClick={() => { setPreviewMode("pdf"); setPreviewOpen(true); }}>
+          Ejemplo de impresión
+        </Button>
+        <input
+          type="file"
+          accept="image/*"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = () => setBackgroundImage(String(reader.result || ""));
+            reader.readAsDataURL(file);
+          }}
+        />
+        {backgroundImage ? (
+          <Button type="button" variant="ghost" onClick={() => setBackgroundImage(null)}>
+            Quitar fondo
+          </Button>
+        ) : null}
+      </div>
+    <div className="flex flex-col items-center xl:flex-row xl:items-start xl:justify-center gap-8">
       <div>
         <div className="mb-4 flex flex-col gap-2">
           <div className="flex flex-wrap gap-2">
@@ -81,13 +450,34 @@ export function FacturaTab({ layout, onLayoutChange, onGuardarLayout, loading }:
             <Button
               type="button"
               variant="outline"
+              size="sm"
+              disabled={past.length === 0}
+              onClick={undo}
+              title="Deshacer (Ctrl+Z)"
+            >
+              <Undo2 className="mr-1 h-4 w-4" />
+              Deshacer
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={future.length === 0}
+              onClick={redo}
+              title="Rehacer (Ctrl+Y o Ctrl+Mayús+Z)"
+            >
+              <Redo2 className="mr-1 h-4 w-4" />
+              Rehacer
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
               disabled={loading}
               onClick={() => {
                 const copia = FACTURA_LAYOUT_BLOQUES_INICIALES.map((b) =>
                   normalizarBloqueFactura({ ...b }),
                 );
-                setBloques(copia);
-                onLayoutChange?.(copia);
+                recordAndApply(copia);
               }}
             >
               Cargar plantilla completa
@@ -107,9 +497,24 @@ export function FacturaTab({ layout, onLayoutChange, onGuardarLayout, loading }:
             height: FACTURA_HEIGHT,
             border: "2px solid #888",
             position: "relative",
-            background: "#fff",
+            backgroundColor: "#fff",
+            backgroundImage: `${
+              backgroundImage ? `url(${backgroundImage}), ` : ""
+            }repeating-linear-gradient(0deg, rgba(15,23,42,0.08) 0, rgba(15,23,42,0.08) 1px, transparent 1px, transparent 20px), repeating-linear-gradient(90deg, rgba(15,23,42,0.08) 0, rgba(15,23,42,0.08) 1px, transparent 1px, transparent 20px)`,
+            backgroundSize: backgroundImage ? "100% 100%, auto, auto" : "auto, auto",
+            backgroundRepeat: "no-repeat, repeat, repeat",
           }}
         >
+          {selectedBlock ? (
+            <>
+              {guiasAlineacion.x != null ? (
+                <div style={{ position: "absolute", left: guiasAlineacion.x, top: 0, bottom: 0, borderLeft: "1px solid rgba(239,68,68,0.55)", pointerEvents: "none" }} />
+              ) : null}
+              {guiasAlineacion.y != null ? (
+                <div style={{ position: "absolute", top: guiasAlineacion.y, left: 0, right: 0, borderTop: "1px solid rgba(239,68,68,0.55)", pointerEvents: "none" }} />
+              ) : null}
+            </>
+          ) : null}
           {bloques.map((bloque, i) => {
             const imprime = bloqueImprimeEnPdf(bloque);
             return (
@@ -135,13 +540,13 @@ export function FacturaTab({ layout, onLayoutChange, onGuardarLayout, loading }:
               }
               style={{
                 border:
-                  selected === bloque.id
+                  selectedIds.has(bloque.id)
                     ? "2px solid #007bff"
                     : imprime
                       ? "1px dashed #aaa"
                       : "2px dashed #ca8a04",
                 background: imprime ? "#f9f9f9" : "#fffbeb",
-                zIndex: selected === bloque.id ? 2 : 1,
+                zIndex: primaryId === bloque.id ? 3 : selectedIds.has(bloque.id) ? 2 : 1,
                 fontSize: bloque.fontSize,
                 fontWeight: bloque.fontWeight,
                 display: "flex",
@@ -150,7 +555,10 @@ export function FacturaTab({ layout, onLayoutChange, onGuardarLayout, loading }:
                 paddingTop: 4,
                 cursor: "move",
               }}
-              onClick={() => setSelected(bloque.id)}
+              onClick={(e: React.MouseEvent) => {
+                e.stopPropagation();
+                handleSelectBlock(bloque.id, e.shiftKey);
+              }}
             >
               <span style={{ textAlign: "center", lineHeight: 1.15 }}>
                 {bloque.label}
@@ -160,157 +568,265 @@ export function FacturaTab({ layout, onLayoutChange, onGuardarLayout, loading }:
                   </span>
                 ) : null}
               </span>
-              {selected === bloque.id && (
-                <div
-                  style={{
-                    position: "absolute",
-                    bottom: -76,
-                    left: 0,
-                    background: "#fff",
-                    border: "1px solid #ccc",
-                    padding: 6,
-                    zIndex: 10,
-                    width: "100%",
-                    boxSizing: "border-box",
-                  }}
-                  onClick={e => e.stopPropagation()}
-                >
-                  <label style={{ fontSize: 12, display: "block", marginBottom: 6 }}>
-                    Tamaño texto:
-                    <input
-                      type="number"
-                      min={10}
-                      max={32}
-                      value={bloque.fontSize}
-                      onChange={e =>
-                        onStyleChange(i, { fontSize: Number(e.target.value) })
-                      }
-                      style={{ width: 50, marginLeft: 4 }}
-                    />
-                  </label>
-                  <label style={{ fontSize: 12, display: "block", marginBottom: 6 }}>
-                    <input
-                      type="checkbox"
-                      checked={bloque.fontWeight === "bold"}
-                      onChange={e =>
-                        onStyleChange(i, {
-                          fontWeight: e.target.checked ? "bold" : "normal",
-                        })
-                      }
-                    />
-                    <span style={{ marginLeft: 2 }}>Negrita</span>
-                  </label>
-                  <label style={{ fontSize: 12, display: "flex", alignItems: "center", gap: 6 }}>
-                    <input
-                      type="checkbox"
-                      checked={imprime}
-                      onChange={(e) =>
-                        onStyleChange(i, { imprimirEnPdf: e.target.checked })
-                      }
-                    />
-                    <span>Imprimir en PDF</span>
-                  </label>
-                </div>
-              )}
             </Rnd>
           );
           })}
         </div>
         </div>
       </div>
-      {/* Previsualización */}
-      <div className="space-y-6">
-        <div>
-          <div className="mb-2 font-semibold">Previsualización (diseño completo)</div>
-          <div
-            style={{
-              width: FACTURA_WIDTH,
-              height: FACTURA_HEIGHT,
-              border: "2px dashed #bbb",
-              position: "relative",
-              background: "#f8f8f8",
-              overflow: "hidden",
-            }}
-          >
-            {bloques.map((bloque) => (
-              <div
-                key={bloque.id}
-                style={{
-                  position: "absolute",
-                  left: bloque.x,
-                  top: bloque.y,
-                  width: bloque.width,
-                  height: bloque.height,
-                  fontSize: bloque.fontSize,
-                  fontWeight: bloque.fontWeight,
-                  background: "none",
-                  color: "#222",
-                  display: "flex",
-                  alignItems: "flex-start",
-                  justifyContent: "flex-start",
-                  paddingLeft: 6,
-                  paddingTop: 4,
-                  pointerEvents: "none",
-                  whiteSpace: "pre-line",
-                  overflow: "hidden",
+      <div className="w-full max-w-sm rounded-md border p-3">
+        {onSeparacionDuplicadoCmChange != null ? (
+          <div className="mb-4 space-y-2 border-b pb-4">
+            <div className="font-semibold">Copia duplicada (misma hoja)</div>
+            <p className="text-xs text-muted-foreground">
+              Separación vertical entre la primera copia y la segunda en el PDF de factura. Se guarda al pulsar{" "}
+              <span className="font-medium text-foreground">Guardar diseño</span>.
+            </p>
+            <label htmlFor="sep-duplicado-factura" className="block text-xs font-medium text-muted-foreground">
+              Separación (cm)
+            </label>
+            <Input
+              id="sep-duplicado-factura"
+              type="number"
+              min={0}
+              max={20}
+              step={0.1}
+              value={Number.isFinite(separacionDuplicadoCm) ? separacionDuplicadoCm : 0}
+              onChange={(e) => {
+                const n = parseFloat(e.target.value);
+                const v = Number.isFinite(n) ? Math.min(20, Math.max(0, n)) : 0;
+                onSeparacionDuplicadoCmChange(v);
+              }}
+            />
+            <p className="text-[11px] text-muted-foreground">Previsualizá el resultado en «Ejemplo de impresión».</p>
+          </div>
+        ) : null}
+        <div className="mb-2 font-semibold">Propiedades del bloque</div>
+        {selectedOrder.length > 1 ? (
+          <div className="space-y-3 text-sm">
+            <p className="text-xs text-muted-foreground">
+              {selectedOrder.length} bloques seleccionados. Use <kbd className="rounded border px-1">Shift</kbd>{" "}
+              + clic para agregar o quitar. El último clic es el bloque activo (borde más alto).
+            </p>
+            <p className="text-xs font-medium text-muted-foreground">Alinear selección</p>
+            <div className="grid grid-cols-2 gap-2">
+              <Button type="button" variant="secondary" size="sm" onClick={() => replaceBloques(alignMultiLeft(bloques, selectedIds))}>
+                Izquierda
+              </Button>
+              <Button type="button" variant="secondary" size="sm" onClick={() => replaceBloques(alignMultiRight(bloques, selectedIds))}>
+                Derecha
+              </Button>
+              <Button type="button" variant="secondary" size="sm" onClick={() => replaceBloques(alignMultiCenterH(bloques, selectedIds))}>
+                Centro H
+              </Button>
+              <Button type="button" variant="secondary" size="sm" onClick={() => replaceBloques(alignMultiTop(bloques, selectedIds))}>
+                Arriba
+              </Button>
+              <Button type="button" variant="secondary" size="sm" onClick={() => replaceBloques(alignMultiBottom(bloques, selectedIds))}>
+                Abajo
+              </Button>
+              <Button type="button" variant="secondary" size="sm" onClick={() => replaceBloques(alignMultiCenterV(bloques, selectedIds))}>
+                Centro V
+              </Button>
+            </div>
+            <div className="flex gap-2">
+              <Button type="button" variant="outline" size="sm" className="flex-1" disabled={past.length === 0} onClick={undo} title="Ctrl+Z">
+                <Undo2 className="mr-1 h-4 w-4" />
+                Deshacer
+              </Button>
+              <Button type="button" variant="outline" size="sm" className="flex-1" disabled={future.length === 0} onClick={redo} title="Ctrl+Y">
+                <Redo2 className="mr-1 h-4 w-4" />
+                Rehacer
+              </Button>
+            </div>
+          </div>
+        ) : selectedBlock ? (
+          <div className="space-y-2 text-sm">
+            <div className="font-medium">{selectedBlock.label}</div>
+            <p className="text-xs text-muted-foreground">
+              Lienzo: {CANVAS_CM_W}×{CANVAS_CM_H} cm ({FACTURA_WIDTH}×{FACTURA_HEIGHT} px).{" "}
+              <kbd className="rounded border px-1">Shift</kbd>+clic: selección múltiple para alinear.
+            </p>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="col-span-2 block text-xs font-medium text-muted-foreground">Posición (cm)</label>
+              <label className="block">
+                X
+                <input
+                  type="number"
+                  step={0.01}
+                  min={0}
+                  max={pxToCmW(Math.max(0, FACTURA_WIDTH - selectedBlock.width))}
+                  value={Number(pxToCmW(selectedBlock.x).toFixed(2))}
+                  onChange={(e) => {
+                    const cm = parseFloat(e.target.value);
+                    if (Number.isNaN(cm)) return;
+                    const x = Math.round(cmToPxW(cm));
+                    onStyleChange(selectedIndex, {
+                      x: Math.max(0, Math.min(x, FACTURA_WIDTH - selectedBlock.width)),
+                    });
+                  }}
+                  className="mt-0.5 w-full rounded border px-2 py-1"
+                />
+              </label>
+              <label className="block">
+                Y
+                <input
+                  type="number"
+                  step={0.01}
+                  min={0}
+                  max={pxToCmH(Math.max(0, FACTURA_HEIGHT - selectedBlock.height))}
+                  value={Number(pxToCmH(selectedBlock.y).toFixed(2))}
+                  onChange={(e) => {
+                    const cm = parseFloat(e.target.value);
+                    if (Number.isNaN(cm)) return;
+                    const y = Math.round(cmToPxH(cm));
+                    onStyleChange(selectedIndex, {
+                      y: Math.max(0, Math.min(y, FACTURA_HEIGHT - selectedBlock.height)),
+                    });
+                  }}
+                  className="mt-0.5 w-full rounded border px-2 py-1"
+                />
+              </label>
+              <label className="col-span-2 block text-xs font-medium text-muted-foreground">Tamaño (cm)</label>
+              <label className="block">
+                Ancho
+                <input
+                  type="number"
+                  step={0.01}
+                  min={Number(pxToCmW(28).toFixed(2))}
+                  max={Number(pxToCmW(Math.max(0, FACTURA_WIDTH - selectedBlock.x)).toFixed(2))}
+                  value={Number(pxToCmW(selectedBlock.width).toFixed(2))}
+                  onChange={(e) => {
+                    const cm = parseFloat(e.target.value);
+                    if (Number.isNaN(cm)) return;
+                    const w = Math.round(cmToPxW(cm));
+                    onStyleChange(selectedIndex, {
+                      width: Math.max(28, Math.min(w, FACTURA_WIDTH - selectedBlock.x)),
+                    });
+                  }}
+                  className="mt-0.5 w-full rounded border px-2 py-1"
+                />
+              </label>
+              <label className="block">
+                Alto
+                <input
+                  type="number"
+                  step={0.01}
+                  min={Number(pxToCmH(22).toFixed(2))}
+                  max={Number(pxToCmH(Math.max(0, FACTURA_HEIGHT - selectedBlock.y)).toFixed(2))}
+                  value={Number(pxToCmH(selectedBlock.height).toFixed(2))}
+                  onChange={(e) => {
+                    const cm = parseFloat(e.target.value);
+                    if (Number.isNaN(cm)) return;
+                    const h = Math.round(cmToPxH(cm));
+                    onStyleChange(selectedIndex, {
+                      height: Math.max(22, Math.min(h, FACTURA_HEIGHT - selectedBlock.y)),
+                    });
+                  }}
+                  className="mt-0.5 w-full rounded border px-2 py-1"
+                />
+              </label>
+            </div>
+            <div className="flex flex-col gap-2 pt-1">
+              <p className="text-[11px] leading-snug text-muted-foreground">
+                “Centrar en horizontal” coloca el centro en el hueco entre el vecino izquierdo y derecho (misma franja
+                en Y). Use Deshacer si no era lo esperado.
+              </p>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                className="w-full"
+                onClick={() => {
+                  const nx = centerXBetweenNeighbors(selectedBlock, bloques);
+                  onStyleChange(selectedIndex, { x: nx });
                 }}
               >
-                {FACTURA_LAYOUT_DATOS_PRUEBA[bloque.id] != null
-                  ? String(FACTURA_LAYOUT_DATOS_PRUEBA[bloque.id])
-                  : bloque.label}
-              </div>
-            ))}
-          </div>
-        </div>
-        <div>
-          <div className="mb-2 font-semibold text-sm">Simulación PDF (solo bloques con “Imprimir en PDF”)</div>
-          <div
-            style={{
-              width: FACTURA_WIDTH,
-              height: FACTURA_HEIGHT,
-              border: "2px dashed #94a3b8",
-              position: "relative",
-              background: "#f1f5f9",
-              overflow: "hidden",
-            }}
-          >
-            {bloques.map((bloque) => {
-              const imprime = bloqueImprimeEnPdf(bloque);
-              return (
-                <div
-                  key={bloque.id}
-                  style={{
-                    position: "absolute",
-                    left: bloque.x,
-                    top: bloque.y,
-                    width: bloque.width,
-                    height: bloque.height,
-                    fontSize: bloque.fontSize,
-                    fontWeight: bloque.fontWeight,
-                    background: imprime ? "transparent" : "rgba(148, 163, 184, 0.12)",
-                    color: imprime ? "#222" : "#94a3b8",
-                    display: "flex",
-                    alignItems: "flex-start",
-                    justifyContent: "flex-start",
-                    paddingLeft: 6,
-                    paddingTop: 4,
-                    pointerEvents: "none",
-                    whiteSpace: "pre-line",
-                    overflow: "hidden",
-                    boxSizing: "border-box",
-                  }}
+                Centrar en horizontal
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                className="w-full"
+                onClick={() => {
+                  const ny = centerYBetweenNeighbors(selectedBlock, bloques);
+                  onStyleChange(selectedIndex, { y: ny });
+                }}
+              >
+                Centrar en vertical
+              </Button>
+              <div className="flex gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="flex-1"
+                  disabled={past.length === 0}
+                  onClick={undo}
+                  title="Ctrl+Z"
                 >
-                  {imprime
-                    ? FACTURA_LAYOUT_DATOS_PRUEBA[bloque.id] != null
-                      ? String(FACTURA_LAYOUT_DATOS_PRUEBA[bloque.id])
-                      : bloque.label
-                    : "·"}
-                </div>
-              );
-            })}
+                  <Undo2 className="mr-1 h-4 w-4" />
+                  Deshacer
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="flex-1"
+                  disabled={future.length === 0}
+                  onClick={redo}
+                  title="Ctrl+Y"
+                >
+                  <Redo2 className="mr-1 h-4 w-4" />
+                  Rehacer
+                </Button>
+              </div>
+            </div>
+            <label className="block">
+              Tamaño texto:
+              <input
+                type="number"
+                min={10}
+                max={32}
+                value={selectedBlock.fontSize}
+                onChange={(e) => onStyleChange(selectedIndex, { fontSize: Number(e.target.value) })}
+                className="ml-2 w-20 rounded border px-2 py-1"
+              />
+            </label>
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={selectedBlock.fontWeight === "bold"}
+                onChange={(e) => onStyleChange(selectedIndex, { fontWeight: e.target.checked ? "bold" : "normal" })}
+              />
+              Negrita
+            </label>
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={bloqueImprimeEnPdf(selectedBlock)}
+                onChange={(e) => onStyleChange(selectedIndex, { imprimirEnPdf: e.target.checked })}
+              />
+              Imprimir en PDF
+            </label>
           </div>
-        </div>
+        ) : (
+          <div className="text-sm text-muted-foreground">
+            Seleccione un bloque para editar su configuración. <kbd className="rounded border px-1">Shift</kbd>+clic
+            para varios y alinear.
+          </div>
+        )}
       </div>
+    </div>
+    <Dialog open={previewOpen} onOpenChange={setPreviewOpen}>
+      <DialogContent className="max-h-[90vh] max-w-[900px] overflow-auto">
+        <DialogHeader>
+          <DialogTitle>{previewMode === "completo" ? "Previsualización" : "Ejemplo de impresión"}</DialogTitle>
+        </DialogHeader>
+        {renderPreview(previewMode)}
+      </DialogContent>
+    </Dialog>
     </div>
   );
 }

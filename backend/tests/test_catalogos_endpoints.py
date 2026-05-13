@@ -386,3 +386,52 @@ def test_lote_listado_muestra_finalizado_sin_saldo_operacion(client, auth_header
     rows = r.get_json()
     row = next(x for x in rows if x["id"] == lote.id)
     assert row.get("estado") == "finalizado"
+
+
+def test_lote_no_muestra_propietario_con_venta_pendiente(client, auth_headers):
+    """No debe asignar propietario si la única venta está en estado pendiente."""
+    fr = Fraccion(numero="889", nombre="F889")
+    db.session.add(fr)
+    db.session.commit()
+    manzana = Manzana(fraccion_id=fr.id, numero=1)
+    db.session.add(manzana)
+    db.session.commit()
+    lote = Lote(
+        manzana_id=manzana.id,
+        numero=2,
+        precio=120000,
+        frente=10,
+        fondo=10,
+        lindero_norte="n",
+        lindero_sur="s",
+        lindero_este="e",
+        lindero_oeste="o",
+        estado="Libre",
+    )
+    cliente = Cliente(
+        nombre="Pepe",
+        apellido="Pendiente",
+        cedula="ci-889-pend",
+        telefono_movil="0991000889",
+    )
+    db.session.add_all([lote, cliente])
+    db.session.commit()
+
+    venta = Venta(
+        numero_venta="889-1-2-0",
+        fecha=date(2026, 1, 1),
+        lote_id=lote.id,
+        cliente_id=cliente.id,
+        precio=120000,
+        precio_neto=120000,
+        forma_pago="Credito",
+        estado="Pendiente",
+    )
+    db.session.add(venta)
+    db.session.commit()
+
+    r = client.get("/api/catalogos/lotes", headers=auth_headers)
+    assert r.status_code == 200
+    rows = r.get_json()
+    row = next(x for x in rows if x["id"] == lote.id)
+    assert (row.get("ultimo_propietario") or "").strip() == ""

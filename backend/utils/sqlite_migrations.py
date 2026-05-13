@@ -85,7 +85,7 @@ VENTAS_COLUMNAS: list[tuple[str, str]] = [
     ("iva_interes", "INTEGER DEFAULT 1"),
     ("cantidad_cuotas", "INTEGER DEFAULT 1"),
     ("fecha_inicio", "DATE"),
-    ("dia_vencimiento", "INTEGER DEFAULT 1"),
+    ("dia_vencimiento", "INTEGER DEFAULT 10"),
     ("usuario_registra_id", "INTEGER"),
     ("numero_ventas_lote", "INTEGER DEFAULT 1"),
     ("estado", "VARCHAR(50) DEFAULT 'Reserva'"),
@@ -345,6 +345,16 @@ def _clientes_telefono_movil_not_null(cur: sqlite3.Cursor) -> bool:
     return False
 
 
+def mig_clientes_ruc(conn: sqlite3.Connection) -> None:
+    _ensure_columns(
+        conn,
+        "clientes",
+        [
+            ("ruc", "VARCHAR(40)"),
+        ],
+    )
+
+
 def mig_clientes_telefono_movil_nullable(conn: sqlite3.Connection) -> None:
     """SQLite: permite NULL en clientes.telefono_movil (direcciones/teléfonos opcionales)."""
     cur = conn.cursor()
@@ -420,6 +430,7 @@ MIGRATIONS: list[tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("intereses_tabla_y_semilla", mig_intereses_tabla_y_semilla),
     ("cobradores_tabla_y_oficina", mig_cobradores_tabla_y_oficina),
     ("clientes_telefono_movil_nullable", mig_clientes_telefono_movil_nullable),
+    ("clientes_ruc", mig_clientes_ruc),
 ]
 
 

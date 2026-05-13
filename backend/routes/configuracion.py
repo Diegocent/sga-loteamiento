@@ -121,6 +121,7 @@ def get_configuracion_sistema(current_user):
         'tamaño_logo': get_config_value('tamaño_logo', {'ancho': 80, 'alto': 80}),  # Tamaño del logo en píxeles (ancho y alto)
         # Diseño de factura preimpresa (bloques posicionables en el front)
         'layout_factura': get_config_value('layout_factura', []) or [],
+        'factura_separacion_duplicado_cm': float(get_config_value('factura_separacion_duplicado_cm', 0) or 0),
         }
         
         return jsonify(config), 200
@@ -165,6 +166,7 @@ def get_configuracion_sistema(current_user):
                 'contratos': {},
                 'tamaño_logo': {'ancho': 80, 'alto': 80},
                 'layout_factura': [],
+                'factura_separacion_duplicado_cm': 0.0,
             }
             return jsonify(default_config), 200
         except Exception as default_error:
@@ -242,6 +244,18 @@ def update_configuracion_sistema(current_user):
         _set_config('tamaño_logo', data['tamaño_logo'], 'json', 'Tamaño del logo en contratos (ancho y alto en píxeles)')
     if 'layout_factura' in data:
         _set_config('layout_factura', data['layout_factura'], 'json', 'Posición y estilo de campos en factura preimpresa')
+    if 'factura_separacion_duplicado_cm' in data:
+        try:
+            v = float(data['factura_separacion_duplicado_cm'])
+        except (TypeError, ValueError):
+            return jsonify({'error': 'factura_separacion_duplicado_cm debe ser un número'}), 400
+        v = max(0.0, min(v, 20.0))
+        _set_config(
+            'factura_separacion_duplicado_cm',
+            v,
+            'number',
+            'Separación vertical entre copias duplicadas en factura (cm)',
+        )
     
     return jsonify({'mensaje': 'Configuración actualizada correctamente'}), 200
 
