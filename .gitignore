@@ -1,28 +1,76 @@
-# Tauri - Ignorar todo lo relacionado con Tauri
-**/src-tauri/
-frontend/src-tauri/
-src-tauri/
-*.exe
-*.msi
-*.app
-*.dmg
-*.deb
-*.rpm
-*.AppImage
-# Archivos de build de Rust/Tauri
-**/target/
-**/Cargo.lock
-# Archivos generados de Tauri
-**/gen/
-**/bundle/
-# Instaladores generados
-**/*-setup.exe
-**/*.msi
-**/*_x64*.exe
-**/*_x64*.msi
+# =============================================================================
+# Dependencias
+# =============================================================================
+**/node_modules/
 
+# =============================================================================
+# Build / salidas de compilación
+# =============================================================================
+dist/
+dist-ssr/
+**/dist/
+*.local
+
+# Frontend (Vite / bundlers)
+**/.vite/
+.vite/
+.turbo/
+.parcel-cache/
+
+# =============================================================================
+# Python – bytecode, cachés y entornos
+# =============================================================================
+**/__pycache__/
+**/*.py[cod]
+*$py.class
+*.pyd
+.Python
+*.so
+
+.pytest_cache/
+**/.pytest_cache/
+.mypy_cache/
+**/.mypy_cache/
+.ruff_cache/
+**/.ruff_cache/
+.hypothesis/
+**/.hypothesis/
+.tox/
+
+env/
+venv/
+ENV/
+.venv/
+**/.venv/
+
+*.egg-info/
+pip-wheel-metadata/
+
+# =============================================================================
+# Base de datos local (no versionar DB de desarrollo)
+# =============================================================================
+*.sqlite
+*.sqlite3
+*.db
+*.db-journal
+*.sqlite-wal
+*.sqlite-shm
+backend/db.sqlite
+backend/db.sqlite-wal
+backend/db.sqlite-shm
+backend/db.sqlite3
+
+# =============================================================================
+# Backups, copias y temporales
+# =============================================================================
+**/backups/
+**/*.bak
+*.backup
+
+# =============================================================================
 # Logs
-logs
+# =============================================================================
+logs/
 *.log
 npm-debug.log*
 yarn-debug.log*
@@ -30,64 +78,82 @@ yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
 
-node_modules
-dist
-dist-ssr
-*.local
+# =============================================================================
+# Cobertura de tests y reportes
+# =============================================================================
+coverage/
+**/coverage/
+.nyc_output/
+htmlcov/
+.coverage
+.coverage.*
+*.lcov
 
-# Editor directories and files
+# TypeScript / ESLint
+*.tsbuildinfo
+.eslintcache
+
+# Salidas de frameworks / tests (si se usan en el front)
+.next/
+out/
+.nuxt/
+.svelte-kit/
+test-results/
+playwright-report/
+.vitest/
+storybook-static/
+
+# =============================================================================
+# Tauri – ignorar árbol y artefactos (convención actual del proyecto)
+# =============================================================================
+**/src-tauri/
+frontend/src-tauri/
+src-tauri/
+
+*.exe
+*.msi
+*.app
+*.dmg
+*.deb
+*.rpm
+*.AppImage
+**/Cargo.lock
+**/gen/
+**/bundle/
+**/*-setup.exe
+**/*.msi
+**/*_x64*.exe
+**/*_x64*.msi
+
+# =============================================================================
+# Backend empaquetado para el instalador
+# =============================================================================
+backend_dist/
+
+# =============================================================================
+# Variables de entorno locales
+# =============================================================================
+.env
+.env.*
+!.env.example
+
+# =============================================================================
+# Editor / SO
+# =============================================================================
 .vscode/*
 !.vscode/extensions.json
-.idea
+.idea/
 .DS_Store
+Thumbs.db
+Desktop.ini
 *.suo
 *.ntvs*
 *.njsproj
 *.sln
 *.sw?
 
-# Python - Ignorar todo lo relacionado con Python
-# Archivos de caché de Python (en todas las ubicaciones)
-**/__pycache__/
-__pycache__/
-*.py[cod]
-*.pyc
-*.pyo
-*.pyd
-*$py.class
-*.so
-.Python
-# Entornos virtuales
-env/
-venv/
-ENV/
-.venv
-**/.venv/
-**/venv/
-**/env/
-# Archivos de base de datos
-*.sqlite
-*.sqlite3
-*.db
-*.db-journal
-*.sqlite-wal
-*.sqlite-shm
-
-# Backend - Archivos específicos del backend
-backend/.venv/
-backend/__pycache__/
-backend/**/__pycache__/
-backend/*.pyc
-backend/**/*.pyc
-backend/db.sqlite
-backend/db.sqlite-wal
-backend/db.sqlite-shm
-backend/db.sqlite3
-
-# Backend distribuible (generado para el instalador)
-backend_dist/
-
-# Frontend
-frontend/node_modules/
-frontend/dist/
-frontend/.vite/
+# =============================================================================
+# Misc
+# =============================================================================
+.python-version
+__MACOSX/

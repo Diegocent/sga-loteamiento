@@ -29,6 +29,11 @@ venv.bak/
 **/.pytest_cache/
 .mypy_cache/
 **/.mypy_cache/
+.ruff_cache/
+**/.ruff_cache/
+
+# Copias locales (compatibilidad si el backend se versiona fuera del monorepo)
+backups/
 
 # General caches
 .cache/
