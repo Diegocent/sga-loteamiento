@@ -9,6 +9,10 @@
 dist/
 dist-ssr/
 **/dist/
+
+# Cargo / Rust: compilación local + bundle (instaladores NSIS/EXE, MSI, dependencias compiladas…)
+**/target/
+
 *.local
 
 # Frontend (Vite / bundlers)
@@ -104,12 +108,14 @@ playwright-report/
 storybook-static/
 
 # =============================================================================
-# Tauri – ignorar árbol y artefactos (convención actual del proyecto)
+# Tauri / Rust
+#
+# Fuente e íconos sí van en Git; compilación está en ../target (ignorado arriba como **/target/).
+# Si Tauri regenera stubs en esta ruta:
 # =============================================================================
-**/src-tauri/
-frontend/src-tauri/
-src-tauri/
+**/src-tauri/gen/
 
+# Instaladores o binarios genéricos en la raíz (no dentro de node_modules ignorado ya)
 *.exe
 *.msi
 *.app
@@ -117,11 +123,7 @@ src-tauri/
 *.deb
 *.rpm
 *.AppImage
-**/Cargo.lock
-**/gen/
-**/bundle/
 **/*-setup.exe
-**/*.msi
 **/*_x64*.exe
 **/*_x64*.msi
 

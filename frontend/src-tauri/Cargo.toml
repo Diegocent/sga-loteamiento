@@ -1,0 +1,27 @@
+[package]
+name = "sga-loteamiento"
+version = "1.4.4"
+description = "Sistema de Gestión de Loteamiento"
+authors = ["SERINMSA"]
+license = "MIT"
+repository = ""
+edition = "2021"
+rust-version = "1.70"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[build-dependencies]
+tauri-build = { version = "2.0", features = [] }
+
+[dependencies]
+tauri = { version = "2.0", features = ["webview-data-url"] }
+tauri-plugin-shell = "2.0"
+tauri-plugin-dialog = "2.0"
+tauri-plugin-fs = "2.0"
+tauri-plugin-http = "2.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+[features]
+# This feature is used for production builds or when `devUrl` points to the filesystem
+custom-protocol = ["tauri/custom-protocol"]
