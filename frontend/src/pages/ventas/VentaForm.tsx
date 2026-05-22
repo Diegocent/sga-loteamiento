@@ -469,6 +469,7 @@ export function VentaForm({ mode, ventaData, onClose, onSave, permisos }: VentaF
           nombre: cliente.nombre || "",
           apellido: cliente.apellido || "",
           cedula: cliente.cedula || cliente.ci || "",
+          ruc: cliente.ruc || undefined,
           direccion: cliente.direccion || cliente.direccion_particular,
         },
         venta: {

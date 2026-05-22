@@ -145,6 +145,7 @@ export async function generarFacturaCobro(datos: {
     nombre: string;
     apellido: string;
     cedula: string;
+    ruc?: string;
     direccion?: string;
   };
   venta: {
@@ -184,7 +185,11 @@ export async function generarFacturaCobro(datos: {
   doc.setFontSize(8);
   doc.text(`${datos.cliente.nombre} ${datos.cliente.apellido}`, 10, yPos);
   yPos += 4;
-  doc.text(`C.I.: ${datos.cliente.cedula}`, 10, yPos);
+  const lineaDocCliente = textoDocumentoClienteFactura(datos.cliente, { conEtiquetas: true });
+  if (lineaDocCliente) {
+    doc.text(lineaDocCliente, 10, yPos);
+    yPos += 4;
+  }
   if (datos.cliente.direccion) {
     yPos += 4;
     doc.text(datos.cliente.direccion, 10, yPos);
@@ -289,7 +294,7 @@ export async function generarFacturaCobro(datos: {
 export async function generarFacturaEntrega(datos: {
   numeroFactura: string;
   fecha: string;
-  cliente: { nombre: string; apellido: string; cedula: string; direccion?: string };
+  cliente: { nombre: string; apellido: string; cedula: string; ruc?: string; direccion?: string };
   venta: { numeroVenta: string; fraccion?: string; manzana?: string; lote?: string };
   total: number;
   formaPago?: string;
@@ -436,17 +441,29 @@ async function obtenerSeparacionDuplicadoMm(): Promise<number> {
   return 0;
 }
 
-/** Texto combinado C.I. / R.U.C. para factura preimpresa (no se pierde uno si existen ambos). */
-export function textoDocumentoClienteFactura(cliente: {
-  cedula?: string;
-  ruc?: string;
-  ci?: string;
-}): string {
+/** Opciones para cómo mostrar el documento del cliente en PDF. */
+export type TextoDocumentoClienteOpciones = {
+  /** En preimpreso las leyendas RUC/CI ya están en el papel; por defecto sólo el número. */
+  conEtiquetas?: boolean;
+};
+
+/**
+ * Valor del documento tributario del cliente para factura: preferencia RUC sobre C.I.
+ * En preimpreso se omite el texto "R.U.C.:" / "C.I.:" (el talón ya lo trae); en factura PDF generada opcionalmente `conEtiquetas: true`.
+ */
+export function textoDocumentoClienteFactura(
+  cliente: {
+    cedula?: string;
+    ruc?: string;
+    ci?: string;
+  },
+  options?: TextoDocumentoClienteOpciones,
+): string {
   const ci = String(cliente?.cedula ?? cliente?.ci ?? "").trim();
   const ruc = String(cliente?.ruc ?? "").trim();
-  if (ci && ruc) return `C.I.: ${ci} — R.U.C.: ${ruc}`;
-  if (ci) return `C.I.: ${ci}`;
-  if (ruc) return `R.U.C.: ${ruc}`;
+  const conEt = options?.conEtiquetas === true;
+  if (ruc) return conEt ? `R.U.C.: ${ruc}` : ruc;
+  if (ci) return conEt ? `C.I.: ${ci}` : ci;
   return "";
 }
 

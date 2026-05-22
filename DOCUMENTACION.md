@@ -29,7 +29,7 @@ Notas:
 
 ### Tabla `clientes`
 
-- `ruc` (VARCHAR, opcional): R.U.C.; se guarda y muestra junto a la C.I. en la factura preimpresa.
+- `ruc` (VARCHAR, opcional): en la factura preimpresa sólo se imprime el **valor** del documento (prioridad RUC; si no hay, cédula); el talón ya tiene impresas las leyendas RUC/CI, no se repiten en el PDF.
 
 ### Tabla `cobranzas`
 
@@ -95,7 +95,7 @@ El usuario sigue pudiendo editar el texto manualmente desde el input "Concepto".
 
 ### Datos en la factura desde cobranzas
 
-Al registrar el cobro en Tesorería, el PDF preimpreso se arma con `generarFacturaPreimpresa` y el objeto `cliente` que viene del mismo **GET cuotas-vencidas** (u actualización posterior del cliente). El mapeo está centralizado en `frontend/src/lib/clienteFacturaDesdeApi.ts` (`clienteFacturaDesdeApi`): nombre/apellido, **cédula** (`cedula` o alias `ci`), **RUC**, dirección (`direccion_particular` → `direccion` → `direccion_laboral`), teléfono (`telefono_movil` → `telefono_particular` → `telefono_laboral` → `telefono`). Los campos de empresa (razón social, RUC empresa, timbrado) siguen siendo constantes en `facturaGenerator.ts`. Montos, concepto (texto del formulario al imprimir), número y fecha de factura salen del propio flujo de cobranza guardado.
+Al registrar el cobro en Tesorería, el PDF preimpreso se arma con `generarFacturaPreimpresa` y el objeto `cliente` que viene del mismo **GET cuotas-vencidas** (u actualización posterior del cliente). El mapeo está centralizado en `frontend/src/lib/clienteFacturaDesdeApi.ts` (`clienteFacturaDesdeApi`): nombre/apellido, **cédula** (`cedula` o alias `ci`), **RUC**, dirección (`direccion_particular` → `direccion` → `direccion_laboral`), teléfono (`telefono_movil` → `telefono_particular` → `telefono_laboral` → `telefono`). En el casillero de documento del cliente se escribe **sólo el número** (prioridad RUC; si no existe, cédula); no se antepone texto `R.U.C.:` ni `C.I.:` porque el preimpreso ya lo trae impreso. Los campos de empresa (razón social, RUC empresa, timbrado) siguen siendo constantes en `facturaGenerator.ts`. Montos, concepto (texto del formulario al imprimir), número y fecha de factura salen del propio flujo de cobranza guardado.
 
 ## Comandos útiles
 
