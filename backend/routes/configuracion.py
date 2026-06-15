@@ -122,6 +122,8 @@ def get_configuracion_sistema(current_user):
         # Diseño de factura preimpresa (bloques posicionables en el front)
         'layout_factura': get_config_value('layout_factura', []) or [],
         'factura_separacion_duplicado_cm': float(get_config_value('factura_separacion_duplicado_cm', 0) or 0),
+        'factura_ancho_cm': float(get_config_value('factura_ancho_cm', 21.2) or 21.2),
+        'factura_alto_cm': float(get_config_value('factura_alto_cm', 15) or 15),
         }
         
         return jsonify(config), 200
@@ -167,6 +169,8 @@ def get_configuracion_sistema(current_user):
                 'tamaño_logo': {'ancho': 80, 'alto': 80},
                 'layout_factura': [],
                 'factura_separacion_duplicado_cm': 0.0,
+                'factura_ancho_cm': 21.2,
+                'factura_alto_cm': 15.0,
             }
             return jsonify(default_config), 200
         except Exception as default_error:
@@ -255,6 +259,30 @@ def update_configuracion_sistema(current_user):
             v,
             'number',
             'Separación vertical entre copias duplicadas en factura (cm)',
+        )
+    if 'factura_ancho_cm' in data:
+        try:
+            v = float(data['factura_ancho_cm'])
+        except (TypeError, ValueError):
+            return jsonify({'error': 'factura_ancho_cm debe ser un número'}), 400
+        v = max(8.0, min(v, 50.0))
+        _set_config(
+            'factura_ancho_cm',
+            v,
+            'number',
+            'Ancho de cada copia de factura preimpresa (cm)',
+        )
+    if 'factura_alto_cm' in data:
+        try:
+            v = float(data['factura_alto_cm'])
+        except (TypeError, ValueError):
+            return jsonify({'error': 'factura_alto_cm debe ser un número'}), 400
+        v = max(5.0, min(v, 40.0))
+        _set_config(
+            'factura_alto_cm',
+            v,
+            'number',
+            'Alto de cada copia de factura preimpresa (cm)',
         )
     
     return jsonify({'mensaje': 'Configuración actualizada correctamente'}), 200

@@ -30,6 +30,10 @@ Notas:
 ### Tabla `clientes`
 
 - `ruc` (VARCHAR, opcional): en la factura preimpresa sólo se imprime el **valor** del documento (prioridad RUC; si no hay, cédula); el talón ya tiene impresas las leyendas RUC/CI, no se repiten en el PDF.
+- **Campos opcionales unificados (venta y catálogo)**: los únicos obligatorios para alta/edición de cliente son `nombre` y la **cédula**. `apellido`, `pais`, `estado_civil`, `sexo`, `titulo`, `notas`, direcciones y teléfonos son opcionales tanto en la pantalla de Venta como en la pantalla de Catálogo (Base de datos → Clientes).
+  - `nombre` y `apellido` son `NOT NULL` en la BD: si llegan vacíos/`null` se persisten como cadena vacía `""` (sin requerir migración). El resto de los opcionales se guardan como `NULL` cuando vienen vacíos.
+  - Backend: `backend/routes/catalogos.py` normaliza con `_optional_client_str` (lista `OPTIONAL_CLIENT_TEXT_KEYS`, ahora incluye `titulo`, `notas`, `estado_civil`, `sexo`, `cedula`) y con `NOT_NULL_CLIENT_TEXT_KEYS` para `nombre`/`apellido`. Aplica tanto en `create_cliente` como en `update_cliente`.
+  - `sexo`: se normaliza a `masculino`/`femenino`; al cargar registros antiguos con `M`/`F` se convierten al leer (`normalizarSexoCliente` en `ClientesTab.tsx`) para que el `<select>` recupere el valor correctamente al editar.
 
 ### Tabla `cobranzas`
 
@@ -82,16 +86,30 @@ El usuario sigue pudiendo editar el texto manualmente desde el input "Concepto".
 - En vista de venta (solo lectura), el calendario del plan recalcula filas Pendiente/Vencida con la misma función para no depender de capital/IVA incoherentes guardados en BD en versiones anteriores.
 - En cobranzas, el costo de cada cuota es **canónico**: `(precio − descuento − monto_entrega − refuerzo × cantidad_refuerzos) / cantidad_cuotas`. `_costo_canonico_linea_cuota` es la fuente de verdad; los valores stale en `cuota.capital`, `cuota.iva`, `cuota.total` se ignoran. Sobre ese costo se aplica la regla 70/30 para capital e IVA, y el interés moratorio (con su IVA cuando `iva_interes` está activo) se suma aparte **solo si la fecha de cobro cae en un mes calendario estrictamente posterior al mes del vencimiento** (pagar en el mismo mes que el vencimiento no genera mora aunque el día de pago sea después del día de vencimiento). En un cobro múltiple, cada línea se evalúa contra su propia `fecha_vencimiento`. El IVA mostrado en pantalla y PDF incluye el IVA sobre interés cuando aplica.
 
-### Intereses moratorios
+### Intereses moratorios (ACUMULATIVO por meses de atraso)
 
 - Interés moratorio por porcentaje configurado en la venta.
-- **Gracia por mes calendario**: no se cobra mora si el pago se registra en el **mismo mes y año** que la fecha de vencimiento de la cuota (entrega/refuerzo: misma regla respecto a su fecha de referencia). Solo si el cobro es en un **mes posterior** se aplican interés e IVA sobre interés (salvo «No cobrar interés» o exoneración equivalente).
-- Si `iva_interes` está activo, se suma **10% adicional sobre el interés**.
-- Ese IVA sobre interés es extra (no incluido en el interés base).
+- **Gracia por mes calendario**: no se cobra mora si el pago se registra en el **mismo mes y año** que la fecha de vencimiento de la cuota (entrega/refuerzo: misma regla respecto a su fecha de referencia).
+- **Acumulativo**: a partir del primer mes posterior, el interés mensual se multiplica por la **cantidad de meses calendario de atraso**. Ej.: una cuota que venció en 12/2025 y se cobra en 10/2026 figura con el interés normal **× 10**; la cuota siguiente (venc. 01/2026) con **× 9**, y así sucesivamente, porque cada cuota se evalúa contra su propia `fecha_vencimiento`.
+  - Fórmula: `interés = (capital + IVA de la línea) × porcentaje_interes / 100 × meses_atraso`.
+  - `meses_atraso = (año_cobro − año_venc) × 12 + (mes_cobro − mes_venc)`, con mínimo 0.
+- Si `iva_interes` está activo, se suma **10% adicional sobre el interés acumulado** (`interés / 10`). Ese IVA sobre interés es extra (no incluido en el interés base) y se refleja en el IVA mostrado en pantalla y factura.
+- Helper único compartido: `backend/utils/mora.py → meses_atraso_calendario` (usado por `cobranzas.py` y `reportes.py`); en el frontend, `cobranzaFechaPago.ts → mesesAtrasoPorFechas`. El cálculo de pantalla (`montosLineaRespetandoFechaPago` / `montosLineaConMoraAcumulada`) recalcula el interés según la fecha de cobro seleccionada para que coincida con lo que persiste el backend.
 
 ## Factura preimpresa (configuración)
 
 - Clave `factura_separacion_duplicado_cm` (0–20, número): espacio vertical en centímetros entre la primera copia y el duplicado al generar el HTML/PDF para impresión; se define en Pantalla configuración → pestaña Factura.
+- Claves `factura_ancho_cm` (8–50, por defecto **21,2**) y `factura_alto_cm` (5–40, por defecto **15**): ancho y alto de **cada copia** de la factura preimpresa (original y duplicado), editables en la misma pestaña Factura.
+
+### Geometría y unidades (mm/cm) — fidelidad al imprimir
+
+- **Fuente única de verdad**: toda la conversión de coordenadas vive en `frontend/src/lib/facturaLayoutConstants.ts`. El diseñador de la pestaña Factura (`FacturaTab.tsx`) y el generador del PDF (`facturaGenerator.ts`) importan exactamente las mismas constantes y funciones, evitando que se desincronicen las escalas.
+  - Lienzo del diseñador: `FACTURA_CANVAS_W = 800` px × `FACTURA_CANVAS_H = 600` px.
+  - Tamaño por defecto de cada copia: **21,2 × 15 cm** (`FACTURA_ANCHO_MM_DEFAULT = 212`, `FACTURA_ALTO_COPIA_MM_DEFAULT = 150`), configurable con `factura_ancho_cm` / `factura_alto_cm`.
+  - Alto de la hoja PDF: `facturaHojaAltoMm(altoCopia, gap) = altoCopia × 2 + gap`.
+  - Conversión px↔mm: `facturaPxToMmX/Y`, `facturaMmToPxX/Y` (parametrizadas por ancho y alto de copia).
+- **Selector de unidad** (cm/mm) en el diseñador: solo cambia cómo se muestran/editan los valores en pantalla; internamente todo se almacena en px y se convierte a mm para el PDF. Antes, mover un elemento 1 cm en la UI se traducía en 4–5 cm en la hoja por una escala inconsistente entre diseñador y PDF; ahora ambos comparten la misma geometría, por lo que 1 cm en pantalla = 1 cm impreso.
+- Cobertura: `frontend/src/lib/facturaLayoutConstants.test.ts` valida ida/vuelta de conversiones y escalas.
 
 ### Datos en la factura desde cobranzas
 

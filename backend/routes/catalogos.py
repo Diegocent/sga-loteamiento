@@ -45,7 +45,15 @@ OPTIONAL_CLIENT_TEXT_KEYS = frozenset({
     'direccion_laboral',
     'telefono_laboral',
     'telefono_movil',
+    'titulo',
+    'notas',
+    'estado_civil',
+    'sexo',
+    'cedula',
 })
+
+# Campos NOT NULL en BD que se guardan como cadena vacía si llegan vacíos/None.
+NOT_NULL_CLIENT_TEXT_KEYS = frozenset({'nombre', 'apellido'})
 
 
 def _optional_client_str(value):
@@ -735,22 +743,23 @@ def create_cliente(current_user):
             pais_name = str(pais_val)
 
     cliente = Cliente(
-        nombre=data.get('nombre'),
-        apellido=data.get('apellido'),
-        cedula=data.get('cedula'),
+        # nombre/apellido son NOT NULL en BD: el apellido es opcional, se guarda "" si no se envía.
+        nombre=(data.get('nombre') or '').strip(),
+        apellido=(data.get('apellido') or '').strip(),
+        cedula=_optional_client_str(data.get('cedula')),
         ruc=_optional_client_str(data.get('ruc')),
         fecha_nacimiento=fecha_nac,
         telefono_movil=_optional_client_str(data.get('telefono_movil')),
         pais=pais_name or data.get('pais'),
-        estado_civil=data.get('estado_civil'),
-        sexo=data.get('sexo'),
+        estado_civil=_optional_client_str(data.get('estado_civil')),
+        sexo=_optional_client_str(data.get('sexo')),
         ciudad=_optional_client_str(data.get('ciudad')),
-        titulo=data.get('titulo'),
+        titulo=_optional_client_str(data.get('titulo')),
         direccion_particular=_optional_client_str(data.get('direccion_particular')),
         telefono_particular=_optional_client_str(data.get('telefono_particular')),
         direccion_laboral=_optional_client_str(data.get('direccion_laboral')),
         telefono_laboral=_optional_client_str(data.get('telefono_laboral')),
-        notas=data.get('notas')
+        notas=_optional_client_str(data.get('notas'))
     )
 
     db.session.add(cliente)
@@ -898,6 +907,9 @@ def update_cliente(current_user, id):
             setattr(cliente, key, pais_name if pais_name is not None else value)
         elif key in OPTIONAL_CLIENT_TEXT_KEYS:
             setattr(cliente, key, _optional_client_str(value))
+        elif key in NOT_NULL_CLIENT_TEXT_KEYS:
+            # Columnas NOT NULL: nunca null; se guarda "" si llega vacío.
+            setattr(cliente, key, (str(value).strip() if value is not None else ''))
         else:
             setattr(cliente, key, value)
 

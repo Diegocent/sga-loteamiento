@@ -20,7 +20,8 @@ export default defineConfig({
   },
   server: {
     port: 3000,
-    strictPort: false,
+    strictPort: true,
+    host: "127.0.0.1",
     // Configuración para Tauri
     watch: {
       // Tauri uses a fixed port, check if available

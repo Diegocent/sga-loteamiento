@@ -31,8 +31,14 @@ function App() {
   // Evita el parpadeo a negro (redirect a login y desmontaje de toda la app).
   if (!hasHydrated) {
     return (
-      <div className="min-h-screen w-full bg-background flex items-center justify-center">
-        <div className="h-8 w-8 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+      <div
+        className="min-h-screen w-full flex items-center justify-center"
+        style={{ backgroundColor: "#ffffff", color: "#111827" }}
+      >
+        <div
+          className="h-8 w-8 animate-spin rounded-full border-2 border-primary border-t-transparent"
+          style={{ borderColor: "#3b82f6", borderTopColor: "transparent" }}
+        />
       </div>
     );
   }

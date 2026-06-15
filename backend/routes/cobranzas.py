@@ -8,6 +8,7 @@ from utils.iva_cuotas import (
     iva_interes_moratorio,
     normalizar_capital_iva_subtotal,
 )
+from utils.mora import meses_atraso_calendario
 from datetime import datetime, date
 from sqlalchemy import func
 from sqlalchemy.orm import joinedload
@@ -97,6 +98,11 @@ def _costo_linea_cuota_para_calculo(cuota, venta_activa):
         return 0.0
 
 
+def _meses_atraso_calendario(fecha_cobro, fecha_referencia):
+    """Meses calendario de atraso (interés moratorio ACUMULATIVO). Ver utils.mora."""
+    return meses_atraso_calendario(fecha_cobro, fecha_referencia)
+
+
 def _cobra_interes_moratorio_mes_posterior(fecha_cobro, fecha_referencia):
     """
     Interés moratorio solo si la fecha de cobro cae en un mes calendario estrictamente posterior
@@ -104,11 +110,7 @@ def _cobra_interes_moratorio_mes_posterior(fecha_cobro, fecha_referencia):
     Regla de negocio: pagar dentro del mismo mes calendario que el vencimiento no genera mora
     aunque el día de pago sea posterior al día de vencimiento.
     """
-    if fecha_cobro is None or fecha_referencia is None:
-        return False
-    fc = fecha_cobro.date() if isinstance(fecha_cobro, datetime) else fecha_cobro
-    fr = fecha_referencia.date() if isinstance(fecha_referencia, datetime) else fecha_referencia
-    return (fc.year, fc.month) > (fr.year, fr.month)
+    return _meses_atraso_calendario(fecha_cobro, fecha_referencia) > 0
 
 
 def _montos_cuota_vigentes_calendario(cuota, venta_activa, fecha_corte):
@@ -134,7 +136,8 @@ def _montos_cuota_vigentes_calendario(cuota, venta_activa, fecha_corte):
     ):
         pct = float(venta_activa.porcentaje_interes or 0)
         if pct > 0:
-            interes = costo * (pct / 100)
+            meses = _meses_atraso_calendario(fecha_corte, cuota.fecha_vencimiento)
+            interes = costo * (pct / 100) * meses
             if getattr(venta_activa, 'iva_interes', True):
                 iva_col = iva_base + float(iva_interes_moratorio(interes))
     total_line = capital_base + iva_col + interes
@@ -172,7 +175,8 @@ def _normalizar_cuota_a_costo_canonico(cuota, venta_activa, fecha_cobro, exonera
     if aplica_mora and getattr(venta_activa, 'porcentaje_interes', None) is not None:
         pct = float(venta_activa.porcentaje_interes or 0)
         if pct > 0:
-            int_mora = canon * (pct / 100)
+            meses = _meses_atraso_calendario(fecha_cobro, fv)
+            int_mora = canon * (pct / 100) * meses
             iva_int = float(iva_interes_moratorio(int_mora)) if getattr(venta_activa, 'iva_interes', True) else 0.0
             total_canon = canon + int_mora + iva_int
     try:
@@ -760,8 +764,20 @@ def create_cobranza(current_user):
                 return jsonify({'error': 'Ya se registró el cobro de entrega para esta venta'}), 400
             monto_total = float(monto_entrega)
             # IVA sobre entrega: 70% exenta, 30% gravada (5% => IVA = G/21)
-            iva_cobrado = round(iva_linea_70_30(monto_total, getattr(venta, 'iva_porcentaje', 5) or 5), 2)
-            importe_cuota = round(monto_total - iva_cobrado, 2)  # base (exenta + gravada sin IVA)
+            iva_base_entrega = round(iva_linea_70_30(monto_total, getattr(venta, 'iva_porcentaje', 5) or 5), 2)
+            importe_cuota = round(monto_total - iva_base_entrega, 2)  # base (exenta + gravada sin IVA)
+            iva_cobrado = iva_base_entrega
+            # Interés moratorio ACUMULATIVO sobre la entrega (× meses de atraso) cuando aplica.
+            try:
+                fec_ent = getattr(venta, 'fecha_entrega', None) or getattr(venta, 'fecha', None)
+                if (not exonerar_interes) and fec_ent and _cobra_interes_moratorio_mes_posterior(fecha_cobro, fec_ent):
+                    pct_interes = float(getattr(venta, 'porcentaje_interes', 0) or 0)
+                    meses_ent = _meses_atraso_calendario(fecha_cobro, fec_ent)
+                    interes_cobrado = round(monto_total * (pct_interes / 100) * meses_ent, 2) if pct_interes > 0 else 0
+                    if getattr(venta, 'iva_interes', True) and interes_cobrado > 0:
+                        iva_cobrado += round(iva_interes_moratorio(interes_cobrado), 2)
+            except Exception:
+                pass
             concepto = data.get('concepto') or 'Entrega'
         elif tipo_cobranza == 'refuerzo':
             cuota_id = None
@@ -787,7 +803,8 @@ def create_cobranza(current_user):
                     fecha_venc_refuerzo = date(base_ref.year + (numero_refuerzo - 1), base_ref.month, base_ref.day)
                     if (not exonerar_interes) and _cobra_interes_moratorio_mes_posterior(fecha_cobro, fecha_venc_refuerzo):
                         pct_interes = float(getattr(venta, 'porcentaje_interes', 0) or 0)
-                        interes_cobrado = round(monto_total * (pct_interes / 100), 2) if pct_interes > 0 else 0
+                        meses_ref = _meses_atraso_calendario(fecha_cobro, fecha_venc_refuerzo)
+                        interes_cobrado = round(monto_total * (pct_interes / 100) * meses_ref, 2) if pct_interes > 0 else 0
                         if getattr(venta, 'iva_interes', True) and interes_cobrado > 0:
                             iva_cobrado += round(iva_interes_moratorio(interes_cobrado), 2)
             except Exception:
@@ -1726,9 +1743,18 @@ def registrar_cobranzas_multiples(current_user):
                     if aplica_mora:
                         venta = cuota.venta
                         if venta and getattr(venta, 'porcentaje_interes', None) is not None:
+                            # Capital/IVA base desde el costo canónico de la línea (fuente de verdad):
+                            # evita arrastrar IVA sobre interés que pudiera venir incluido en el payload.
+                            iva_pct_ln = int(round(float(getattr(venta, 'iva_porcentaje', None) or 5)))
+                            costo_base = _costo_linea_cuota_para_calculo(cuota, venta)
+                            cap_base, iva_base, _ = _desglose_iva_monto_linea(costo_base, iva_pct_ln)
+                            capital = float(cap_base)
+                            iva = float(iva_base)
                             base_interes = capital + iva
                             porcentaje_interes = float(venta.porcentaje_interes or 0)
-                            interes = base_interes * (porcentaje_interes / 100)
+                            # Interés ACUMULATIVO: interés mensual × meses de atraso de esta cuota.
+                            meses_atraso = _meses_atraso_calendario(fecha_cobro, fv)
+                            interes = base_interes * (porcentaje_interes / 100) * meses_atraso
                             if getattr(venta, 'iva_interes', True):
                                 iva += iva_interes_moratorio(interes)
                     else:

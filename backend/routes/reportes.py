@@ -7,6 +7,7 @@ from utils.iva_cuotas import (
     iva_linea_70_30_int_guaranies,
     normalizar_capital_iva_subtotal,
 )
+from utils.mora import meses_atraso_calendario
 from datetime import datetime, date, timedelta
 from sqlalchemy import func, and_, or_
 import re
@@ -41,7 +42,8 @@ def _totales_cuotas_atrasadas_venta(venta, cuotas_atrasadas, fecha_corte_mora):
             and fecha_corte_mora
             and c.fecha_vencimiento < fecha_corte_mora
         ):
-            intereses += (cap + iva_b) * (porcentaje_interes / 100)
+            meses = meses_atraso_calendario(fecha_corte_mora, c.fecha_vencimiento)
+            intereses += (cap + iva_b) * (porcentaje_interes / 100) * meses
     iva_intereses = (
         iva_interes_moratorio(intereses)
         if getattr(venta, 'iva_interes', True) and intereses > 0
@@ -77,7 +79,8 @@ def _importe_cuota_vencimiento_cuadro(cuota, venta, fecha_corte_mora):
         pct = float(venta.porcentaje_interes or 0)
         if pct > 0:
             base = cap + iva_b
-            interes = base * (pct / 100)
+            meses = meses_atraso_calendario(fecha_corte_mora, cuota.fecha_vencimiento)
+            interes = base * (pct / 100) * meses
             if getattr(venta, 'iva_interes', True):
                 iva = iva_b + iva_interes_moratorio(interes)
             else:

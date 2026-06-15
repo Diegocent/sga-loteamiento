@@ -126,12 +126,18 @@ export function generarCuotasPlan(input: GenerarPlanCuotasInput): CuotaGeneradaP
 
     const estaVencida = fechaVencimiento < fechaActual
     const estado = estaVencida ? "Vencida" : "Pendiente"
+    // Interés moratorio ACUMULATIVO: meses calendario de atraso entre vencimiento y hoy.
+    const mesesAtraso = Math.max(
+      0,
+      (fechaActual.getFullYear() - fechaVencimiento.getFullYear()) * 12 +
+        (fechaActual.getMonth() - fechaVencimiento.getMonth()),
+    )
 
     const des = desgloseIvaMontoLinea(montoLineaSinMora, ivasCuotasPercent)
     let interesPorCuota = 0
-    if (estaVencida && porcentajeInteresMoratorio > 0) {
+    if (mesesAtraso > 0 && porcentajeInteresMoratorio > 0) {
       const baseInteres = des.capital + des.iva
-      interesPorCuota = baseInteres * (porcentajeInteresMoratorio / 100)
+      interesPorCuota = baseInteres * (porcentajeInteresMoratorio / 100) * mesesAtraso
     }
     const interesR = Math.round(interesPorCuota)
     const ivaInteres =

@@ -50,4 +50,15 @@ describe("ClientesTab", () => {
     expect(label).toBeTruthy();
     expect(label.textContent).toBe("Título");
   });
+
+  it("solo Nombre y C.I. son obligatorios (Apellido, País, Estado Civil y Sexo son opcionales)", () => {
+    render(<ClientesTab catalogos={buildCatalogosMock() as any} />);
+
+    // Campos opcionales: la etiqueta incluye "(opcional)".
+    for (const campo of [/Apellido/, /País/, /Estado Civil/, /Sexo/]) {
+      const labels = screen.getAllByText(campo);
+      expect(labels.length).toBeGreaterThan(0);
+      expect(labels[0].textContent?.toLowerCase()).toContain("opcional");
+    }
+  });
 });

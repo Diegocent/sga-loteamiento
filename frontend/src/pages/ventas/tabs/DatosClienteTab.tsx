@@ -184,7 +184,8 @@ export function DatosClienteTab({ data, onChange, readOnly = false, onNotify }: 
       }
       const payload = {
         nombre: nombreOk,
-        apellido: String(nuevoCliente.apellido || "").trim(),
+        apellido: o(nuevoCliente.apellido),
+        cedula: cedulaOk,
         ruc: o(nuevoCliente.ruc),
         fecha_nacimiento: nuevoCliente.fecha_nacimiento || null,
         pais: nuevoCliente.pais || null,

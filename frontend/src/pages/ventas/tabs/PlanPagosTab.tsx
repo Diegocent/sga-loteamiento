@@ -226,6 +226,7 @@ export function PlanPagosTab({ data, onChange, datosFinancieros, readOnly = fals
       const cuotaBase = normalizarCuotaIvaDesdeBackend(cuota, pctIvaCuotas)
       /** Mora en preview solo si el mes actual es posterior al mes del vencimiento (misma lógica que cobranzas). */
       let estaVencida = false
+      let mesesAtraso = 0
       if (cuotaBase.fecha_vencimiento) {
         const fechaVencimiento = parseVencimientoCuotaLocal(String(cuotaBase.fecha_vencimiento))
         if (fechaVencimiento) {
@@ -236,7 +237,9 @@ export function PlanPagosTab({ data, onChange, datosFinancieros, readOnly = fals
           const vm = fechaVencimiento.getMonth()
           const ay = fechaActual.getFullYear()
           const am = fechaActual.getMonth()
-          estaVencida = ay > vy || (ay === vy && am > vm)
+          mesesAtraso = (ay - vy) * 12 + (am - vm)
+          if (mesesAtraso < 0) mesesAtraso = 0
+          estaVencida = mesesAtraso > 0
         }
       }
 
@@ -246,7 +249,8 @@ export function PlanPagosTab({ data, onChange, datosFinancieros, readOnly = fals
           const capital = Number(cuotaBase.capital) || 0
           const iva = Number(cuotaBase.iva) || 0
           const baseInteres = capital + iva
-          const interesMoratorio = baseInteres * (porcentajeInteres / 100)
+          // Interés moratorio ACUMULATIVO: interés mensual × meses de atraso.
+          const interesMoratorio = baseInteres * (porcentajeInteres / 100) * mesesAtraso
           const ivaInteres =
             datosFinancieros?.ivasSobreIntereses || data.iva_interes
               ? ivaDesdeInteresMoratorio(interesMoratorio)

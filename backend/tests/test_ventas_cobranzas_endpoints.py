@@ -907,7 +907,10 @@ def test_cuotas_vencidas_usa_costo_canonico_aunque_capital_iva_esten_stale(clien
     db.session.commit()
 
     fecha_actual = date.today()
-    aplica_mora = fecha_actual > date(2025, 12, 10)
+    venc = date(2025, 12, 10)
+    # Interés ACUMULATIVO: meses calendario de atraso entre vencimiento y hoy (el endpoint usa date.today()).
+    meses_atraso = max(0, (fecha_actual.year - venc.year) * 12 + (fecha_actual.month - venc.month))
+    aplica_mora = meses_atraso > 0
 
     resp = client.get(
         f"/api/cobranzas/cuotas-vencidas?fraccion_id={fr.id}&manzana=1&lote={lote.id}",
@@ -925,7 +928,7 @@ def test_cuotas_vencidas_usa_costo_canonico_aunque_capital_iva_esten_stale(clien
     iva_base_esperado = round(400000 * 0.30 / 21)
     capital_esperado = 400000 - iva_base_esperado
     if aplica_mora:
-        interes_esperado = 400000 * 0.03
+        interes_esperado = 400000 * 0.03 * meses_atraso
         iva_interes_esperado = round(interes_esperado / 10)
         assert capital == capital_esperado
         assert abs(iva - (iva_base_esperado + iva_interes_esperado)) <= 1
@@ -936,6 +939,79 @@ def test_cuotas_vencidas_usa_costo_canonico_aunque_capital_iva_esten_stale(clien
         assert iva == iva_base_esperado
         assert interes == 0.0
         assert total == 400000
+
+
+def test_registrar_multiple_interes_acumulativo_por_meses_de_atraso(client, auth_headers):
+    """
+    El interés moratorio es ACUMULATIVO: cobrar 10 meses después del vencimiento aplica
+    el interés mensual × 10, y el IVA sobre interés se calcula sobre ese interés acumulado.
+    """
+    fr, _, lote, cliente = _seed_base_entities()
+    venta = Venta(
+        numero_venta="900-ACUM-1",
+        fecha=date(2025, 12, 1),
+        lote_id=lote.id,
+        cliente_id=cliente.id,
+        precio=400000,
+        descuento_monto=0,
+        monto_entrega=0,
+        refuerzo=0,
+        cantidad_refuerzos=0,
+        cantidad_cuotas=1,
+        forma_pago="Credito",
+        estado="Activo",
+        porcentaje_interes=3.0,
+        iva_porcentaje=5,
+        iva_interes=True,
+    )
+    db.session.add(venta)
+    db.session.commit()
+
+    cuota_1 = Cuota(
+        venta_id=venta.id,
+        numero_cuota=1,
+        fecha_vencimiento=date(2025, 12, 10),
+        capital=394286,
+        interes=0,
+        iva=5714,
+        total=400000,
+        saldo=400000,
+        estado="Pendiente",
+    )
+    db.session.add(cuota_1)
+    db.session.commit()
+
+    # Cobro 10 meses calendario después del vencimiento (12/2025 -> 10/2026).
+    resp = client.post(
+        "/api/cobranzas/registrar-multiple",
+        json={
+            "fecha_cobro": "2026-10-15",
+            "cobrador_id": None,
+            "concepto": "Pago cuota 1 atrasada",
+            "cliente_id": cliente.id,
+            "venta_id": venta.id,
+            "cuotas": [
+                {
+                    "cuota_id": cuota_1.id,
+                    "capital": 394286,
+                    "interes": 0,
+                    "iva": 5714,
+                    "otros_cargos": 0,
+                    "descuento_capital": 0,
+                    "descuento_interes": 0,
+                }
+            ],
+        },
+        headers=auth_headers,
+    )
+    assert resp.status_code == 201, resp.get_json()
+    cob = Cobranza.query.order_by(Cobranza.id.desc()).first()
+    assert cob is not None
+    interes_esperado = 400000 * 0.03 * 10  # interés mensual × 10 meses
+    iva_base_esperado = round(400000 * 0.30 / 21)
+    iva_interes_esperado = round(interes_esperado / 10)
+    assert abs(float(cob.interes_cobrado or 0) - interes_esperado) <= 1
+    assert abs(float(cob.iva_cobrado or 0) - (iva_base_esperado + iva_interes_esperado)) <= 2
 
 
 def test_cuotas_vencidas_autosana_cuota_pagada_con_saldo_residual_stale(client, auth_headers):

@@ -7,7 +7,20 @@ import logoImage from "@/assets/logo.png";
 import { logger } from "./logger";
 import { apiService } from "@/services/api";
 import type { BloqueLayoutFactura } from "./facturaLayoutConstants";
-import { bloqueImprimeEnPdf, layoutSinMarcaCondicionLegacy, normalizarBloqueFactura } from "./facturaLayoutConstants";
+import {
+  bloqueImprimeEnPdf,
+  layoutSinMarcaCondicionLegacy,
+  normalizarBloqueFactura,
+  FACTURA_CANVAS_W,
+  FACTURA_CANVAS_H,
+  FACTURA_ANCHO_MM_DEFAULT,
+  FACTURA_ALTO_COPIA_MM_DEFAULT,
+  facturaAnchoMmDesdeCm,
+  facturaAltoCopiaMmDesdeCm,
+  facturaCopiaAltoMm,
+  facturaHojaAltoMm,
+  normalizarFacturaGapMm,
+} from "./facturaLayoutConstants";
 
 export type { BloqueLayoutFactura } from "./facturaLayoutConstants";
 export {
@@ -411,9 +424,9 @@ function totalesItemsPreimpresa(items: ItemFacturaPreimpresa[]) {
   return { cantidadTotal, importeTotal, subtotalExentas, subtotal5, subtotal10 };
 }
 
-/** Canvas del personalizador (FacturaTab), en px */
-const LAYOUT_CANVAS_W = 800;
-const LAYOUT_CANVAS_H = 600;
+/** Canvas del personalizador (FacturaTab), en px. Fuente única en facturaLayoutConstants. */
+const LAYOUT_CANVAS_W = FACTURA_CANVAS_W;
+const LAYOUT_CANVAS_H = FACTURA_CANVAS_H;
 
 function normalizarRespuestaConfig(resp: unknown): Record<string, unknown> {
   if (resp && typeof resp === "object") {
@@ -439,6 +452,30 @@ async function obtenerSeparacionDuplicadoMm(): Promise<number> {
     logger.warn("No se pudo leer factura_separacion_duplicado_cm", { error: String(e) });
   }
   return 0;
+}
+
+async function obtenerDimensionesFacturaMm(): Promise<{
+  anchoMm: number;
+  copiaAltoMm: number;
+  gapMm: number;
+}> {
+  try {
+    const raw = await apiService.getConfiguracionSistema();
+    const cfg = normalizarRespuestaConfig(raw);
+    const anchoCm = Number(cfg.factura_ancho_cm);
+    const altoCm = Number(cfg.factura_alto_cm);
+    const anchoMm = Number.isFinite(anchoCm) ? facturaAnchoMmDesdeCm(anchoCm) : FACTURA_ANCHO_MM_DEFAULT;
+    const copiaAltoMm = Number.isFinite(altoCm) ? facturaAltoCopiaMmDesdeCm(altoCm) : FACTURA_ALTO_COPIA_MM_DEFAULT;
+    const gapMm = await obtenerSeparacionDuplicadoMm();
+    return { anchoMm, copiaAltoMm, gapMm };
+  } catch (e) {
+    logger.warn("No se pudo leer dimensiones de factura", { error: String(e) });
+    return {
+      anchoMm: FACTURA_ANCHO_MM_DEFAULT,
+      copiaAltoMm: FACTURA_ALTO_COPIA_MM_DEFAULT,
+      gapMm: 0,
+    };
+  }
 }
 
 /** Opciones para cómo mostrar el documento del cliente en PDF. */
@@ -567,7 +604,7 @@ function dibujarBloquesLayoutPreimpresa(
       raw ||
       (b.id === "detalle" ? (valores.concepto ?? "").trim() : "");
     if (!text) continue;
-    const fontPt = Math.max(6, Math.min(24, Math.round((b.fontSize || 14) * 0.62)));
+    const fontPt = Math.max(6, Math.min(24, Math.round((b.fontSize || 9) * 0.62)));
     doc.setFont("helvetica", b.fontWeight === "bold" ? "bold" : "normal");
     doc.setFontSize(fontPt);
     doc.setTextColor(COLORS.text);
@@ -654,12 +691,11 @@ export async function generarFacturaPreimpresa(datos: {
   total: number;
   formaPago?: string;
 }) {
-  const gapMm = await obtenerSeparacionDuplicadoMm();
-  // Hoja A4 con hueco vertical entre la copia original y el duplicado (config en cm).
-  const PAGE_WIDTH = 210;
-  const PAGE_HEIGHT = 297;
-  const FACTURA_SECTION_HEIGHT = (PAGE_HEIGHT - gapMm) / 2;
-  const segundaCopiaOffset = FACTURA_SECTION_HEIGHT + gapMm;
+  const { anchoMm, copiaAltoMm, gapMm } = await obtenerDimensionesFacturaMm();
+  const PAGE_WIDTH = anchoMm;
+  const FACTURA_SECTION_HEIGHT = facturaCopiaAltoMm(copiaAltoMm);
+  const PAGE_HEIGHT = facturaHojaAltoMm(copiaAltoMm, gapMm);
+  const segundaCopiaOffset = FACTURA_SECTION_HEIGHT + normalizarFacturaGapMm(gapMm);
 
   const doc = new jsPDF({
     orientation: "portrait",

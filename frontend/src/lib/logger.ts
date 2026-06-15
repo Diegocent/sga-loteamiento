@@ -24,7 +24,11 @@ class Logger {
   private initialized: boolean = false;
 
   constructor() {
-    this.isTauri = typeof window !== 'undefined' && !!(window as any).__TAURI__;
+    const w = typeof window !== "undefined" ? (window as unknown as {
+      __TAURI__?: unknown;
+      __TAURI_INTERNALS__?: unknown;
+    }) : null;
+    this.isTauri = !!(w?.__TAURI_INTERNALS__ || w?.__TAURI__);
     if (this.isTauri) {
       this.initializeTauriLogging().catch(() => {});
     }

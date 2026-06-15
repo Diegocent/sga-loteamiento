@@ -104,6 +104,8 @@ export function Configuracion() {
     // Diseño factura preimpresa (bloques desde FacturaTab)
     layout_factura: [] as unknown[],
     factura_separacion_duplicado_cm: 0,
+    factura_ancho_cm: 21.2,
+    factura_alto_cm: 15,
   });
 
   // Pantallas disponibles para permisos
@@ -438,20 +440,28 @@ export function Configuracion() {
             onSeparacionDuplicadoCmChange={(cm) =>
               setConfig((prev) => ({ ...prev, factura_separacion_duplicado_cm: cm }))
             }
+            anchoCm={Number(config.factura_ancho_cm) || 21.2}
+            altoCm={Number(config.factura_alto_cm) || 15}
+            onAnchoCmChange={(cm) => setConfig((prev) => ({ ...prev, factura_ancho_cm: cm }))}
+            onAltoCmChange={(cm) => setConfig((prev) => ({ ...prev, factura_alto_cm: cm }))}
             onLayoutChange={(layout) => setConfig((prev) => ({ ...prev, layout_factura: layout }))}
-            onGuardarLayout={async ({ layout, separacionDuplicadoCm }) => {
+            onGuardarLayout={async ({ layout, separacionDuplicadoCm, anchoCm, altoCm }) => {
               setConfig((prev) => ({
                 ...prev,
                 layout_factura: layout,
                 factura_separacion_duplicado_cm: separacionDuplicadoCm,
+                factura_ancho_cm: anchoCm,
+                factura_alto_cm: altoCm,
               }));
               await apiService.updateConfiguracionSistema({
                 layout_factura: layout,
                 factura_separacion_duplicado_cm: separacionDuplicadoCm,
+                factura_ancho_cm: anchoCm,
+                factura_alto_cm: altoCm,
               });
               showNotification(
                 "success",
-                "Diseño de factura y separación del duplicado guardados correctamente.",
+                "Diseño de factura, tamaño y separación del duplicado guardados correctamente.",
               );
             }}
           />

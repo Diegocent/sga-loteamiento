@@ -74,6 +74,14 @@ export function ClientesTab({ catalogos, permisos }: ClientesTabProps) {
     setFormFields(prev => ({ ...prev, [field]: value }));
   };
 
+  /** Normaliza el sexo guardado (acepta valores legacy M/F y masculino/femenino). */
+  const normalizarSexoCliente = (raw: unknown): string => {
+    const s = String(raw ?? "").trim().toLowerCase();
+    if (s === "m" || s === "masculino") return "masculino";
+    if (s === "f" || s === "femenino") return "femenino";
+    return "";
+  };
+
   const opcionesPaisesCliente = useMemo(
     () =>
       (paises || []).map((p: { id?: number; nombre?: string }) => ({
@@ -93,8 +101,8 @@ export function ClientesTab({ catalogos, permisos }: ClientesTabProps) {
   );
   const opcionesSexoCliente = useMemo(
     () => [
-      { value: "M", label: "Masculino" },
-      { value: "F", label: "Femenino" },
+      { value: "masculino", label: "Masculino" },
+      { value: "femenino", label: "Femenino" },
     ],
     [],
   );
@@ -156,21 +164,18 @@ export function ClientesTab({ catalogos, permisos }: ClientesTabProps) {
         });
         setClientePais(currentRecord.pais ?? "");
         setClienteEstadoCivil(currentRecord.estado_civil ?? "");
-        setClienteSexo(currentRecord.sexo ?? "");
+        setClienteSexo(normalizarSexoCliente(currentRecord.sexo));
         setActiveFormTab("general");
       }
     }
   }, [showForm.clientes, formMode, currentRecord, setClientePais, setClienteEstadoCivil, setClienteSexo]);
 
   const handleSave = async () => {
-    // Validar campos obligatorios (Todos los de General)
+    // Obligatorios: solo Nombre y C.I. (mismo criterio que la pantalla de venta).
+    // El resto (apellido, país, estado civil, sexo, etc.) es opcional.
     const camposObligatorios = [
       { campo: "Nombre", valor: formFields.nombre, id: "nombreCliente", tab: "general" },
-      { campo: "Apellido", valor: formFields.apellido, id: "apellidoCliente", tab: "general" },
       { campo: "C.I.", valor: formFields.cedula, id: "ciCliente", tab: "general" },
-      { campo: "País", valor: clientePais, id: "paisCliente", tab: "general" },
-      { campo: "Estado Civil", valor: clienteEstadoCivil, id: "estadoCivil", tab: "general" },
-      { campo: "Sexo", valor: clienteSexo, id: "sexoCliente", tab: "general" },
     ];
 
     const errores = camposObligatorios.filter(c => !c.valor || c.valor.toString().trim() === "");
@@ -195,21 +200,21 @@ export function ClientesTab({ catalogos, permisos }: ClientesTabProps) {
     };
     const payload = {
       nombre: formFields.nombre.trim(),
-      apellido: formFields.apellido.trim(),
+      apellido: optStr(formFields.apellido),
       cedula: formFields.cedula.trim(),
       ruc: optStr(formFields.ruc),
       fecha_nacimiento: formFields.fechaNacimiento || null,
-      pais: clientePais,
-      estado_civil: clienteEstadoCivil,
-      sexo: clienteSexo,
+      pais: optStr(clientePais),
+      estado_civil: optStr(clienteEstadoCivil),
+      sexo: optStr(clienteSexo),
       ciudad: optStr(formFields.ciudad),
       direccion_particular: optStr(formFields.direccionParticular),
       telefono_particular: optStr(formFields.telefonoParticular),
       direccion_laboral: optStr(formFields.direccionLaboral),
       telefono_laboral: optStr(formFields.telefonoLaboral),
       telefono_movil: optStr(formFields.telefonoMovil),
-      titulo: formFields.titulo.trim(),
-      notas: formFields.notas.trim(),
+      titulo: optStr(formFields.titulo),
+      notas: optStr(formFields.notas),
     };
 
     const updateClienteFn = async () => {
@@ -313,7 +318,7 @@ export function ClientesTab({ catalogos, permisos }: ClientesTabProps) {
                       />
                     </div>
                     <div className="space-y-2">
-                      <Label htmlFor="apellidoCliente">Apellido <span className="text-red-500">*</span></Label>
+                      <Label htmlFor="apellidoCliente">Apellido <span className="text-muted-foreground font-normal">(opcional)</span></Label>
                       <Input
                         id="apellidoCliente"
                         placeholder="Pérez"
@@ -364,7 +369,7 @@ export function ClientesTab({ catalogos, permisos }: ClientesTabProps) {
 
                   <div className="grid grid-cols-3 gap-4">
                     <div className="space-y-2">
-                      <Label htmlFor="paisCliente">País <span className="text-red-500">*</span></Label>
+                      <Label htmlFor="paisCliente">País <span className="text-muted-foreground font-normal">(opcional)</span></Label>
                       <SearchableSelect
                         id="paisCliente"
                         value={String(clientePais || "")}
@@ -377,7 +382,7 @@ export function ClientesTab({ catalogos, permisos }: ClientesTabProps) {
                       />
                     </div>
                     <div className="space-y-2">
-                      <Label htmlFor="estadoCivil">Estado Civil <span className="text-red-500">*</span></Label>
+                      <Label htmlFor="estadoCivil">Estado Civil <span className="text-muted-foreground font-normal">(opcional)</span></Label>
                       <SearchableSelect
                         id="estadoCivil"
                         value={String(clienteEstadoCivil || "")}
@@ -390,7 +395,7 @@ export function ClientesTab({ catalogos, permisos }: ClientesTabProps) {
                       />
                     </div>
                     <div className="space-y-2">
-                      <Label htmlFor="sexoCliente">Sexo <span className="text-red-500">*</span></Label>
+                      <Label htmlFor="sexoCliente">Sexo <span className="text-muted-foreground font-normal">(opcional)</span></Label>
                       <SearchableSelect
                         id="sexoCliente"
                         value={String(clienteSexo || "")}

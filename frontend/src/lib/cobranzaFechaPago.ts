@@ -15,15 +15,28 @@ export function parseFechaIsoODdmmyyyy(value: unknown): string | null {
   return null
 }
 
-/** Mora si el cobro cae en un mes calendario posterior al mes del vencimiento (alineado al backend). */
-export function aplicaMoraPorFechas(fechaPagoIso: string | null | undefined, fechaVencIso: string | null): boolean {
-  if (!fechaPagoIso || !fechaVencIso) return false
+/**
+ * Cantidad de meses calendario de atraso entre el vencimiento y el cobro (alineado al backend).
+ * 0 si el cobro cae en el mismo mes calendario que el vencimiento o antes.
+ * El interés moratorio ACUMULATIVO multiplica el interés mensual por esta cantidad.
+ */
+export function mesesAtrasoPorFechas(
+  fechaPagoIso: string | null | undefined,
+  fechaVencIso: string | null,
+): number {
+  if (!fechaPagoIso || !fechaVencIso) return 0
   const fp = fechaPagoIso.split("T")[0]
   const fv = fechaVencIso.split("T")[0]
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(fp) || !/^\d{4}-\d{2}-\d{2}$/.test(fv)) return false
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(fp) || !/^\d{4}-\d{2}-\d{2}$/.test(fv)) return 0
   const [py, pm] = fp.split("-").map(Number)
   const [vy, vm] = fv.split("-").map(Number)
-  return py > vy || (py === vy && pm > vm)
+  const meses = (py - vy) * 12 + (pm - vm)
+  return meses > 0 ? meses : 0
+}
+
+/** Mora si el cobro cae en un mes calendario posterior al mes del vencimiento (alineado al backend). */
+export function aplicaMoraPorFechas(fechaPagoIso: string | null | undefined, fechaVencIso: string | null): boolean {
+  return mesesAtrasoPorFechas(fechaPagoIso, fechaVencIso) > 0
 }
 
 /** Misma idea que `normalizar_capital_iva_subtotal` en el backend (subtotal entero en guaraníes). */
@@ -80,8 +93,36 @@ export function capitalIvaTotalSinMoraDesdeFila(
 }
 
 /**
- * Montos de línea para pantalla y payload si la fecha de pago no es posterior al vencimiento:
- * sin interés moratorio y sin IVA sobre interés (reexpresa IVA de línea con regla 70/30).
+ * Línea CON mora ACUMULATIVA: interés mensual × meses de atraso, calculado sobre el costo
+ * de la línea sin mora (capital + IVA base). El IVA mostrado incluye el IVA sobre interés.
+ * Es la fuente de verdad de pantalla/payload y debe coincidir con el backend.
+ */
+export function montosLineaConMoraAcumulada(
+  fila: Record<string, unknown>,
+  venta: Record<string, unknown> | null | undefined,
+  ivaPct: number,
+  mesesAtraso: number,
+): { capital: number; iva: number; interes: number; total: number } {
+  const sinMora = capitalIvaTotalSinMoraDesdeFila(fila, venta, ivaPct)
+  const meses = Math.max(0, Math.floor(Number(mesesAtraso) || 0))
+  if (meses <= 0) return sinMora
+  const pctInteres = Number(venta?.porcentaje_interes) || 0
+  if (pctInteres <= 0) return sinMora
+  const costoBase = sinMora.capital + sinMora.iva
+  const interes = Math.round((costoBase * pctInteres) / 100 * meses)
+  const ivaMora = ivaMoraEnteroGuaranies(interes, venta)
+  return {
+    capital: sinMora.capital,
+    iva: sinMora.iva + ivaMora,
+    interes,
+    total: sinMora.capital + sinMora.iva + ivaMora + interes,
+  }
+}
+
+/**
+ * Montos de línea para pantalla y payload según la fecha de pago seleccionada:
+ * - Mismo mes calendario que el vencimiento (o antes): sin interés moratorio (IVA 70/30).
+ * - Mes(es) posterior(es): interés moratorio ACUMULATIVO (× meses de atraso) con su IVA.
  */
 export function montosLineaRespetandoFechaPago(
   fila: Record<string, unknown>,
@@ -107,32 +148,16 @@ export function montosLineaRespetandoFechaPago(
   if (fila.id === "entrega" || fila.es_entrega) {
     const fe =
       parseFechaIsoODdmmyyyy(venta?.fecha_entrega) ?? parseFechaIsoODdmmyyyy(venta?.fecha)
-    if (fe && !aplicaMoraPorFechas(fp, fe)) {
-      return capitalIvaTotalSinMoraDesdeFila(fila, venta, pct)
-    }
-    return { capital, iva, interes, total: totalOrig }
+    const meses = mesesAtrasoPorFechas(fp, fe)
+    if (meses <= 0) return capitalIvaTotalSinMoraDesdeFila(fila, venta, pct)
+    return montosLineaConMoraAcumulada(fila, venta, pct, meses)
   }
 
-  if (fila.es_refuerzo) {
-    const fv = parseFechaIsoODdmmyyyy(fila.fecha_vencimiento)
-    if (fv && !aplicaMoraPorFechas(fp, fv)) {
-      return capitalIvaTotalSinMoraDesdeFila(fila, venta, pct)
-    }
-    return { capital, iva, interes, total: totalOrig }
-  }
-
+  // Cuotas mensuales y refuerzos: misma regla acumulativa por su fecha de vencimiento.
   const fv = parseFechaIsoODdmmyyyy(fila.fecha_vencimiento)
-  if (fv && !aplicaMoraPorFechas(fp, fv)) {
-    return capitalIvaTotalSinMoraDesdeFila(fila, venta, pct)
-  }
-
-  const tp = Math.round(Number(fila.total_programado) || 0)
-  const interesR = Math.round(Number(fila.interes) || 0)
-  if (tp > 0 && interesR <= 0 && Math.abs(Math.round(capital + iva) - tp) > 1) {
-    return capitalIvaTotalSinMoraDesdeFila(fila, venta, pct)
-  }
-
-  return { capital, iva, interes, total: totalOrig }
+  const meses = mesesAtrasoPorFechas(fp, fv)
+  if (meses <= 0) return capitalIvaTotalSinMoraDesdeFila(fila, venta, pct)
+  return montosLineaConMoraAcumulada(fila, venta, pct, meses)
 }
 
 /**

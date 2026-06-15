@@ -81,13 +81,22 @@ export const useAuthStore = create<AuthState>()(
         user: state.user ? normalizarUsuario(state.user) : null,
         isAuthenticated: state.isAuthenticated,
       }),
-      onRehydrateStorage: () => (state) => {
+      onRehydrateStorage: () => (state, error) => {
+        if (error) {
+          console.warn("[AuthStore] Error rehidratando sesión:", error);
+        }
         if (state?.user) {
           state.user = normalizarUsuario(state.user);
         }
-        // Marcar rehidratación lista para no mostrar login/redirect hasta tener el estado real
         useAuthStore.setState({ _hasHydrated: true });
       },
     }
   )
 );
+
+// Asegurar rehidratación en Tauri/WebView (evita pantalla en blanco si onRehydrateStorage no dispara).
+if (typeof window !== "undefined") {
+  const markHydrated = () => useAuthStore.setState({ _hasHydrated: true });
+  useAuthStore.persist.onFinishHydration(markHydrated);
+  window.setTimeout(markHydrated, 800);
+}

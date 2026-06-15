@@ -7,30 +7,37 @@ import { Check, Redo2, Undo2, X } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
   FACTURA_LAYOUT_BLOQUES_INICIALES,
+  buildFacturaLayoutPlantillaCompleta,
   FACTURA_LAYOUT_DATOS_PRUEBA,
+  FACTURA_CANVAS_W,
+  FACTURA_CANVAS_H,
+  FACTURA_ANCHO_CM_DEFAULT,
+  FACTURA_ALTO_CM_DEFAULT,
+  facturaAnchoMmDesdeCm,
+  facturaAltoCopiaMmDesdeCm,
+  facturaCopiaAltoMm,
+  facturaPxToMmX,
+  facturaPxToMmY,
+  facturaMmToPxX,
+  facturaMmToPxY,
+  normalizarFacturaGapMm,
   bloqueImprimeEnPdf,
   layoutSinMarcaCondicionLegacy,
   normalizarBloqueFactura,
   type BloqueLayoutFactura,
 } from "@/lib/facturaLayoutConstants";
 
-// Tamaño del lienzo (px) — mismo ratio que la hoja de factura preimpresa 21×15 cm
-const FACTURA_WIDTH = 800;
-const FACTURA_HEIGHT = 600;
-const CANVAS_CM_W = 21;
-const CANVAS_CM_H = 15;
+// Tamaño del lienzo (px). La geometría física (mm) se centraliza en facturaLayoutConstants
+// para que el diseñador y el PDF coincidan exactamente (1 cm en el diseñador = 1 cm impreso).
+const FACTURA_WIDTH = FACTURA_CANVAS_W;
+const FACTURA_HEIGHT = FACTURA_CANVAS_H;
 
-function pxToCmW(px: number) {
-  return (px / FACTURA_WIDTH) * CANVAS_CM_W;
-}
-function pxToCmH(px: number) {
-  return (px / FACTURA_HEIGHT) * CANVAS_CM_H;
-}
-function cmToPxW(cm: number) {
-  return (cm / CANVAS_CM_W) * FACTURA_WIDTH;
-}
-function cmToPxH(cm: number) {
-  return (cm / CANVAS_CM_H) * FACTURA_HEIGHT;
+/** Unidad de medida del diseñador (lo que el usuario ve y edita). */
+type UnidadFactura = "cm" | "mm";
+
+/** Factor para convertir mm → unidad mostrada (cm = mm/10; mm = mm). */
+function factorUnidad(unidad: UnidadFactura): number {
+  return unidad === "mm" ? 1 : 0.1;
 }
 
 function overlap1D(a0: number, a1: number, b0: number, b1: number) {
@@ -173,6 +180,8 @@ function layoutsEqual(a: BloqueFactura[], b: BloqueFactura[]) {
 export type FacturaGuardarPayload = {
   layout: BloqueFactura[];
   separacionDuplicadoCm: number;
+  anchoCm: number;
+  altoCm: number;
 };
 
 type FacturaTabProps = {
@@ -182,6 +191,10 @@ type FacturaTabProps = {
   loading?: boolean;
   separacionDuplicadoCm?: number;
   onSeparacionDuplicadoCmChange?: (cm: number) => void;
+  anchoCm?: number;
+  altoCm?: number;
+  onAnchoCmChange?: (cm: number) => void;
+  onAltoCmChange?: (cm: number) => void;
 };
 
 export function FacturaTab({
@@ -191,6 +204,10 @@ export function FacturaTab({
   loading,
   separacionDuplicadoCm = 0,
   onSeparacionDuplicadoCmChange,
+  anchoCm = FACTURA_ANCHO_CM_DEFAULT,
+  altoCm = FACTURA_ALTO_CM_DEFAULT,
+  onAnchoCmChange,
+  onAltoCmChange,
 }: FacturaTabProps) {
   const [bloques, setBloques] = useState<BloqueFactura[]>(() =>
     layout && layout.length > 0
@@ -208,9 +225,24 @@ export function FacturaTab({
   const [backgroundImage, setBackgroundImage] = useState<string | null>(null);
   const [past, setPast] = useState<BloqueFactura[][]>([]);
   const [future, setFuture] = useState<BloqueFactura[][]>([]);
+  const [unidad, setUnidad] = useState<UnidadFactura>("cm");
 
   const bloquesRef = useRef(bloques);
   bloquesRef.current = bloques;
+
+  // Geometría física actual: el alto de cada copia depende del espacio entre copias (gap).
+  const anchoMm = facturaAnchoMmDesdeCm(Number(anchoCm));
+  const copiaAltoMm = facturaAltoCopiaMmDesdeCm(Number(altoCm));
+  const gapMm = normalizarFacturaGapMm((Number(separacionDuplicadoCm) || 0) * 10);
+  const uf = factorUnidad(unidad);
+  const unidadLabel = unidad === "mm" ? "mm" : "cm";
+  const anchoCmMostrado = anchoMm / 10;
+  const altoCopiaCm = copiaAltoMm / 10;
+  const pxToUnitW = (px: number) => facturaPxToMmX(px, anchoMm) * uf;
+  const pxToUnitH = (px: number) => facturaPxToMmY(px, copiaAltoMm) * uf;
+  const unitToPxW = (val: number) => facturaMmToPxX(val / uf, anchoMm);
+  const unitToPxH = (val: number) => facturaMmToPxY(val / uf, copiaAltoMm);
+  const pasoUnidad = unidad === "mm" ? 0.1 : 0.01;
 
   const recordAndApply = useCallback(
     (next: BloqueFactura[]) => {
@@ -314,8 +346,15 @@ export function FacturaTab({
     setNotification({ type: null, message: "" });
     const cmRaw = Number(separacionDuplicadoCm);
     const separacionCm = Number.isFinite(cmRaw) ? Math.min(20, Math.max(0, cmRaw)) : 0;
+    const ancho = Number.isFinite(Number(anchoCm)) ? Math.min(50, Math.max(8, Number(anchoCm))) : FACTURA_ANCHO_CM_DEFAULT;
+    const alto = Number.isFinite(Number(altoCm)) ? Math.min(40, Math.max(5, Number(altoCm))) : FACTURA_ALTO_CM_DEFAULT;
     try {
-      await onGuardarLayout({ layout: bloques, separacionDuplicadoCm: separacionCm });
+      await onGuardarLayout({
+        layout: bloques,
+        separacionDuplicadoCm: separacionCm,
+        anchoCm: ancho,
+        altoCm: alto,
+      });
       setNotification({ type: null, message: "" });
     } catch (e) {
       setNotification({ type: "error", message: "Error al guardar el diseño" });
@@ -391,7 +430,7 @@ export function FacturaTab({
     }
     const cmRaw = Number(separacionDuplicadoCm);
     const cmSep = Number.isFinite(cmRaw) ? Math.min(20, Math.max(0, cmRaw)) : 0;
-    const gapPx = Math.round((cmSep / CANVAS_CM_H) * FACTURA_HEIGHT);
+    const gapPx = Math.round(facturaMmToPxY(cmSep * 10, copiaAltoMm));
     return (
       <div className="flex flex-col items-start">
         {renderInvoicePreviewLayer(modo, "original")}
@@ -474,7 +513,7 @@ export function FacturaTab({
               variant="outline"
               disabled={loading}
               onClick={() => {
-                const copia = FACTURA_LAYOUT_BLOQUES_INICIALES.map((b) =>
+                const copia = buildFacturaLayoutPlantillaCompleta(anchoMm, copiaAltoMm).map((b) =>
                   normalizarBloqueFactura({ ...b }),
                 );
                 recordAndApply(copia);
@@ -575,12 +614,56 @@ export function FacturaTab({
         </div>
       </div>
       <div className="w-full max-w-sm rounded-md border p-3">
+        <div className="mb-4 space-y-3 border-b pb-4">
+          <div className="font-semibold">Tamaño de cada copia</div>
+          <p className="text-xs text-muted-foreground">
+            Ancho y alto de cada factura (original y duplicado). Por defecto 21,2 × 15 cm. Se guarda al pulsar{" "}
+            <span className="font-medium text-foreground">Guardar diseño</span>.
+          </p>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <label htmlFor="factura-ancho-cm" className="block text-xs font-medium text-muted-foreground">
+                Ancho (cm)
+              </label>
+              <Input
+                id="factura-ancho-cm"
+                type="number"
+                min={8}
+                max={50}
+                step={0.1}
+                value={Number.isFinite(Number(anchoCm)) ? Number(anchoCm) : FACTURA_ANCHO_CM_DEFAULT}
+                onChange={(e) => {
+                  const n = parseFloat(e.target.value);
+                  const v = Number.isFinite(n) ? Math.min(50, Math.max(8, n)) : FACTURA_ANCHO_CM_DEFAULT;
+                  onAnchoCmChange?.(v);
+                }}
+              />
+            </div>
+            <div className="space-y-1">
+              <label htmlFor="factura-alto-cm" className="block text-xs font-medium text-muted-foreground">
+                Alto (cm)
+              </label>
+              <Input
+                id="factura-alto-cm"
+                type="number"
+                min={5}
+                max={40}
+                step={0.1}
+                value={Number.isFinite(Number(altoCm)) ? Number(altoCm) : FACTURA_ALTO_CM_DEFAULT}
+                onChange={(e) => {
+                  const n = parseFloat(e.target.value);
+                  const v = Number.isFinite(n) ? Math.min(40, Math.max(5, n)) : FACTURA_ALTO_CM_DEFAULT;
+                  onAltoCmChange?.(v);
+                }}
+              />
+            </div>
+          </div>
+        </div>
         {onSeparacionDuplicadoCmChange != null ? (
           <div className="mb-4 space-y-2 border-b pb-4">
             <div className="font-semibold">Copia duplicada (misma hoja)</div>
             <p className="text-xs text-muted-foreground">
-              Separación vertical entre la primera copia y la segunda en el PDF de factura. Se guarda al pulsar{" "}
-              <span className="font-medium text-foreground">Guardar diseño</span>.
+              Separación vertical entre la primera copia y la segunda en el PDF de factura.
             </p>
             <label htmlFor="sep-duplicado-factura" className="block text-xs font-medium text-muted-foreground">
               Separación (cm)
@@ -644,23 +727,42 @@ export function FacturaTab({
           <div className="space-y-2 text-sm">
             <div className="font-medium">{selectedBlock.label}</div>
             <p className="text-xs text-muted-foreground">
-              Lienzo: {CANVAS_CM_W}×{CANVAS_CM_H} cm ({FACTURA_WIDTH}×{FACTURA_HEIGHT} px).{" "}
+              Lienzo: {anchoCmMostrado.toFixed(1)}×{altoCopiaCm.toFixed(1)} cm por copia ({FACTURA_WIDTH}×{FACTURA_HEIGHT} px).{" "}
               <kbd className="rounded border px-1">Shift</kbd>+clic: selección múltiple para alinear.
             </p>
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-medium text-muted-foreground">Unidad:</span>
+              <div className="inline-flex overflow-hidden rounded border">
+                <button
+                  type="button"
+                  className={`px-2 py-0.5 text-xs ${unidad === "cm" ? "bg-primary text-primary-foreground" : "bg-background"}`}
+                  onClick={() => setUnidad("cm")}
+                >
+                  cm
+                </button>
+                <button
+                  type="button"
+                  className={`px-2 py-0.5 text-xs ${unidad === "mm" ? "bg-primary text-primary-foreground" : "bg-background"}`}
+                  onClick={() => setUnidad("mm")}
+                >
+                  mm
+                </button>
+              </div>
+            </div>
             <div className="grid grid-cols-2 gap-2">
-              <label className="col-span-2 block text-xs font-medium text-muted-foreground">Posición (cm)</label>
+              <label className="col-span-2 block text-xs font-medium text-muted-foreground">Posición ({unidadLabel})</label>
               <label className="block">
                 X
                 <input
                   type="number"
-                  step={0.01}
+                  step={pasoUnidad}
                   min={0}
-                  max={pxToCmW(Math.max(0, FACTURA_WIDTH - selectedBlock.width))}
-                  value={Number(pxToCmW(selectedBlock.x).toFixed(2))}
+                  max={pxToUnitW(Math.max(0, FACTURA_WIDTH - selectedBlock.width))}
+                  value={Number(pxToUnitW(selectedBlock.x).toFixed(2))}
                   onChange={(e) => {
-                    const cm = parseFloat(e.target.value);
-                    if (Number.isNaN(cm)) return;
-                    const x = Math.round(cmToPxW(cm));
+                    const val = parseFloat(e.target.value);
+                    if (Number.isNaN(val)) return;
+                    const x = Math.round(unitToPxW(val));
                     onStyleChange(selectedIndex, {
                       x: Math.max(0, Math.min(x, FACTURA_WIDTH - selectedBlock.width)),
                     });
@@ -672,14 +774,14 @@ export function FacturaTab({
                 Y
                 <input
                   type="number"
-                  step={0.01}
+                  step={pasoUnidad}
                   min={0}
-                  max={pxToCmH(Math.max(0, FACTURA_HEIGHT - selectedBlock.height))}
-                  value={Number(pxToCmH(selectedBlock.y).toFixed(2))}
+                  max={pxToUnitH(Math.max(0, FACTURA_HEIGHT - selectedBlock.height))}
+                  value={Number(pxToUnitH(selectedBlock.y).toFixed(2))}
                   onChange={(e) => {
-                    const cm = parseFloat(e.target.value);
-                    if (Number.isNaN(cm)) return;
-                    const y = Math.round(cmToPxH(cm));
+                    const val = parseFloat(e.target.value);
+                    if (Number.isNaN(val)) return;
+                    const y = Math.round(unitToPxH(val));
                     onStyleChange(selectedIndex, {
                       y: Math.max(0, Math.min(y, FACTURA_HEIGHT - selectedBlock.height)),
                     });
@@ -687,19 +789,19 @@ export function FacturaTab({
                   className="mt-0.5 w-full rounded border px-2 py-1"
                 />
               </label>
-              <label className="col-span-2 block text-xs font-medium text-muted-foreground">Tamaño (cm)</label>
+              <label className="col-span-2 block text-xs font-medium text-muted-foreground">Tamaño ({unidadLabel})</label>
               <label className="block">
                 Ancho
                 <input
                   type="number"
-                  step={0.01}
-                  min={Number(pxToCmW(28).toFixed(2))}
-                  max={Number(pxToCmW(Math.max(0, FACTURA_WIDTH - selectedBlock.x)).toFixed(2))}
-                  value={Number(pxToCmW(selectedBlock.width).toFixed(2))}
+                  step={pasoUnidad}
+                  min={Number(pxToUnitW(28).toFixed(2))}
+                  max={Number(pxToUnitW(Math.max(0, FACTURA_WIDTH - selectedBlock.x)).toFixed(2))}
+                  value={Number(pxToUnitW(selectedBlock.width).toFixed(2))}
                   onChange={(e) => {
-                    const cm = parseFloat(e.target.value);
-                    if (Number.isNaN(cm)) return;
-                    const w = Math.round(cmToPxW(cm));
+                    const val = parseFloat(e.target.value);
+                    if (Number.isNaN(val)) return;
+                    const w = Math.round(unitToPxW(val));
                     onStyleChange(selectedIndex, {
                       width: Math.max(28, Math.min(w, FACTURA_WIDTH - selectedBlock.x)),
                     });
@@ -711,14 +813,14 @@ export function FacturaTab({
                 Alto
                 <input
                   type="number"
-                  step={0.01}
-                  min={Number(pxToCmH(22).toFixed(2))}
-                  max={Number(pxToCmH(Math.max(0, FACTURA_HEIGHT - selectedBlock.y)).toFixed(2))}
-                  value={Number(pxToCmH(selectedBlock.height).toFixed(2))}
+                  step={pasoUnidad}
+                  min={Number(pxToUnitH(22).toFixed(2))}
+                  max={Number(pxToUnitH(Math.max(0, FACTURA_HEIGHT - selectedBlock.y)).toFixed(2))}
+                  value={Number(pxToUnitH(selectedBlock.height).toFixed(2))}
                   onChange={(e) => {
-                    const cm = parseFloat(e.target.value);
-                    if (Number.isNaN(cm)) return;
-                    const h = Math.round(cmToPxH(cm));
+                    const val = parseFloat(e.target.value);
+                    if (Number.isNaN(val)) return;
+                    const h = Math.round(unitToPxH(val));
                     onStyleChange(selectedIndex, {
                       height: Math.max(22, Math.min(h, FACTURA_HEIGHT - selectedBlock.y)),
                     });
@@ -787,7 +889,7 @@ export function FacturaTab({
               Tamaño texto:
               <input
                 type="number"
-                min={10}
+                min={6}
                 max={32}
                 value={selectedBlock.fontSize}
                 onChange={(e) => onStyleChange(selectedIndex, { fontSize: Number(e.target.value) })}

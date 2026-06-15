@@ -3,6 +3,63 @@ from datetime import date
 from models import Cliente, Fraccion, Lote, Manzana, Venta, db
 
 
+def test_cliente_crear_con_campos_opcionales_vacios(client, auth_headers):
+    """Crear un cliente solo con nombre y cédula (resto opcional) y recuperarlo intacto."""
+    resp = client.post(
+        "/api/catalogos/clientes",
+        json={
+            "nombre": "Solo",
+            "cedula": "ci-opt-001",
+            # apellido, pais, estado_civil, sexo y demás se omiten (opcionales)
+        },
+        headers=auth_headers,
+    )
+    assert resp.status_code == 201, resp.get_json()
+    creado = resp.get_json()
+    cid = creado["id"]
+    assert creado["nombre"] == "Solo"
+    assert creado["cedula"] == "ci-opt-001"
+    # Campos opcionales no provistos no deben exigirse ni romper la creación.
+    assert (creado.get("apellido") or "") == ""
+    assert creado.get("pais") in (None, "")
+    assert creado.get("sexo") in (None, "")
+
+    # Recuperación por GET detalle: mismos valores (sin pedir opcionales).
+    get_resp = client.get(f"/api/catalogos/clientes/{cid}", headers=auth_headers)
+    assert get_resp.status_code == 200
+    detalle = get_resp.get_json()
+    assert detalle["nombre"] == "Solo"
+    assert detalle["cedula"] == "ci-opt-001"
+
+
+def test_cliente_actualizar_no_exige_opcionales_y_persiste(client, auth_headers):
+    """Actualizar un cliente dejando opcionales vacíos no debe fallar; persiste los provistos."""
+    cli = Cliente(nombre="Edit", apellido="", cedula="ci-opt-002")
+    db.session.add(cli)
+    db.session.commit()
+    cid = cli.id
+
+    resp = client.put(
+        f"/api/catalogos/clientes/{cid}",
+        json={
+            "nombre": "Editado",
+            "apellido": "",          # opcional vacío -> no debe romper (NOT NULL -> "")
+            "pais": None,            # opcional
+            "estado_civil": "",      # opcional -> null
+            "sexo": "masculino",     # provisto
+            "telefono_movil": "0981-111111",
+        },
+        headers=auth_headers,
+    )
+    assert resp.status_code == 200, resp.get_json()
+    actualizado = resp.get_json()
+    assert actualizado["nombre"] == "Editado"
+    assert (actualizado.get("apellido") or "") == ""
+    assert actualizado.get("estado_civil") in (None, "")
+    assert actualizado.get("sexo") == "masculino"
+    assert actualizado.get("telefono_movil") == "0981-111111"
+
+
 def test_fracciones_crud_flow(client, auth_headers):
     create_resp = client.post(
         "/api/catalogos/fracciones",

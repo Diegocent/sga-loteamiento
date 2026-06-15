@@ -1,0 +1,13 @@
+{
+  "identifier": "default",
+  "description": "Permisos principales de la ventana",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "core:window:default",
+    "shell:allow-open",
+    "dialog:default",
+    "fs:default",
+    "http:default"
+  ]
+}

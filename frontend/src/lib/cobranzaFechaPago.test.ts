@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import {
   aplicaMoraPorFechas,
   filasMontosAjustadosSoloSeleccion,
+  mesesAtrasoPorFechas,
   montosLineaRespetandoFechaPago,
   parseFechaIsoODdmmyyyy,
 } from "./cobranzaFechaPago"
@@ -22,6 +23,19 @@ describe("aplicaMoraPorFechas", () => {
   it("hay mora si el cobro es en un mes calendario posterior al del vencimiento", () => {
     expect(aplicaMoraPorFechas("2026-01-05", "2025-12-10")).toBe(true)
     expect(aplicaMoraPorFechas("2026-01-01", "2025-12-31")).toBe(true)
+  })
+})
+
+describe("mesesAtrasoPorFechas (interés acumulativo)", () => {
+  it("0 meses en el mismo mes calendario o antes", () => {
+    expect(mesesAtrasoPorFechas("2025-12-10", "2025-12-10")).toBe(0)
+    expect(mesesAtrasoPorFechas("2025-12-31", "2025-12-10")).toBe(0)
+    expect(mesesAtrasoPorFechas("2025-10-09", "2025-12-10")).toBe(0)
+  })
+  it("cuenta meses calendario de atraso", () => {
+    expect(mesesAtrasoPorFechas("2026-01-05", "2025-12-10")).toBe(1)
+    expect(mesesAtrasoPorFechas("2026-10-15", "2025-12-10")).toBe(10)
+    expect(mesesAtrasoPorFechas("2026-12-01", "2025-12-31")).toBe(12)
   })
 })
 
@@ -91,18 +105,54 @@ describe("montosLineaRespetandoFechaPago", () => {
     expect(m.total).toBe(400_000)
   })
 
-  it("cuota mensual: cobro en mes posterior al vencimiento mantiene montos del listado (mora)", () => {
+  it("cuota mensual: cobro 1 mes después del vencimiento aplica interés × 1 e IVA sobre interés", () => {
+    const ventaInteres = { iva_porcentaje: 5, porcentaje_interes: 3, iva_interes: true }
     const fila = {
       id: 1,
       fecha_vencimiento: "2025-12-10",
-      capital: 395_469,
-      iva: 6_935,
-      interes: 12_036,
-      total: 414_440,
+      capital: 394_286,
+      iva: 5_714,
+      interes: 0,
+      total: 400_000,
+      total_programado: 400_000,
     }
-    const m = montosLineaRespetandoFechaPago(fila, "2026-01-15", venta)
-    expect(m.interes).toBe(12_036)
-    expect(m.total).toBe(414_440)
+    const m = montosLineaRespetandoFechaPago(fila, "2026-01-15", ventaInteres)
+    expect(m.interes).toBe(12_000) // 400.000 × 3% × 1
+    expect(m.iva).toBe(5_714 + 1_200) // IVA base + IVA sobre interés (interés / 10)
+    expect(m.total).toBe(394_286 + 5_714 + 1_200 + 12_000)
+  })
+
+  it("interés ACUMULATIVO: 10 meses de atraso aplican interés × 10", () => {
+    const ventaInteres = { iva_porcentaje: 5, porcentaje_interes: 3, iva_interes: true }
+    const fila = {
+      id: 1,
+      fecha_vencimiento: "2025-12-10",
+      capital: 394_286,
+      iva: 5_714,
+      interes: 0,
+      total: 400_000,
+      total_programado: 400_000,
+    }
+    const m = montosLineaRespetandoFechaPago(fila, "2026-10-15", ventaInteres)
+    expect(m.interes).toBe(120_000) // 400.000 × 3% × 10
+    expect(m.iva).toBe(5_714 + 12_000) // IVA base + IVA sobre interés acumulado
+    expect(m.total).toBe(394_286 + 5_714 + 12_000 + 120_000)
+  })
+
+  it("interés acumulativo respeta IVA sobre interés desactivado (iva_interes false)", () => {
+    const ventaSinIvaInteres = { iva_porcentaje: 5, porcentaje_interes: 3, iva_interes: false }
+    const fila = {
+      id: 1,
+      fecha_vencimiento: "2025-12-10",
+      capital: 394_286,
+      iva: 5_714,
+      interes: 0,
+      total: 400_000,
+      total_programado: 400_000,
+    }
+    const m = montosLineaRespetandoFechaPago(fila, "2026-03-15", ventaSinIvaInteres)
+    expect(m.interes).toBe(36_000) // 400.000 × 3% × 3
+    expect(m.iva).toBe(5_714) // sin IVA sobre interés
   })
 })
 

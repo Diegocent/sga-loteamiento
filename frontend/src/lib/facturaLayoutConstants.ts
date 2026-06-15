@@ -1,3 +1,128 @@
+/**
+ * Geometría compartida entre el diseñador (FacturaTab) y el generador de PDF (facturaGenerator).
+ *
+ * Las posiciones de los bloques se guardan SIEMPRE en píxeles del lienzo `FACTURA_CANVAS_W × FACTURA_CANVAS_H`.
+ * Cada copia (original / duplicado) tiene un tamaño físico configurable:
+ *   anchoMm × copiaAltoMm (por defecto 21,2 cm × 15 cm).
+ * La hoja PDF completa apila dos copias más el espacio entre ellas (gapMm):
+ *     hojaAltoMm = copiaAltoMm × 2 + gapMm
+ *
+ * IMPORTANTE: el diseñador y el PDF usan EXACTAMENTE estas mismas conversiones para que mover 1 cm en el
+ * diseñador equivalga a 1 cm en la impresión (sin factores de escala ocultos).
+ */
+export const FACTURA_CANVAS_W = 800;
+export const FACTURA_CANVAS_H = 600;
+
+/** Ancho por defecto de cada copia de factura (21,2 cm). */
+export const FACTURA_ANCHO_MM_DEFAULT = 212;
+/** Alto por defecto de cada copia de factura (15 cm). */
+export const FACTURA_ALTO_COPIA_MM_DEFAULT = 150;
+
+/** Alias histórico: ancho de hoja = ancho de copia. */
+export const FACTURA_PAGE_MM_W = FACTURA_ANCHO_MM_DEFAULT;
+
+/**
+ * Alias histórico: alto de hoja con dos copias sin separación (15 cm × 2 = 30 cm).
+ * Antes era 297 (A4). Código legacy que importe este símbolo sigue funcionando.
+ */
+export const FACTURA_PAGE_MM_H = FACTURA_ALTO_COPIA_MM_DEFAULT * 2;
+
+export const FACTURA_ANCHO_CM_DEFAULT = FACTURA_ANCHO_MM_DEFAULT / 10;
+export const FACTURA_ALTO_CM_DEFAULT = FACTURA_ALTO_COPIA_MM_DEFAULT / 10;
+
+/** Tamaño de texto por defecto de los bloques en el diseñador y plantilla completa. */
+export const FACTURA_FONT_SIZE_DEFAULT = 9;
+
+export function normalizarFacturaAnchoMm(mm: number): number {
+  const n = Number(mm);
+  if (!Number.isFinite(n)) return FACTURA_ANCHO_MM_DEFAULT;
+  return Math.max(80, Math.min(500, n));
+}
+
+export function normalizarFacturaAltoCopiaMm(mm: number): number {
+  const n = Number(mm);
+  if (!Number.isFinite(n)) return FACTURA_ALTO_COPIA_MM_DEFAULT;
+  return Math.max(50, Math.min(400, n));
+}
+
+export function normalizarFacturaGapMm(gapMm: number): number {
+  const g = Number.isFinite(gapMm) ? gapMm : 0;
+  return Math.max(0, Math.min(200, g));
+}
+
+export function facturaAnchoMmDesdeCm(cm: number): number {
+  const n = Number(cm);
+  if (!Number.isFinite(n)) return FACTURA_ANCHO_MM_DEFAULT;
+  return normalizarFacturaAnchoMm(n * 10);
+}
+
+export function facturaAltoCopiaMmDesdeCm(cm: number): number {
+  const n = Number(cm);
+  if (!Number.isFinite(n)) return FACTURA_ALTO_COPIA_MM_DEFAULT;
+  return normalizarFacturaAltoCopiaMm(n * 10);
+}
+
+/** Alto (mm) de una copia de la factura. */
+export function facturaCopiaAltoMm(altoMm: number): number {
+  return normalizarFacturaAltoCopiaMm(altoMm);
+}
+
+/**
+ * @deprecated Usar `facturaCopiaAltoMm`. En el modelo anterior devolvía (297 − gap) / 2 sobre A4;
+ * ahora el alto de copia es configurable y no depende del gap.
+ */
+export function facturaSeccionAltoMm(gapMm: number, copiaAltoMm?: number): number {
+  void gapMm;
+  if (copiaAltoMm != null && Number.isFinite(copiaAltoMm)) {
+    return facturaCopiaAltoMm(copiaAltoMm);
+  }
+  return FACTURA_ALTO_COPIA_MM_DEFAULT;
+}
+
+/** Alto total de la hoja PDF (dos copias + espacio entre ellas). */
+export function facturaHojaAltoMm(copiaAltoMm: number, gapMm: number): number {
+  const alto = facturaCopiaAltoMm(copiaAltoMm);
+  const g = normalizarFacturaGapMm(gapMm);
+  return alto * 2 + g;
+}
+
+/** px (lienzo) → mm (PDF) en el eje horizontal. */
+export function facturaPxToMmX(
+  px: number,
+  anchoMm: number = FACTURA_ANCHO_MM_DEFAULT,
+): number {
+  const w = normalizarFacturaAnchoMm(anchoMm);
+  return (Number(px) / FACTURA_CANVAS_W) * w;
+}
+
+/** px (lienzo) → mm (PDF) en el eje vertical (altura de una copia). */
+export function facturaPxToMmY(
+  px: number,
+  copiaAltoMm: number = FACTURA_ALTO_COPIA_MM_DEFAULT,
+): number {
+  const alto = facturaCopiaAltoMm(copiaAltoMm);
+  return (Number(px) / FACTURA_CANVAS_H) * alto;
+}
+
+/** mm (PDF) → px (lienzo) en el eje horizontal. */
+export function facturaMmToPxX(
+  mm: number,
+  anchoMm: number = FACTURA_ANCHO_MM_DEFAULT,
+): number {
+  const w = normalizarFacturaAnchoMm(anchoMm);
+  return (Number(mm) / w) * FACTURA_CANVAS_W;
+}
+
+/** mm (PDF) → px (lienzo) en el eje vertical (altura de una copia). */
+export function facturaMmToPxY(
+  mm: number,
+  copiaAltoMm: number = FACTURA_ALTO_COPIA_MM_DEFAULT,
+): number {
+  const alto = facturaCopiaAltoMm(copiaAltoMm);
+  if (alto <= 0) return 0;
+  return (Number(mm) / alto) * FACTURA_CANVAS_H;
+}
+
 /** Bloque del personalizador de factura (canvas 800×600 px → mm en PDF). */
 export type BloqueLayoutFactura = {
   id: string;
@@ -64,34 +189,85 @@ export const FACTURA_LAYOUT_CAMPOS: { id: string; label: string }[] = [
   { id: "monto", label: "Monto / subtotal (legacy)" },
 ];
 
-export const FACTURA_LAYOUT_BLOQUES_INICIALES: BloqueLayoutFactura[] = [
-  { id: "razon_social", label: "Razón Social", x: 28, y: 10, width: 340, height: 34, fontSize: 20, fontWeight: "bold" },
-  { id: "ruc", label: "RUC", x: 392, y: 10, width: 188, height: 26, fontSize: 14, fontWeight: "normal" },
-  { id: "direccion", label: "Dirección", x: 28, y: 44, width: 340, height: 26, fontSize: 12, fontWeight: "normal" },
-  { id: "timbrado", label: "Timbrado", x: 392, y: 38, width: 210, height: 32, fontSize: 11, fontWeight: "normal" },
-  { id: "fecha", label: "Fecha", x: 618, y: 10, width: 158, height: 24, fontSize: 12, fontWeight: "normal" },
-  { id: "numero", label: "N° Factura", x: 618, y: 36, width: 158, height: 26, fontSize: 13, fontWeight: "bold" },
-  { id: "cliente", label: "Cliente", x: 28, y: 78, width: 300, height: 26, fontSize: 14, fontWeight: "normal" },
-  { id: "cliente_direccion", label: "Dir. cliente", x: 28, y: 104, width: 300, height: 22, fontSize: 10, fontWeight: "normal" },
-  { id: "cliente_documento", label: "CI/RUC", x: 340, y: 78, width: 200, height: 24, fontSize: 11, fontWeight: "normal" },
-  { id: "cliente_telefono", label: "Tel.", x: 340, y: 102, width: 200, height: 22, fontSize: 10, fontWeight: "normal" },
-  { id: "marca_contado", label: "X contado", x: 668, y: 74, width: 48, height: 36, fontSize: 18, fontWeight: "bold" },
-  { id: "marca_credito", label: "X crédito", x: 728, y: 74, width: 48, height: 36, fontSize: 18, fontWeight: "bold" },
-  { id: "cantidad", label: "Cant.", x: 20, y: 142, width: 40, height: 28, fontSize: 14, fontWeight: "normal" },
-  { id: "concepto", label: "Concepto", x: 66, y: 136, width: 352, height: 58, fontSize: 12, fontWeight: "normal" },
-  { id: "importe", label: "Importe", x: 428, y: 142, width: 102, height: 28, fontSize: 11, fontWeight: "normal" },
-  { id: "exenta", label: "Exenta", x: 536, y: 142, width: 96, height: 28, fontSize: 11, fontWeight: "normal" },
-  { id: "gravada_5", label: "Grav.5%", x: 636, y: 142, width: 86, height: 28, fontSize: 11, fontWeight: "normal" },
-  { id: "gravada_10", label: "Grav.10%", x: 726, y: 142, width: 54, height: 28, fontSize: 9, fontWeight: "normal" },
-  { id: "subtotal_exenta", label: "Subt.exenta", x: 536, y: 206, width: 96, height: 28, fontSize: 11, fontWeight: "bold" },
-  { id: "subtotal_gravada_5", label: "Subt.5%", x: 636, y: 206, width: 86, height: 28, fontSize: 11, fontWeight: "bold" },
-  { id: "subtotal_gravada_10", label: "Subt.10%", x: 726, y: 206, width: 54, height: 28, fontSize: 9, fontWeight: "bold" },
-  { id: "total_letras", label: "Total letras", x: 24, y: 248, width: 520, height: 48, fontSize: 9, fontWeight: "normal" },
-  { id: "total", label: "Total", x: 588, y: 258, width: 188, height: 38, fontSize: 18, fontWeight: "bold" },
-  { id: "iva_5", label: "IVA 5%", x: 72, y: 312, width: 128, height: 30, fontSize: 11, fontWeight: "normal" },
-  { id: "iva_10", label: "IVA 10%", x: 268, y: 312, width: 128, height: 30, fontSize: 11, fontWeight: "normal" },
-  { id: "total_iva", label: "Tot.IVA", x: 464, y: 312, width: 148, height: 30, fontSize: 11, fontWeight: "bold" },
-];
+/** Posiciones de la plantilla completa (cm desde borde izquierdo / superior de cada copia). */
+export const FACTURA_PLANTILLA_COMPLETA_CM: Record<
+  string,
+  { xCm: number; yCm: number; label: string }
+> = {
+  fecha: { xCm: 4.1, yCm: 4.2, label: "Fecha" },
+  cliente: { xCm: 4.8, yCm: 4.7, label: "Cliente" },
+  cliente_direccion: { xCm: 3.0, yCm: 5.15, label: "Dir. cliente" },
+  marca_contado: { xCm: 16.7, yCm: 4.2, label: "X contado" },
+  marca_credito: { xCm: 18.9, yCm: 4.2, label: "X crédito" },
+  cliente_documento: { xCm: 15.8, yCm: 4.7, label: "CI/RUC" },
+  cliente_telefono: { xCm: 15.8, yCm: 5.15, label: "Tel." },
+  cantidad: { xCm: 1.8, yCm: 7.0, label: "Cant." },
+  concepto: { xCm: 2.7, yCm: 7.0, label: "Concepto" },
+  importe: { xCm: 12.3, yCm: 7.0, label: "Importe" },
+  exenta: { xCm: 14.0, yCm: 7.0, label: "Exenta" },
+  gravada_5: { xCm: 15.7, yCm: 7.0, label: "Grav.5%" },
+  gravada_10: { xCm: 17.5, yCm: 7.0, label: "Grav.10%" },
+  subtotal_exenta: { xCm: 14.0, yCm: 10.6, label: "Subt.exenta" },
+  subtotal_gravada_5: { xCm: 15.7, yCm: 10.6, label: "Subt.5%" },
+  subtotal_gravada_10: { xCm: 17.5, yCm: 10.6, label: "Subt.10%" },
+  total_letras: { xCm: 5.7, yCm: 11.7, label: "Total letras" },
+  total: { xCm: 17.5, yCm: 11.7, label: "Total" },
+  iva_5: { xCm: 5.2, yCm: 12.7, label: "IVA 5%" },
+  iva_10: { xCm: 9.1, yCm: 12.7, label: "IVA 10%" },
+  total_iva: { xCm: 14.3, yCm: 12.7, label: "Tot.IVA" },
+};
+
+const FACTURA_PLANTILLA_ESTILOS: Record<
+  string,
+  Pick<BloqueLayoutFactura, "width" | "height" | "fontSize" | "fontWeight">
+> = {
+  fecha: { width: 100, height: 22, fontSize: FACTURA_FONT_SIZE_DEFAULT, fontWeight: "normal" },
+  cliente: { width: 280, height: 24, fontSize: FACTURA_FONT_SIZE_DEFAULT, fontWeight: "normal" },
+  cliente_direccion: { width: 300, height: 22, fontSize: FACTURA_FONT_SIZE_DEFAULT, fontWeight: "normal" },
+  marca_contado: { width: 40, height: 28, fontSize: FACTURA_FONT_SIZE_DEFAULT, fontWeight: "bold" },
+  marca_credito: { width: 40, height: 28, fontSize: FACTURA_FONT_SIZE_DEFAULT, fontWeight: "bold" },
+  cliente_documento: { width: 120, height: 22, fontSize: FACTURA_FONT_SIZE_DEFAULT, fontWeight: "normal" },
+  cliente_telefono: { width: 120, height: 22, fontSize: FACTURA_FONT_SIZE_DEFAULT, fontWeight: "normal" },
+  cantidad: { width: 36, height: 24, fontSize: FACTURA_FONT_SIZE_DEFAULT, fontWeight: "normal" },
+  concepto: { width: 340, height: 48, fontSize: FACTURA_FONT_SIZE_DEFAULT, fontWeight: "normal" },
+  importe: { width: 88, height: 24, fontSize: FACTURA_FONT_SIZE_DEFAULT, fontWeight: "normal" },
+  exenta: { width: 72, height: 24, fontSize: FACTURA_FONT_SIZE_DEFAULT, fontWeight: "normal" },
+  gravada_5: { width: 72, height: 24, fontSize: FACTURA_FONT_SIZE_DEFAULT, fontWeight: "normal" },
+  gravada_10: { width: 64, height: 24, fontSize: FACTURA_FONT_SIZE_DEFAULT, fontWeight: "normal" },
+  subtotal_exenta: { width: 72, height: 24, fontSize: FACTURA_FONT_SIZE_DEFAULT, fontWeight: "bold" },
+  subtotal_gravada_5: { width: 72, height: 24, fontSize: FACTURA_FONT_SIZE_DEFAULT, fontWeight: "bold" },
+  subtotal_gravada_10: { width: 64, height: 24, fontSize: FACTURA_FONT_SIZE_DEFAULT, fontWeight: "bold" },
+  total_letras: { width: 420, height: 40, fontSize: FACTURA_FONT_SIZE_DEFAULT, fontWeight: "normal" },
+  total: { width: 120, height: 32, fontSize: FACTURA_FONT_SIZE_DEFAULT, fontWeight: "bold" },
+  iva_5: { width: 100, height: 24, fontSize: FACTURA_FONT_SIZE_DEFAULT, fontWeight: "normal" },
+  iva_10: { width: 100, height: 24, fontSize: FACTURA_FONT_SIZE_DEFAULT, fontWeight: "normal" },
+  total_iva: { width: 120, height: 24, fontSize: FACTURA_FONT_SIZE_DEFAULT, fontWeight: "bold" },
+};
+
+/** Construye la plantilla completa con posiciones en cm convertidas a px del lienzo. */
+export function buildFacturaLayoutPlantillaCompleta(
+  anchoMm: number = FACTURA_ANCHO_MM_DEFAULT,
+  copiaAltoMm: number = FACTURA_ALTO_COPIA_MM_DEFAULT,
+): BloqueLayoutFactura[] {
+  return Object.entries(FACTURA_PLANTILLA_COMPLETA_CM).map(([id, pos]) => {
+    const estilo = FACTURA_PLANTILLA_ESTILOS[id] ?? {
+      width: 80,
+      height: 24,
+      fontSize: FACTURA_FONT_SIZE_DEFAULT,
+      fontWeight: "normal" as const,
+    };
+    return {
+      id,
+      label: pos.label,
+      x: Math.round(facturaMmToPxX(pos.xCm * 10, anchoMm)),
+      y: Math.round(facturaMmToPxY(pos.yCm * 10, copiaAltoMm)),
+      ...estilo,
+    };
+  });
+}
+
+export const FACTURA_LAYOUT_BLOQUES_INICIALES: BloqueLayoutFactura[] =
+  buildFacturaLayoutPlantillaCompleta();
 
 export const FACTURA_LAYOUT_DATOS_PRUEBA: Record<string, string> = {
   razon_social: "EMPRESA DE PRUEBA S.A.",
