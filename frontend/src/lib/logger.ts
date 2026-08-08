@@ -22,6 +22,7 @@ class Logger {
   private writeQueue: string[] = [];
   private isWriting: boolean = false;
   private initialized: boolean = false;
+  private initPromise: Promise<void> | null = null;
 
   constructor() {
     const w = typeof window !== "undefined" ? (window as unknown as {
@@ -34,9 +35,20 @@ class Logger {
     }
   }
 
-  private async initializeTauriLogging() {
-    if (this.initialized) return;
+  /**
+   * Memoiza la promesa de inicialización: evita que llamadas concurrentes
+   * (o la recursión writeToFile -> initializeTauriLogging) vuelvan a
+   * resolver el directorio de logs y disparen un loop de invokes IPC.
+   */
+  private initializeTauriLogging(): Promise<void> {
+    if (this.initialized) return Promise.resolve();
+    if (!this.initPromise) {
+      this.initPromise = this.doInitializeTauriLogging();
+    }
+    return this.initPromise;
+  }
 
+  private async doInitializeTauriLogging() {
     try {
       const path = await import('@tauri-apps/api/path');
       let logsDir: string;
@@ -63,13 +75,17 @@ class Logger {
       const today = new Date();
       const dateStr = today.toISOString().split('T')[0].replace(/-/g, '');
       this.logFilePath = await path.join(logsDir, `${LOG_FILE_NAME}_${dateStr}.log`);
+      // Marcar inicializado ANTES de escribir: writeToFile() también llama a
+      // initializeTauriLogging() cuando !this.initialized, y si se marca
+      // después se genera una recursión infinita (loop de invokes IPC).
+      this.initialized = true;
       const initMessage = `\n=== Inicio de sesión: ${new Date().toISOString()} ===\n`;
       await this.writeToFile(initMessage);
-      this.initialized = true;
     } catch {
       const today = new Date();
       const dateStr = today.toISOString().split('T')[0].replace(/-/g, '');
       this.logFilePath = `./logs/${LOG_FILE_NAME}_${dateStr}.log`;
+      this.initialized = true;
     }
   }
 

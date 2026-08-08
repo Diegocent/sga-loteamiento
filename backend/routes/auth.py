@@ -60,7 +60,8 @@ def login():
             print(f"[LOGIN] Error: Usuario '{usuario_input}' está inactivo")
             return jsonify({'error': 'Usuario inactivo'}), 401
         
-        access_token = create_access_token(identity=usuario.id)
+        # La identidad del JWT debe ser un string (lo exige el claim "sub" del estándar JWT).
+        access_token = create_access_token(identity=str(usuario.id))
         print(f"[LOGIN] Login exitoso para usuario '{usuario_input}' (ID: {usuario.id})")
         
         # Asegurar que usuario.to_dict() devuelve todos los campos necesarios

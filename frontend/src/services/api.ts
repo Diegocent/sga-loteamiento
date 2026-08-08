@@ -109,8 +109,21 @@ class ApiService {
           });
         }
 
+        // Flask-JWT-Extended responde sus propios errores (token inválido/expirado/con
+        // formato viejo, firma inválida, etc.) con {"msg": "..."} y status 401 o 422.
+        // Ningún endpoint propio de la app usa esa clave, así que es una señal confiable
+        // de que el token guardado ya no es válido (p.ej. tras actualizar el backend) y
+        // conviene desloguear para forzar un login nuevo en vez de repetir el error en
+        // cada petición.
+        const isJwtError = typeof errorBody?.msg === 'string' && (response.status === 401 || response.status === 422)
+        const isLoginRequest = url.includes('/auth/login');
+        if (isJwtError && !isLoginRequest) {
+          this.handleLogout()
+          throw new Error('Sesión expirada o inválida. Por favor, inicie sesión nuevamente.')
+        }
+
         const errMessage =
-          (errorBody && (errorBody.error || errorBody.message || null)) ||
+          (errorBody && (errorBody.msg || errorBody.error || errorBody.message || null)) ||
           (errorBody && errorBody.errors
             ? // if field errors exist, include the first message
               Object.values(errorBody.errors)

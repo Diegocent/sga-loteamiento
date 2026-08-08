@@ -194,32 +194,39 @@ export const FACTURA_PLANTILLA_COMPLETA_CM: Record<
   string,
   { xCm: number; yCm: number; label: string }
 > = {
-  fecha: { xCm: 4.1, yCm: 4.2, label: "Fecha" },
-  cliente: { xCm: 4.8, yCm: 4.7, label: "Cliente" },
-  cliente_direccion: { xCm: 3.0, yCm: 5.15, label: "Dir. cliente" },
-  marca_contado: { xCm: 16.7, yCm: 4.2, label: "X contado" },
-  marca_credito: { xCm: 18.9, yCm: 4.2, label: "X crédito" },
-  cliente_documento: { xCm: 15.8, yCm: 4.7, label: "CI/RUC" },
-  cliente_telefono: { xCm: 15.8, yCm: 5.15, label: "Tel." },
+  // Sección superior (fecha, datos del cliente, marcas de condición): 5mm más arriba que la
+  // versión original (fecha yCm 4.2→3.7, cliente 4.7→4.2, dirección/documento/teléfono 5.15→4.65)
+  // y luego 2mm más abajo (3.7→3.9, 4.2→4.4, 4.65→4.85), conservando el espaciado entre líneas.
+  fecha: { xCm: 4.1, yCm: 3.9, label: "Fecha" },
+  cliente: { xCm: 4.8, yCm: 4.4, label: "Cliente" },
+  cliente_direccion: { xCm: 3.0, yCm: 4.85, label: "Dir. cliente" },
+  marca_contado: { xCm: 16.7, yCm: 3.9, label: "X contado" },
+  // X crédito: misma sección superior (2mm más a la derecha que contado desde el ajuste original).
+  marca_credito: { xCm: 19.1, yCm: 3.9, label: "X crédito" },
+  cliente_documento: { xCm: 15.8, yCm: 4.4, label: "CI/RUC" },
+  cliente_telefono: { xCm: 15.8, yCm: 4.85, label: "Tel." },
   cantidad: { xCm: 1.8, yCm: 7.0, label: "Cant." },
   concepto: { xCm: 2.7, yCm: 7.0, label: "Concepto" },
   importe: { xCm: 12.3, yCm: 7.0, label: "Importe" },
   exenta: { xCm: 14.0, yCm: 7.0, label: "Exenta" },
   gravada_5: { xCm: 15.7, yCm: 7.0, label: "Grav.5%" },
-  gravada_10: { xCm: 17.5, yCm: 7.0, label: "Grav.10%" },
+  // Columna 10%, su subtotal y el total numérico: 2mm más a la derecha (17.5→17.7).
+  gravada_10: { xCm: 17.7, yCm: 7.0, label: "Grav.10%" },
   subtotal_exenta: { xCm: 14.0, yCm: 10.6, label: "Subt.exenta" },
   subtotal_gravada_5: { xCm: 15.7, yCm: 10.6, label: "Subt.5%" },
-  subtotal_gravada_10: { xCm: 17.5, yCm: 10.6, label: "Subt.10%" },
+  subtotal_gravada_10: { xCm: 17.7, yCm: 10.6, label: "Subt.10%" },
   total_letras: { xCm: 5.7, yCm: 11.7, label: "Total letras" },
-  total: { xCm: 17.5, yCm: 11.7, label: "Total" },
-  iva_5: { xCm: 5.2, yCm: 12.7, label: "IVA 5%" },
-  iva_10: { xCm: 9.1, yCm: 12.7, label: "IVA 10%" },
-  total_iva: { xCm: 14.3, yCm: 12.7, label: "Tot.IVA" },
+  total: { xCm: 17.7, yCm: 11.7, label: "Total" },
+  // Línea de liquidación de IVA (parte inferior): 4mm más abajo que la versión anterior (12.7→13.1).
+  iva_5: { xCm: 5.2, yCm: 13.1, label: "IVA 5%" },
+  iva_10: { xCm: 9.1, yCm: 13.1, label: "IVA 10%" },
+  total_iva: { xCm: 14.3, yCm: 13.1, label: "Tot.IVA" },
 };
 
 const FACTURA_PLANTILLA_ESTILOS: Record<
   string,
-  Pick<BloqueLayoutFactura, "width" | "height" | "fontSize" | "fontWeight">
+  Pick<BloqueLayoutFactura, "width" | "height" | "fontSize" | "fontWeight"> &
+    Partial<Pick<BloqueLayoutFactura, "imprimirEnPdf">>
 > = {
   fecha: { width: 100, height: 22, fontSize: FACTURA_FONT_SIZE_DEFAULT, fontWeight: "normal" },
   cliente: { width: 280, height: 24, fontSize: FACTURA_FONT_SIZE_DEFAULT, fontWeight: "normal" },
@@ -230,7 +237,9 @@ const FACTURA_PLANTILLA_ESTILOS: Record<
   cliente_telefono: { width: 120, height: 22, fontSize: FACTURA_FONT_SIZE_DEFAULT, fontWeight: "normal" },
   cantidad: { width: 36, height: 24, fontSize: FACTURA_FONT_SIZE_DEFAULT, fontWeight: "normal" },
   concepto: { width: 340, height: 48, fontSize: FACTURA_FONT_SIZE_DEFAULT, fontWeight: "normal" },
-  importe: { width: 88, height: 24, fontSize: FACTURA_FONT_SIZE_DEFAULT, fontWeight: "normal" },
+  // "Precio unitario"/importe de línea: no se imprime en la factura (queda como guía en el
+  // diseñador); el cliente pidió quitarlo. Reactivable marcando "Imprimir en PDF" en la pestaña.
+  importe: { width: 88, height: 24, fontSize: FACTURA_FONT_SIZE_DEFAULT, fontWeight: "normal", imprimirEnPdf: false },
   exenta: { width: 72, height: 24, fontSize: FACTURA_FONT_SIZE_DEFAULT, fontWeight: "normal" },
   gravada_5: { width: 72, height: 24, fontSize: FACTURA_FONT_SIZE_DEFAULT, fontWeight: "normal" },
   gravada_10: { width: 64, height: 24, fontSize: FACTURA_FONT_SIZE_DEFAULT, fontWeight: "normal" },
@@ -259,8 +268,10 @@ export function buildFacturaLayoutPlantillaCompleta(
     return {
       id,
       label: pos.label,
-      x: Math.round(facturaMmToPxX(pos.xCm * 10, anchoMm)),
-      y: Math.round(facturaMmToPxY(pos.yCm * 10, copiaAltoMm)),
+      // Sin redondear a px entero: con el lienzo de 800×600 cada px equivale a ~0,27mm, así que
+      // redondear aquí introducía hasta medio milímetro de corrimiento respecto al cm/mm pedido.
+      x: facturaMmToPxX(pos.xCm * 10, anchoMm),
+      y: facturaMmToPxY(pos.yCm * 10, copiaAltoMm),
       ...estilo,
     };
   });

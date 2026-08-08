@@ -71,8 +71,12 @@ def permiso_required(pantalla_id: str, accion: str = 'listar'):
         @wraps(f)
         def decorated(*args, **kwargs):
             verify_jwt_in_request()
-            current_user_id = get_jwt_identity()
-            usuario = Usuario.query.get(current_user_id)
+            # La identidad del JWT se guarda como string (requerido por el claim "sub").
+            try:
+                current_user_id = int(get_jwt_identity())
+            except (TypeError, ValueError):
+                current_user_id = None
+            usuario = Usuario.query.get(current_user_id) if current_user_id is not None else None
             
             if not usuario or not usuario.activo:
                 return jsonify({'error': 'Usuario no encontrado o inactivo'}), 401

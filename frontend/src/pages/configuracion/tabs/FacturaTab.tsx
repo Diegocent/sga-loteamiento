@@ -762,7 +762,9 @@ export function FacturaTab({
                   onChange={(e) => {
                     const val = parseFloat(e.target.value);
                     if (Number.isNaN(val)) return;
-                    const x = Math.round(unitToPxW(val));
+                    // Sin redondear a px entero: a esta escala 1px ≈ 0,27mm, y redondear acá
+                    // desviaba el valor cargado en cm/mm hasta medio milímetro del real.
+                    const x = unitToPxW(val);
                     onStyleChange(selectedIndex, {
                       x: Math.max(0, Math.min(x, FACTURA_WIDTH - selectedBlock.width)),
                     });
@@ -781,7 +783,7 @@ export function FacturaTab({
                   onChange={(e) => {
                     const val = parseFloat(e.target.value);
                     if (Number.isNaN(val)) return;
-                    const y = Math.round(unitToPxH(val));
+                    const y = unitToPxH(val);
                     onStyleChange(selectedIndex, {
                       y: Math.max(0, Math.min(y, FACTURA_HEIGHT - selectedBlock.height)),
                     });
@@ -801,7 +803,7 @@ export function FacturaTab({
                   onChange={(e) => {
                     const val = parseFloat(e.target.value);
                     if (Number.isNaN(val)) return;
-                    const w = Math.round(unitToPxW(val));
+                    const w = unitToPxW(val);
                     onStyleChange(selectedIndex, {
                       width: Math.max(28, Math.min(w, FACTURA_WIDTH - selectedBlock.x)),
                     });
@@ -820,7 +822,7 @@ export function FacturaTab({
                   onChange={(e) => {
                     const val = parseFloat(e.target.value);
                     if (Number.isNaN(val)) return;
-                    const h = Math.round(unitToPxH(val));
+                    const h = unitToPxH(val);
                     onStyleChange(selectedIndex, {
                       height: Math.max(22, Math.min(h, FACTURA_HEIGHT - selectedBlock.y)),
                     });

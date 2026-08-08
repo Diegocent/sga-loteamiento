@@ -391,23 +391,26 @@ export type ItemFacturaPreimpresa = {
   baseGravada10?: number;
 };
 
-function itemColumnasPreimpresa(item: ItemFacturaPreimpresa) {
+export function itemColumnasPreimpresa(item: ItemFacturaPreimpresa) {
   const cantidad = item.cantidad || 1;
   const precioUnitario = item.precioUnitario || 0;
   const iva5 = item.iva5 || 0;
   const iva10 = item.iva10 || 0;
   const exentas = item.exentas !== undefined ? item.exentas : precioUnitario * 0.7;
-  // Con IVA 5% tipo G/21: base neta gravada = IVA × 20 (equivale a iva5/0.05 si iva = 5% sobre base)
+  // "Gravada X%" es el 30% de la cuota CON el IVA incluido (no la base neta sin IVA): al ser
+  // IVA = G/21 (5%) o G/11 (10%), despejando G = iva × 21 / iva × 11. Así "Exenta" (70%) +
+  // "Gravada" (30%, con su IVA embebido) reconstruyen el 100% de la cuota sin sumar el IVA aparte.
+  // El interés moratorio (siempre al 10%, IVA sumado aparte: iva = interés/10) también cuadra con
+  // × 11, porque gravada = interés + iva = iva×10 + iva = iva×11.
   const baseGravada5 =
-    item.baseGravada5 !== undefined ? item.baseGravada5 : iva5 > 0 ? iva5 * 20 : 0;
-  // IVA 10% tipo G/11: base neta gravada = IVA × 10
+    item.baseGravada5 !== undefined ? item.baseGravada5 : iva5 > 0 ? iva5 * 21 : 0;
   const baseGravada10 =
-    item.baseGravada10 !== undefined ? item.baseGravada10 : iva10 > 0 ? iva10 * 10 : 0;
+    item.baseGravada10 !== undefined ? item.baseGravada10 : iva10 > 0 ? iva10 * 11 : 0;
   const importeLinea = precioUnitario * cantidad;
   return { cantidad, precioUnitario, exentas, baseGravada5, baseGravada10, importeLinea };
 }
 
-function totalesItemsPreimpresa(items: ItemFacturaPreimpresa[]) {
+export function totalesItemsPreimpresa(items: ItemFacturaPreimpresa[]) {
   let cantidadTotal = 0;
   let importeTotal = 0;
   let subtotalExentas = 0;
@@ -766,9 +769,7 @@ export async function generarFacturaPreimpresa(datos: {
   const colDescX = 30; // 3cm desde izquierda
   const colDescWidth = 100; // 10cm ancho máximo
   
-  const colPrecioX = 125; // 12.5cm desde izquierda
-  const colPrecioWidth = 20; // 2cm ancho máximo
-  
+  // Columna "Precio" (precio unitario/línea) removida: no se imprime en la factura.
   const colExentaX = 142; // 14.2cm desde izquierda
   const colExentaWidth = 19; // 1.9cm ancho máximo
   
@@ -835,7 +836,6 @@ export async function generarFacturaPreimpresa(datos: {
       const descripcion = item.descripcion || "";
       const descripcionLines = doc.splitTextToSize(descripcion, colDescWidth);
       doc.text(descripcionLines[0], colDescX, yPos);
-      doc.text(formatCurrency(c.precioUnitario), colPrecioX, yPos);
       doc.text(formatCurrency(c.exentas), colExentaX, yPos);
       doc.text(formatCurrency(c.baseGravada5), col5X, yPos);
       doc.text(formatCurrency(c.baseGravada10), col10X, yPos);

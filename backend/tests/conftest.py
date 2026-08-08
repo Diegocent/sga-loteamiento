@@ -63,5 +63,5 @@ def auth_headers(app):
         user.set_password("secreto123")
         db.session.add(user)
         db.session.commit()
-        token = create_access_token(identity=user.id)
+        token = create_access_token(identity=str(user.id))
     return {"Authorization": f"Bearer {token}"}

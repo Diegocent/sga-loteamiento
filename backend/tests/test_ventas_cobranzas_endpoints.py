@@ -1014,6 +1014,167 @@ def test_registrar_multiple_interes_acumulativo_por_meses_de_atraso(client, auth
     assert abs(float(cob.iva_cobrado or 0) - (iva_base_esperado + iva_interes_esperado)) <= 2
 
 
+def test_registrar_multiple_caso_exacto_cuota_1m_2_meses_atraso_iva5(client, auth_headers):
+    """
+    Caso de referencia dado por el cliente: cuota de Gs. 1.000.000, IVA de venta 5%, atrasada
+    2 meses calendario con interés moratorio del 3% mensual (ACUMULATIVO: 3% × 2 meses).
+
+    Desglose esperado (fuente de verdad para `desgloseFacturaDesdeCobranzas` en el frontend):
+      - Interés = 1.000.000 × 3% × 2 = 60.000 (interés puro, sin su IVA).
+      - IVA sobre interés = 60.000 / 10 = 6.000.
+      - IVA sobre capital (70/30) = (1.000.000 × 0.30) / 21 = 14.285,71 -> redondeado 14.286.
+      - `importe_cuota` (capital neto, sin IVA) = 1.000.000 − 14.286 = 985.714.
+      - `iva_cobrado` = 14.286 (capital) + 6.000 (interés) = 20.286.
+      - `interes_cobrado` = 60.000.
+      - Total cobrado = 985.714 + 60.000 + 20.286 = 1.066.000, que reconstruye:
+        Exenta 700.000 + Gravada 5% 300.000 (= 100% del capital) + Gravada 10% 66.000 (interés + su IVA).
+    """
+    fr, _, lote, cliente = _seed_base_entities()
+    venta = Venta(
+        numero_venta="900-CASO-1M",
+        fecha=date(2025, 12, 1),
+        lote_id=lote.id,
+        cliente_id=cliente.id,
+        precio=1000000,
+        descuento_monto=0,
+        monto_entrega=0,
+        refuerzo=0,
+        cantidad_refuerzos=0,
+        cantidad_cuotas=1,
+        forma_pago="Credito",
+        estado="Activo",
+        porcentaje_interes=3.0,
+        iva_porcentaje=5,
+        iva_interes=True,
+    )
+    db.session.add(venta)
+    db.session.commit()
+
+    cuota = Cuota(
+        venta_id=venta.id,
+        numero_cuota=1,
+        fecha_vencimiento=date(2025, 12, 10),
+        capital=985714,
+        interes=0,
+        iva=14286,
+        total=1000000,
+        saldo=1000000,
+        estado="Pendiente",
+    )
+    db.session.add(cuota)
+    db.session.commit()
+
+    # Vencimiento 12/2025, cobro 02/2026 -> 2 meses calendario de atraso.
+    resp = client.post(
+        "/api/cobranzas/registrar-multiple",
+        json={
+            "fecha_cobro": "2026-02-15",
+            "cobrador_id": None,
+            "concepto": "Pago cuota 1 atrasada",
+            "cliente_id": cliente.id,
+            "venta_id": venta.id,
+            "cuotas": [
+                {
+                    "cuota_id": cuota.id,
+                    "capital": 985714,
+                    "interes": 0,
+                    "iva": 14286,
+                    "otros_cargos": 0,
+                    "descuento_capital": 0,
+                    "descuento_interes": 0,
+                }
+            ],
+        },
+        headers=auth_headers,
+    )
+    assert resp.status_code == 201, resp.get_json()
+    cob = Cobranza.query.order_by(Cobranza.id.desc()).first()
+    assert cob is not None
+    assert float(cob.interes_cobrado or 0) == 60000
+    assert float(cob.iva_cobrado or 0) == 20286
+    assert float(cob.importe_cuota or 0) == 985714
+    total = float(cob.importe_cuota or 0) + float(cob.interes_cobrado or 0) + float(cob.iva_cobrado or 0)
+    assert total == 1066000
+
+
+def test_registrar_multiple_caso_exacto_cuota_10m_7_meses_atraso_iva5(client, auth_headers):
+    """
+    Caso de referencia dado por el cliente: cuota de Gs. 10.000.000 (venta de Gs. 100.000.000 en
+    10 cuotas), IVA de venta 5%, atrasada 7 meses calendario con interés moratorio del 3% mensual
+    ACUMULATIVO. El total esperado incluye el 10% de IVA sobre el interés (misma regla validada en
+    `test_registrar_multiple_caso_exacto_cuota_1m_2_meses_atraso_iva5`), aunque a primera vista
+    "capital + interés puro" (10.000.000 + 2.100.000 = 12.100.000) parezca el total: el monto
+    correcto a cobrar suma además el 10% de IVA sobre esos 2.100.000 de interés (210.000), dando
+    Gs. 12.310.000.
+    """
+    fr, _, lote, cliente = _seed_base_entities()
+    venta = Venta(
+        numero_venta="900-CASO-10M",
+        fecha=date(2025, 6, 1),
+        lote_id=lote.id,
+        cliente_id=cliente.id,
+        precio=100000000,
+        descuento_monto=0,
+        monto_entrega=0,
+        refuerzo=0,
+        cantidad_refuerzos=0,
+        cantidad_cuotas=10,
+        forma_pago="Credito",
+        estado="Activo",
+        porcentaje_interes=3.0,
+        iva_porcentaje=5,
+        iva_interes=True,
+    )
+    db.session.add(venta)
+    db.session.commit()
+
+    cuota = Cuota(
+        venta_id=venta.id,
+        numero_cuota=1,
+        fecha_vencimiento=date(2026, 1, 10),
+        capital=9857143,
+        interes=0,
+        iva=142857,
+        total=10000000,
+        saldo=10000000,
+        estado="Pendiente",
+    )
+    db.session.add(cuota)
+    db.session.commit()
+
+    # Vencimiento 01/2026, cobro 08/2026 -> 7 meses calendario de atraso.
+    resp = client.post(
+        "/api/cobranzas/registrar-multiple",
+        json={
+            "fecha_cobro": "2026-08-15",
+            "cobrador_id": None,
+            "concepto": "Pago cuota 1 atrasada",
+            "cliente_id": cliente.id,
+            "venta_id": venta.id,
+            "cuotas": [
+                {
+                    "cuota_id": cuota.id,
+                    "capital": 9857143,
+                    "interes": 0,
+                    "iva": 142857,
+                    "otros_cargos": 0,
+                    "descuento_capital": 0,
+                    "descuento_interes": 0,
+                }
+            ],
+        },
+        headers=auth_headers,
+    )
+    assert resp.status_code == 201, resp.get_json()
+    cob = Cobranza.query.order_by(Cobranza.id.desc()).first()
+    assert cob is not None
+    assert float(cob.interes_cobrado or 0) == 2100000  # 10.000.000 x 3% x 7 meses
+    assert float(cob.iva_cobrado or 0) == 352857  # 142.857 (capital) + 210.000 (10% s/interés)
+    assert float(cob.importe_cuota or 0) == 9857143
+    total = float(cob.importe_cuota or 0) + float(cob.interes_cobrado or 0) + float(cob.iva_cobrado or 0)
+    assert total == 12310000
+
+
 def test_cuotas_vencidas_autosana_cuota_pagada_con_saldo_residual_stale(client, auth_headers):
     """
     Si la BD tiene saldo > 0 pero el monto cobrado en la cuota ya cubre el costo canónico,

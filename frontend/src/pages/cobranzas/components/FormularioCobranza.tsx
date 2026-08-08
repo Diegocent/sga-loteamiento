@@ -20,7 +20,11 @@ import {
   montosLineaRespetandoFechaPago,
   parseFechaIsoODdmmyyyy,
 } from "@/lib/cobranzaFechaPago"
-import { ivaDesdeMontoLinea70_30 } from "@/lib/ivaCuotas"
+import {
+  desgloseFacturaDesdeCobranzas,
+  ivaDesdeMontoLinea70_30,
+  type FuenteMontoCobranza,
+} from "@/lib/ivaCuotas"
 import { generarConceptoCobranza } from "@/lib/cobranzaConcepto"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Label } from "@/components/ui/label"
@@ -381,32 +385,6 @@ export function FormularioCobranza({ onCancel, onSuccess, showNotification }: Fo
     }
     return null
   }
-  const buildFacturaItemDesdeCobranza = (totalCobrado: number, descripcion: string, ivaPorcentaje: number) => {
-    const exentas = totalCobrado * 0.70
-    const baseGravada = totalCobrado * 0.30
-    const iva = ivaDesdeMontoLinea70_30(totalCobrado, ivaPorcentaje)
-    let iva5 = 0,
-      iva10 = 0,
-      baseGravada5 = 0,
-      baseGravada10 = 0
-    if (ivaPorcentaje === 5) {
-      iva5 = iva
-      baseGravada5 = baseGravada - iva
-    } else {
-      iva10 = iva
-      baseGravada10 = baseGravada - iva
-    }
-    return {
-      descripcion,
-      cantidad: 1,
-      precioUnitario: totalCobrado,
-      exentas,
-      iva5,
-      iva10,
-      baseGravada5,
-      baseGravada10,
-    }
-  }
 
   const handleGuardar = async () => {
     if (!String(datosPago.numero_factura || "").trim()) {
@@ -697,27 +675,37 @@ export function FormularioCobranza({ onCancel, onSuccess, showNotification }: Fo
       }
 
 
-      // NUEVO: Un solo item en la factura, con el mismo concepto que la pantalla
-      const totalFactura =
-        (cobranzaContado?.total_cobrado || cobranzaContado?.subtotal || 0) +
-        (cobranzaEntrega?.total_cobrado || cobranzaEntrega?.subtotal || 0) +
-        (responseMulti?.recibos?.[0]?.total_cobrado || responseMulti?.recibos?.[0]?.subtotal || 0) +
-        cobranzasRefuerzo.reduce((sum, cob) => sum + (cob.total_cobrado || cob.subtotal || 0), 0)
+      // NUEVO: Un solo item en la factura, con el mismo concepto que la pantalla.
+      // Fuente de verdad: los montos REALMENTE persistidos por el backend en cada cobranza
+      // (importe_cuota, iva_cobrado, interes_cobrado). Antes se recalculaba un 70/30 sobre el
+      // total combinado (capital + interés), lo que arrastraba el interés dentro del split y
+      // dejaba la columna "Gravada 10%" (IVA sobre interés, siempre al 10% aunque la venta
+      // facture al 5%) sin cargar en la factura impresa. Ver `desgloseFacturaDesdeCobranzas`.
+      const fuentesCobro: FuenteMontoCobranza[] = []
+      if (cobranzaContado) fuentesCobro.push(cobranzaContado)
+      if (cobranzaEntrega) fuentesCobro.push(cobranzaEntrega)
+      const recibosMulti = (responseMulti as { recibos?: FuenteMontoCobranza[] })?.recibos
+      if (Array.isArray(recibosMulti)) fuentesCobro.push(...recibosMulti)
+      fuentesCobro.push(...cobranzasRefuerzo)
 
-      // Calcular IVA y bases igual que antes, pero para el total
-      const exentas = totalFactura * 0.70
-      const baseGravada = totalFactura * 0.30
-      const iva = ivaDesdeMontoLinea70_30(totalFactura, Number(ivaPorcentajeVenta) || 5)
+      const ivaInteresActivo = ventaData?.iva_interes !== false
+      const { total: totalFactura, exentas, gravada5, gravada10, iva5, iva10 } = desgloseFacturaDesdeCobranzas(
+        fuentesCobro,
+        Number(ivaPorcentajeVenta) || 5,
+        ivaInteresActivo,
+      )
       const itemsFactura = [
         {
           descripcion: datosPago.concepto || "Pago de cuota/s",
           cantidad: 1,
           precioUnitario: totalFactura,
           exentas,
-          iva5: ivaPorcentajeVenta === 5 ? iva : 0,
-          iva10: ivaPorcentajeVenta === 10 ? iva : 0,
-          baseGravada5: ivaPorcentajeVenta === 5 ? baseGravada - iva : 0,
-          baseGravada10: ivaPorcentajeVenta === 10 ? baseGravada - iva : 0,
+          iva5,
+          iva10,
+          // Explícitos (no derivados de iva5/iva10 en facturaGenerator): evita amplificar por
+          // 21/11 el redondeo a guaraníes enteros ya aplicado a iva5/iva10 persistidos.
+          baseGravada5: gravada5,
+          baseGravada10: gravada10,
         },
       ]
       const cobranzaRef = cobranzaContado || cobranzaEntrega || responseMulti?.recibos?.[0] || cobranzasRefuerzo[0]
@@ -796,9 +784,9 @@ export function FormularioCobranza({ onCancel, onSuccess, showNotification }: Fo
           cliente: clienteFacturaDesdeApi(clienteData),
           items: itemsFactura,
           subtotal: totalFactura,
-          iva5: ivaPorcentajeVenta === 5 ? iva : 0,
-          iva10: ivaPorcentajeVenta === 10 ? iva : 0,
-          totalIva: iva,
+          iva5,
+          iva10,
+          totalIva: iva5 + iva10,
           total: totalFactura,
           formaPago: (ventaData?.forma_pago || "").toLowerCase() === "contado" ? "Contado" : "Crédito",
         })
