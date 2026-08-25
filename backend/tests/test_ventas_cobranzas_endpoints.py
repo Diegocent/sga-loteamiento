@@ -1175,6 +1175,92 @@ def test_registrar_multiple_caso_exacto_cuota_10m_7_meses_atraso_iva5(client, au
     assert total == 12310000
 
 
+def test_registrar_multiple_descuento_interes_no_afecta_capital_ni_iva_persistidos(client, auth_headers):
+    """
+    El descuento de interés (condonar parte de la mora) se ingresa como interés PURO, sin su IVA:
+    el backend debe restar automáticamente el 10% de IVA correspondiente a ese monto de
+    `iva_cobrado` (para no dejar "colgado" el IVA de un interés que se está perdonando), pero NO
+    debe alterar el capital (`importe_cuota`) ni el interés bruto persistido (`interes_cobrado`),
+    que son la fuente de verdad que usa el frontend para armar Exenta/Gravada 5%/Gravada 10% de
+    la factura (`desgloseFacturaDesdeCobranzas`). Si el descuento modificara el capital, el
+    desglose de la factura contaminaría el capital con un descuento que es exclusivamente de
+    interés.
+    """
+    fr, _, lote, cliente = _seed_base_entities()
+    venta = Venta(
+        numero_venta="900-DESC-INT-1",
+        fecha=date(2025, 12, 1),
+        lote_id=lote.id,
+        cliente_id=cliente.id,
+        precio=1000000,
+        descuento_monto=0,
+        monto_entrega=0,
+        refuerzo=0,
+        cantidad_refuerzos=0,
+        cantidad_cuotas=1,
+        forma_pago="Credito",
+        estado="Activo",
+        porcentaje_interes=3.0,
+        iva_porcentaje=5,
+        iva_interes=True,
+    )
+    db.session.add(venta)
+    db.session.commit()
+
+    cuota = Cuota(
+        venta_id=venta.id,
+        numero_cuota=1,
+        fecha_vencimiento=date(2025, 12, 10),
+        capital=985714,
+        interes=0,
+        iva=14286,
+        total=1000000,
+        saldo=1000000,
+        estado="Pendiente",
+    )
+    db.session.add(cuota)
+    db.session.commit()
+
+    # Vencimiento 12/2025, cobro 02/2026 -> 2 meses de atraso. Se condona 1 de los 2 meses de
+    # interés (Gs. 30.000) con descuento_interes; descuento_capital = 0.
+    resp = client.post(
+        "/api/cobranzas/registrar-multiple",
+        json={
+            "fecha_cobro": "2026-02-15",
+            "cobrador_id": None,
+            "concepto": "Pago cuota 1 atrasada con descuento de interés",
+            "cliente_id": cliente.id,
+            "venta_id": venta.id,
+            "cuotas": [
+                {
+                    "cuota_id": cuota.id,
+                    "capital": 985714,
+                    "interes": 0,
+                    "iva": 14286,
+                    "otros_cargos": 0,
+                    "descuento_capital": 0,
+                    "descuento_interes": 30000,
+                }
+            ],
+        },
+        headers=auth_headers,
+    )
+    assert resp.status_code == 201, resp.get_json()
+    cob = Cobranza.query.order_by(Cobranza.id.desc()).first()
+    assert cob is not None
+    # Capital e interés bruto intactos (sin el descuento aplicado): son la fuente de verdad del
+    # capital en la factura; el descuento de interés NUNCA debe tocar el capital.
+    assert float(cob.importe_cuota or 0) == 985714
+    assert float(cob.interes_cobrado or 0) == 60000
+    # El IVA persistido SÍ se reduce, pero solo en la porción correspondiente al interés
+    # condonado: 20.286 (14.286 capital + 6.000 interés) - 3.000 (10% de los 30.000 descontados).
+    assert float(cob.iva_cobrado or 0) == 17286
+    # El descuento se registra aparte, por tipo, y reduce el total efectivamente cobrado.
+    assert float(cob.descuento_capital or 0) == 0
+    assert float(cob.descuento_interes or 0) == 30000
+    assert float(cob.total_cobrado or 0) == 1033000  # 985.714 + (60.000 - 30.000) + 17.286
+
+
 def test_cuotas_vencidas_autosana_cuota_pagada_con_saldo_residual_stale(client, auth_headers):
     """
     Si la BD tiene saldo > 0 pero el monto cobrado en la cuota ya cubre el costo canónico,

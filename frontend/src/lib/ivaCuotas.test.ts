@@ -3,6 +3,8 @@ import {
   desgloseFacturaDesdeCobranzas,
   ivaDesdeInteresMoratorio,
   ivaDesdeMontoLinea70_30,
+  totalBaseSinDescuentos,
+  totalCobrarLineasConDescuento,
 } from "./ivaCuotas"
 
 describe("ivaDesdeMontoLinea70_30", () => {
@@ -174,8 +176,120 @@ describe("desgloseFacturaDesdeCobranzas", () => {
     expect(r.iva10).toBe(6000)
   })
 
+  it("descuento_interes (puro, sin IVA) reduce Gravada 10% Y su IVA proporcional; Exenta/Gravada 5% (capital) quedan intactas", () => {
+    // Cuota Gs. 1.000.000, IVA 5%, 2 meses de atraso al 3% mensual (mismo caso de referencia):
+    // capital neto 985.714, IVA capital 14.286, interés 60.000, IVA interés 6.000.
+    // Se condona 1 de los 2 meses de interés (30.000 PURO, sin su IVA) con descuento_interes;
+    // el backend ya descontó también el 10% de IVA de ese monto (3.000) de `iva_cobrado`
+    // (20.286 - 3.000 = 17.286), así el usuario no tiene que sumarlo a mano.
+    const fuentes = [
+      {
+        importe_cuota: 985714,
+        iva_cobrado: 17286,
+        interes_cobrado: 60000,
+        total_cobrado: 1033000, // 985.714 + (60.000 - 30.000) + 17.286
+        descuento_capital: 0,
+        descuento_interes: 30000,
+      },
+    ]
+    const r = desgloseFacturaDesdeCobranzas(fuentes, 5, true)
+    expect(r.total).toBe(1033000)
+    // El capital NO debe verse afectado por un descuento que es exclusivamente de interés.
+    expect(Math.round(r.exentas)).toBe(700000)
+    expect(Math.round(r.gravada5)).toBe(300000)
+    // Gravada 10% = interés neto (30.000, 1 mes) + su IVA ya reducido proporcionalmente (3.000).
+    expect(Math.round(r.gravada10)).toBe(33000)
+    expect(Math.round(r.exentas) + Math.round(r.gravada5) + Math.round(r.gravada10)).toBe(1033000)
+    // El IVA de capital no se toca; el IVA de interés se recalcula sobre el interés neto (1 mes).
+    expect(Math.round(r.iva5)).toBe(14286)
+    expect(r.iva10).toBe(3000)
+  })
+
+  it("descuento_capital reduce SOLO Exenta/Gravada 5% (capital); Gravada 10% (interés) queda intacta", () => {
+    // Mismo caso base, pero ahora se descuentan Gs. 100.000 de capital y NO se toca el interés.
+    const fuentes = [
+      {
+        importe_cuota: 985714,
+        iva_cobrado: 14286 + 6000,
+        interes_cobrado: 60000,
+        total_cobrado: 966000, // (985.714 - 100.000) + 60.000 + 20.286
+        descuento_capital: 100000,
+        descuento_interes: 0,
+      },
+    ]
+    const r = desgloseFacturaDesdeCobranzas(fuentes, 5, true)
+    expect(r.total).toBe(966000)
+    // Gravada 10% (interés) no debe verse afectada por un descuento que es exclusivamente de capital.
+    expect(Math.round(r.gravada10)).toBe(66000)
+    // Exenta + Gravada5 ahora reconstruyen (capital neto + su IVA) = 900.000, no el 1.000.000 original.
+    expect(Math.round(r.exentas) + Math.round(r.gravada5)).toBe(900000)
+    expect(Math.round(r.exentas) + Math.round(r.gravada5) + Math.round(r.gravada10)).toBe(966000)
+  })
+
   it("sin fuentes devuelve todo en 0", () => {
     const r = desgloseFacturaDesdeCobranzas([], 5, true)
     expect(r).toEqual({ total: 0, exentas: 0, gravada5: 0, gravada10: 0, iva5: 0, iva10: 0 })
+  })
+})
+
+describe("totalBaseSinDescuentos", () => {
+  it("suma capital + interés + otros_cargos + IVA, sin recibir ningún descuento", () => {
+    const totales = { capital: 985714, interes: 60000, iva: 20286 }
+    expect(totalBaseSinDescuentos(totales, 0)).toBe(985714 + 60000 + 20286)
+    expect(totalBaseSinDescuentos(totales, 5000)).toBe(985714 + 60000 + 20286 + 5000)
+  })
+
+  it("no cambia aunque se aplique descuento_capital o descuento_interes en otro lado", () => {
+    // La firma de la función ni siquiera acepta descuentos: por diseño, el "nuevo saldo" que se
+    // calcula a partir de este monto no puede subir al condonar deuda (caso reportado: al
+    // ingresar un descuento de interés, el saldo pendiente de la operación subía de nuevo).
+    const totales = { capital: 985714, interes: 60000, iva: 20286 }
+    const sinDescuento = totalBaseSinDescuentos(totales, 0)
+    // Aun si el caller tuviera descuento_capital=100.000 o descuento_interes=30.000 aplicados
+    // en el cálculo de `totalCobrar`, el monto usado para el "nuevo saldo" es el mismo.
+    expect(totalBaseSinDescuentos(totales, 0)).toBe(sinDescuento)
+  })
+
+  it("trata otros_cargos como cargo extra (SÍ se suma), a diferencia de un descuento", () => {
+    const totales = { capital: 0, interes: 0, iva: 0 }
+    expect(totalBaseSinDescuentos(totales, 15000)).toBe(15000)
+  })
+})
+
+describe("totalCobrarLineasConDescuento", () => {
+  it("sin descuentos: suma capital + interés + iva + otros_cargos de cada línea", () => {
+    const lineas = [
+      { capital: 985714, interes: 30000, iva: 17286, otros_cargos: 0 },
+      { capital: 985714, interes: 30000, iva: 17286, otros_cargos: 0 },
+    ]
+    expect(totalCobrarLineasConDescuento(lineas, true)).toBe(2 * (985714 + 30000 + 17286))
+  })
+
+  it("caso reportado: descuento_interes de Gs. 1.800.000 sobre 2 cuotas debe reducir el total en interés + su 10% de IVA (no solo el interés)", () => {
+    // Reproduce el bug real: cuota N°2 y N°3, capital 19.714.286 + interés 3.300.000 total,
+    // IVA crudo 615.714 (sin reducir), se condona Gs. 1.800.000 de interés distribuido en las 2
+    // cuotas. El total correcto a cobrar es Gs. 21.650.000 (no Gs. 21.830.000, que es lo que daba
+    // el cálculo viejo sin restar el 10% de IVA del interés condonado).
+    const lineas = [
+      { capital: 9857143, interes: 1800000, iva: 322857, otros_cargos: 0, descuento_interes: 1800000 },
+      { capital: 9857143, interes: 1500000, iva: 292857, otros_cargos: 0, descuento_interes: 0 },
+    ]
+    const total = totalCobrarLineasConDescuento(lineas, true)
+    expect(Math.round(total)).toBe(21650000)
+  })
+
+  it("descuento_capital SÍ reduce el total (no lleva reducción automática de IVA)", () => {
+    const lineas = [{ capital: 985714, interes: 0, iva: 14286, otros_cargos: 0, descuento_capital: 100000 }]
+    expect(totalCobrarLineasConDescuento(lineas, true)).toBe(985714 - 100000 + 14286)
+  })
+
+  it("con iva_interes desactivado, no descuenta ningún IVA por descuento_interes", () => {
+    const lineas = [{ capital: 0, interes: 60000, iva: 0, otros_cargos: 0, descuento_interes: 30000 }]
+    // interés neto = 30.000; sin iva_interes, el IVA no se toca (ya era 0).
+    expect(totalCobrarLineasConDescuento(lineas, false)).toBe(30000)
+  })
+
+  it("sin líneas devuelve 0", () => {
+    expect(totalCobrarLineasConDescuento([], true)).toBe(0)
   })
 })

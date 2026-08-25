@@ -1785,12 +1785,23 @@ def registrar_cobranzas_multiples(current_user):
                 except (ValueError, TypeError):
                     descuento_interes = 0
 
+                # El descuento de interés se ingresa como interés PURO (sin su IVA): el sistema
+                # descuenta automáticamente el 10% de IVA correspondiente a ese monto condonado,
+                # para no dejar "colgado" el IVA de un interés que se está perdonando. Así el
+                # usuario no necesita sumar manualmente interés + su IVA al condonar meses de mora.
+                if descuento_interes > 0:
+                    venta_desc = getattr(cuota, 'venta', None)
+                    if venta_desc is not None and getattr(venta_desc, 'iva_interes', True):
+                        iva_descuento_interes = float(iva_interes_moratorio(descuento_interes))
+                        iva = max(0.0, iva - iva_descuento_interes)
+
                 # Calcular subtotal (capital + interes + otros - descuentos)
                 subtotal = capital + interes + otros_cargos - descuento_capital - descuento_interes
                 if subtotal < 0:
                     subtotal = 0
                 
-                # El total a cobrar es subtotal + IVA (este es el monto total que se paga)
+                # El total a cobrar es subtotal + IVA (el IVA ya refleja la reducción proporcional
+                # cuando hubo descuento de interés)
                 total_linea = subtotal + iva
                 total_calculado_backend += total_linea
                 

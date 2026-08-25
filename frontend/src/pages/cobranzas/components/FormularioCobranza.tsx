@@ -22,7 +22,10 @@ import {
 } from "@/lib/cobranzaFechaPago"
 import {
   desgloseFacturaDesdeCobranzas,
+  ivaDesdeInteresMoratorio,
   ivaDesdeMontoLinea70_30,
+  totalBaseSinDescuentos,
+  totalCobrarLineasConDescuento,
   type FuenteMontoCobranza,
 } from "@/lib/ivaCuotas"
 import { generarConceptoCobranza } from "@/lib/cobranzaConcepto"
@@ -287,13 +290,23 @@ export function FormularioCobranza({ onCancel, onSuccess, showNotification }: Fo
       { cuotas: 0, capital: 0, iva: 0, interes: 0, total: 0 },
     )
 
+    // El descuento de interés se ingresa como interés PURO (sin su IVA): igual que hace el
+    // backend en `registrar_cobranzas_multiples`, se descuenta también el 10% de IVA
+    // correspondiente a ese monto, para que esta vista previa coincida con lo que realmente
+    // queda persistido al guardar el cobro (y con lo que arma la factura).
+    const ivaInteresActivo = ventaData?.iva_interes !== false
+    const ivaAutoDescontadoPorInteres = ivaInteresActivo
+      ? ivaDesdeInteresMoratorio(descuentos.descuento_interes || 0)
+      : 0
+    const ivaAjustado = Math.max(0, totalesBase.iva - ivaAutoDescontadoPorInteres)
+
     const subtotal =
       totalesBase.capital +
       totalesBase.interes +
       descuentos.otros_cargos -
       descuentos.descuento_capital -
       descuentos.descuento_interes
-    let totalCobrar = subtotal + totalesBase.iva
+    let totalCobrar = subtotal + ivaAjustado
     
     // Si es pago adelantado, sumar el monto adelantado al total a cobrar
     if (datosPago.tipo_pago === "adelantado") {
@@ -302,10 +315,13 @@ export function FormularioCobranza({ onCancel, onSuccess, showNotification }: Fo
 
     return {
       ...totalesBase,
+      iva: ivaAjustado,
       subtotal,
       interesExonerado: 0,
       ivaInteresExonerado: 0,
       totalCobrar,
+      // Para el "nuevo saldo": un descuento condona deuda, no la posterga (ver `ivaCuotas.ts`).
+      totalBaseSinDescuentos: totalBaseSinDescuentos(totalesBase, descuentos.otros_cargos || 0),
     }
   }
 
@@ -354,14 +370,9 @@ export function FormularioCobranza({ onCancel, onSuccess, showNotification }: Fo
       return "No hay una cuota siguiente pendiente para aplicar el adelanto."
     }
     const t = calcularTotales()
-    const subSinAd =
-      t.capital +
-      t.interes +
-      descuentos.otros_cargos -
-      descuentos.descuento_capital -
-      descuentos.descuento_interes
-    const totalSinAdelanto = subSinAd + t.iva
-    const nuevoSaldoB = Math.max(0, saldoTotalOperacion(ventaData) - totalSinAdelanto)
+    // El "nuevo saldo" se calcula sobre el monto SIN descuentos: un descuento condona deuda, no
+    // la posterga, así que no debe hacer que el saldo pendiente disponible para adelanto aumente.
+    const nuevoSaldoB = Math.max(0, saldoTotalOperacion(ventaData) - t.totalBaseSinDescuentos)
     const maxMonto = Math.min(info.saldo, nuevoSaldoB)
     if (monto > maxMonto + 0.01) {
       return `El monto adelantado no puede ser mayor a ${formatCurrency(maxMonto)} (saldo de la cuota objetivo y tope del saldo de la operación).`
@@ -609,17 +620,13 @@ export function FormularioCobranza({ onCancel, onSuccess, showNotification }: Fo
         })
         const montoAdelantoNum =
           datosPago.tipo_pago === "adelantado" ? Number(datosPago.monto_adelantado) || 0 : 0
-        const totalCobrarCuotas =
-          cuotasPayload.reduce((s, c) => {
-            const linea =
-              (Number(c.capital) || 0) +
-              (Number(c.interes) || 0) +
-              (Number(c.iva) || 0) +
-              (Number(c.otros_cargos) || 0) -
-              (Number(c.descuento_capital) || 0) -
-              (Number(c.descuento_interes) || 0)
-            return s + Math.max(0, linea)
-          }, 0)
+        // Replica exactamente el cálculo del backend (incluida la reducción automática del 10% de
+        // IVA sobre `descuento_interes`), para que este HINT enviado como `total_cobrar` no quede
+        // desactualizado y termine pisando el total correcto que calcula el backend.
+        const totalCobrarCuotas = totalCobrarLineasConDescuento(
+          cuotasPayload,
+          ventaData?.iva_interes !== false,
+        )
         const payload: any = {
           cuotas: cuotasPayload,
           fecha_cobro: datosPago.fecha_cobro,
@@ -712,16 +719,10 @@ export function FormularioCobranza({ onCancel, onSuccess, showNotification }: Fo
       if (itemsFactura.length > 0 && cobranzaRef) {
         const ts = calcularTotales()
         const st = saldoTotalOperacion(ventaData)
-        const subSinAd =
-          ts.capital +
-          ts.interes +
-          descuentos.otros_cargos -
-          descuentos.descuento_capital -
-          descuentos.descuento_interes
-        const totalSinAd = subSinAd + ts.iva
         const adelantoN =
           datosPago.tipo_pago === "adelantado" ? Number(datosPago.monto_adelantado) || 0 : 0
-        const nuevoSaldoBaseSnap = Math.max(0, st - totalSinAd)
+        // Sin descuentos: un descuento condona deuda, no la posterga (ver `totalBaseSinDescuentos`).
+        const nuevoSaldoBaseSnap = Math.max(0, st - ts.totalBaseSinDescuentos)
         const nuevoSaldoSnap = Math.max(0, nuevoSaldoBaseSnap - adelantoN)
         setFrozenPostCobroUi({
           cuotas: ts.cuotas,
@@ -919,18 +920,12 @@ export function FormularioCobranza({ onCancel, onSuccess, showNotification }: Fo
     : totalesEnVivo
   
   const saldoTotalActual = saldoTotalOperacion(ventaData)
-  // Calcular totalCobrar sin adelanto para el nuevo saldo base
-  const subtotalSinAdelanto = 
-    totales.capital +
-    totales.interes +
-    descuentos.otros_cargos -
-    descuentos.descuento_capital -
-    descuentos.descuento_interes
-  const totalCobrarSinAdelanto = subtotalSinAdelanto + totales.iva
-  
+  // "Nuevo saldo" = deuda pendiente del resto de la operación, calculada SIN descuentos: un
+  // descuento condona deuda (no la posterga), así que las cuotas de este cobro quedan igual de
+  // "saldadas" con o sin descuento (ver `totalBaseSinDescuentos` en `calcularTotales`).
   const nuevoSaldoBase = tieneResumenPostCobroCongelado
     ? frozenPostCobroUi.nuevoSaldoBase
-    : Math.max(0, saldoTotalActual - totalCobrarSinAdelanto)
+    : Math.max(0, saldoTotalActual - totalesEnVivo.totalBaseSinDescuentos)
 
   const nuevoSaldoResumenPantalla = tieneResumenPostCobroCongelado
     ? frozenPostCobroUi.nuevoSaldoResumen
@@ -957,14 +952,8 @@ export function FormularioCobranza({ onCancel, onSuccess, showNotification }: Fo
     const info = getSiguienteCuotaParaAdelanto(ventaData?.cuotas, items)
     if (!info) return { nro: null, max: 0 }
     const t = calcularTotales()
-    const subSinAd =
-      t.capital +
-      t.interes +
-      descuentos.otros_cargos -
-      descuentos.descuento_capital -
-      descuentos.descuento_interes
-    const totalSinAdelanto = subSinAd + t.iva
-    const nuevoSaldoB = Math.max(0, saldoTotalOperacion(ventaData) - totalSinAdelanto)
+    // Sin descuentos: un descuento condona deuda, no la posterga (ver `totalBaseSinDescuentos`).
+    const nuevoSaldoB = Math.max(0, saldoTotalOperacion(ventaData) - t.totalBaseSinDescuentos)
     return {
       nro: info.cuota?.numero_cuota != null ? Number(info.cuota.numero_cuota) : null,
       max: Math.min(info.saldo, nuevoSaldoB),

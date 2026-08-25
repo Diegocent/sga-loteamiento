@@ -101,6 +101,10 @@ export function DesgloseImportes({
               disabled={soloLectura}
               onChange={(value) => handleDescuentoChange("descuento_interes", value)}
             />
+            <p className="text-xs text-muted-foreground">
+              Ingresá solo el interés puro (sin su IVA); el sistema descuenta automáticamente el
+              10% de IVA correspondiente.
+            </p>
           </div>
         </div>
 
